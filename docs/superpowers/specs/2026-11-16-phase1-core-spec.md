@@ -37,7 +37,7 @@ Rejected alternatives:
 |---|---|
 | `PrecisionArena.sln` (root) | Simulation, Protocol, both test projects and the Client. Used by `dotnet restore --locked-mode`. |
 | `client/PrecisionArena.Client.sln` | Kept for the Godot editor and export. Gains Protocol. In both solutions the client's `Release` maps to Godot's `ExportRelease`. Godot.NET.Sdk has no `Release`; the M0 review fixed the client solution. |
-| `Directory.Build.props` (root) | `Nullable=enable`, `ImplicitUsings=disable`, `TreatWarningsAsErrors=true`, `EnableNETAnalyzers=true`, `Deterministic=true`, `RestorePackagesWithLockFile=true`. No TFM, RID, AOT, trimming or dynamic-loading settings. The client may override `TreatWarningsAsErrors` only if `Godot.NET.Sdk` emits warnings it can't fix. |
+| `Directory.Build.props` (root) | `Nullable=enable`, `ImplicitUsings=disable`, `TreatWarningsAsErrors=true`, `EnableNETAnalyzers=true`, `Deterministic=true`. Lock files are enabled only in the two test projects, the only ones with packages. A Godot export restores the client and libraries with a `win-x64` RID, and the editor build adds `GodotSharpEditor`, so their lock files fail `--locked-mode` (NU1004). Found during M1, Task 4. No TFM, RID, AOT, trimming or dynamic-loading settings. The client may override `TreatWarningsAsErrors` only if `Godot.NET.Sdk` emits warnings it can't fix. |
 | `.editorconfig`, `.gitattributes` | LF for text, CRLF for `*.ps1`, `*.json` LF; binary for `*.png`, `*.ogg`, `*.wav`. |
 | `tests/Simulation.Tests`, `tests/Protocol.Tests` | xUnit + `Microsoft.NET.Test.Sdk` + `xunit.runner.visualstudio` + `coverlet.msbuild`. Exact versions resolved from nuget.org at implementation time and pinned directly in each csproj. |
 | `tools/build.ps1` | Locked restore, then a Debug build of the root solution. Exits non-zero on failure. |
@@ -323,7 +323,7 @@ Practice is offline, so there is no authentication, ownership check, rate limiti
 
 ## Assumptions
 - PowerShell 7 (`pwsh`) runs the scripts on both macOS and Windows.
-- `Godot.NET.Sdk/4.7.2` restores with a lock file. If it doesn't, the client opts out with `RestorePackagesWithLockFile=false`, and this is recorded in the manifest.
+- The client and libraries have no lock files (see M1 `Directory.Build.props`). The client's packages are pinned by `Godot.NET.Sdk/4.7.2`, and the libraries have no packages.
 - `.gitignore` already covers `bin/`, `obj/`, `.godot/`, `artifacts/`.
 - `.uid` and `.import` sidecars are committed.
 
