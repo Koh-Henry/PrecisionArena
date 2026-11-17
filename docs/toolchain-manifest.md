@@ -58,6 +58,21 @@ Result: exit 0, 197 files, 181 MB, in `artifacts/windows-x64-debug/` (git-ignore
 | `data_PrecisionArena.Client_windows_x86_64/PrecisionArena.Client.dll` | `219c35b69aec7c79e0e1c2c11e08ba09d9fe23941655c83400f4639553c49bf9` |
 | `data_PrecisionArena.Client_windows_x86_64/PrecisionArena.Simulation.dll` | `573967e47506af269f3f2e5f2fdd9c719f56d508a1426179c723f4fab9e39a82` |
 
+## Windows x64 release export (M0 review, 2026-11-16)
+
+Command: `Godot --headless --path client --export-release "Windows Desktop" ../artifacts/windows-x64-release/PrecisionArena.exe`
+
+Result: exit 0, no errors, 196 files, 187 MB, in `artifacts/windows-x64-release/` (git-ignored). It has no console wrapper. `PrecisionArena.Simulation.dll` and the bundled .NET runtime are included. **Not yet run on Windows.**
+
+| File | SHA-256 |
+|---|---|
+| `PrecisionArena.exe` | `2f726a87096a02136cce145cd166d68e96e693e6fd97cfa4a47b013ee272b9ef` |
+| `PrecisionArena.pck` | `8cc990c6526fcb01a87db2b7c568e665d12cfc70dca0f9be3e3fec6d297b635f` |
+| `data_PrecisionArena.Client_windows_x86_64/PrecisionArena.Client.dll` | `5dd65da4ec4a8dcfbad5f2a6ac60562d5582f8f640f0bd6c4bcfda149d67684e` |
+| `data_PrecisionArena.Client_windows_x86_64/PrecisionArena.Simulation.dll` | `36503d090baf3b67b5961482d3c3307de5c497e9d84003237ef29c5c9f8e3802` |
+
+The M0 review also mapped the client's solution `Release` configurations to `ExportRelease`, the only release configuration Godot.NET.Sdk defines. Before this they built as `Debug`. `dotnet build client/PrecisionArena.Client.sln -c Release` succeeds.
+
 ## Deviations from the plan
 
 1. **`client/PrecisionArena.Client.sln` added.** Godot's C# exporter refuses to export unless a `.sln` named after the project sits beside `project.godot`; the first export produced no assemblies without it. The plan's root `PrecisionArena.sln` is deferred to M1, which should decide whether both coexist.
@@ -68,4 +83,4 @@ Result: exit 0, 197 files, 181 MB, in `artifacts/windows-x64-debug/` (git-ignore
 
 - [ ] Run the exported build on a **Windows x64 machine without the editor, SDK or .NET runtime**: copy the whole output folder, run `PrecisionArena.console.exe -- --m0-smoke`, expect `M0 OK` and exit code 0. Record Windows version and result here.
 - [ ] Compare download hashes to the publisher's checksums.
-- [ ] Decide whether to also try a release export (M6 covers release).
+- [x] Windows x64 release export from macOS (see above). Running it on Windows is still pending, together with the debug build.

@@ -36,7 +36,7 @@ Rejected alternatives:
 | Unit | Purpose |
 |---|---|
 | `PrecisionArena.sln` (root) | Simulation, Protocol, both test projects and the Client. Used by `dotnet restore --locked-mode`. |
-| `client/PrecisionArena.Client.sln` | Kept for the Godot editor and export. Gains Protocol. Its `Release` configs are fixed to map to `Release`. |
+| `client/PrecisionArena.Client.sln` | Kept for the Godot editor and export. Gains Protocol. In both solutions the client's `Release` maps to Godot's `ExportRelease`. Godot.NET.Sdk has no `Release`; the M0 review fixed the client solution. |
 | `Directory.Build.props` (root) | `Nullable=enable`, `ImplicitUsings=disable`, `TreatWarningsAsErrors=true`, `EnableNETAnalyzers=true`, `Deterministic=true`, `RestorePackagesWithLockFile=true`. No TFM, RID, AOT, trimming or dynamic-loading settings. The client may override `TreatWarningsAsErrors` only if `Godot.NET.Sdk` emits warnings it can't fix. |
 | `.editorconfig`, `.gitattributes` | LF for text, CRLF for `*.ps1`, `*.json` LF; binary for `*.png`, `*.ogg`, `*.wav`. |
 | `tests/Simulation.Tests`, `tests/Protocol.Tests` | xUnit + `Microsoft.NET.Test.Sdk` + `xunit.runner.visualstudio` + `coverlet.msbuild`. Exact versions resolved from nuget.org at implementation time and pinned directly in each csproj. |

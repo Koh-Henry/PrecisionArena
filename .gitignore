@@ -5,3 +5,7 @@ artifacts/
 *.user
 .mono/
 data_*/
+export_credentials.cfg
+.DS_Store
+.vs/
+.idea/
