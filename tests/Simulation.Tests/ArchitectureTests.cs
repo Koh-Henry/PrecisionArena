@@ -10,7 +10,7 @@ public class ArchitectureTests
     [Fact]
     public void Simulation_does_not_reference_Protocol_or_Godot()
     {
-        var referenced = typeof(M0Probe).Assembly
+        var referenced = typeof(Ruleset).Assembly
             .GetReferencedAssemblies()
             .Select(a => a.Name ?? string.Empty)
             .ToList();
