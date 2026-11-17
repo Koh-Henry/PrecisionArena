@@ -3,6 +3,8 @@
     <TargetFramework>net10.0</TargetFramework>
     <IsPackable>false</IsPackable>
     <IsTestProject>true</IsTestProject>
+    <!-- Only the test projects consume packages, so only they lock. The libraries and the Godot client have none to lock; the client's packages are pinned by Godot.NET.Sdk/4.7.2. Godot export also restores them with a win-x64 RID, which would break locked mode. -->
+    <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
     <RootNamespace>PrecisionArena.Simulation.Tests</RootNamespace>
   </PropertyGroup>
   <ItemGroup>
