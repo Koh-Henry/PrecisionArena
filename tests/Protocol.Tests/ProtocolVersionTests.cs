@@ -10,4 +10,11 @@ public class ProtocolVersionTests
     {
         Assert.Equal(1, ProtocolVersion.Current);
     }
+
+    [Fact]
+    public void IsSupported_accepts_only_current()
+    {
+        Assert.True(ProtocolVersion.IsSupported(1));
+        Assert.False(ProtocolVersion.IsSupported(2));
+    }
 }
