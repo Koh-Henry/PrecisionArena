@@ -268,7 +268,7 @@ Protocol DTOs are all `sealed record` types with `required init` properties. Coo
   - when `CustomRules` is present, structural ranges only: `RulesetVersion == 1`, `Mode` ∈ {0, 1}, `TickRate` ∈ [1, 1000], `TargetRadius` ∈ [16, 64], `LifetimeTicks ≥ 1`, `DurationTicks` ∈ [1, 3_600_000], `MoveSpeed` ∈ [0, 4096]
 
   Full semantic validation stays with `RulesetValidator` in Simulation, which the piece B adapter calls after mapping.
-- **`SessionSnapshot`, `ShotOutcomeDto`, `SessionResultDto`, `SessionError`:** every string is non-null and within its length limit, `Targets.Count ≤ MaxVisibleTargets`, and every count is ≥ 0. `SessionResultDto.Origin == "LocalPractice"`.
+- **`SessionSnapshot`, `ShotOutcomeDto`, `SessionResultDto`, `SessionError`:** every string is non-null and within its length limit, `Targets.Count ≤ MaxVisibleTargets`, and every count is ≥ 0. `SessionResultDto.Origin == "LocalPractice"`. `Targets` may not contain a null entry. These four types are produced by the session, not by clients, and the client only displays them. Numeric range checks on their ticks, IDs, coordinates and statistics are left to P2, which will validate server-to-client data if it ever crosses an untrusted boundary (M2 security review, 2026-11-16).
 
 Neither the DTOs nor `PayloadLimits` reference Simulation.
 
