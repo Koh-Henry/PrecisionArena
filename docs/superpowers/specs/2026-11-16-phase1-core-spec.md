@@ -282,6 +282,10 @@ Practice is offline, so there is no authentication, ownership check, rate limiti
   - Input over 4 MiB in UTF-8 bytes throws `InvalidReplayException` before parsing.
   - `ReplayValidator` bounds every count, tick, coordinate and enum before any simulation runs.
   - Running out of event targets is reported as a mismatch, not a crash.
+- **P2 handoff (M3 security review, 2026-11-17).** A replay that passes `ReplayRunner` is only *consistent with its own ruleset and targets*. It is not evidence of a legitimate round. Before a server verifies uploaded replays, P2 must:
+  - pin the expected `Ruleset` and require a server-issued seed, rejecting `seed: null` from clients;
+  - cap the length of the mismatch list and add per-upload duration and concurrency limits, because the work is O(duration);
+  - re-serialize a replay before hashing or deduplicating its bytes. The serializer accepts some non-canonical spellings (enum-name case, comma-combined enum names, leading zeros in seeds), and the validator still gates the resulting values.
 
 ## Testing
 - **Unit tests (xUnit):**
