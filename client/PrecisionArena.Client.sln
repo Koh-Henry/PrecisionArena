@@ -7,6 +7,8 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "PrecisionArena.Client", "Pr
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "PrecisionArena.Simulation", "..\shared\Simulation\PrecisionArena.Simulation.csproj", "{D80B89BB-D79E-4F8C-8C8D-AEDE765AF628}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "PrecisionArena.Protocol", "..\shared\Protocol\PrecisionArena.Protocol.csproj", "{3282A49A-ACCE-43A5-AF1C-953ED7322F38}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -41,6 +43,18 @@ Global
 		{D80B89BB-D79E-4F8C-8C8D-AEDE765AF628}.Release|x64.Build.0 = Release|Any CPU
 		{D80B89BB-D79E-4F8C-8C8D-AEDE765AF628}.Release|x86.ActiveCfg = Release|Any CPU
 		{D80B89BB-D79E-4F8C-8C8D-AEDE765AF628}.Release|x86.Build.0 = Release|Any CPU
+		{3282A49A-ACCE-43A5-AF1C-953ED7322F38}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{3282A49A-ACCE-43A5-AF1C-953ED7322F38}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{3282A49A-ACCE-43A5-AF1C-953ED7322F38}.Debug|x64.ActiveCfg = Debug|Any CPU
+		{3282A49A-ACCE-43A5-AF1C-953ED7322F38}.Debug|x64.Build.0 = Debug|Any CPU
+		{3282A49A-ACCE-43A5-AF1C-953ED7322F38}.Debug|x86.ActiveCfg = Debug|Any CPU
+		{3282A49A-ACCE-43A5-AF1C-953ED7322F38}.Debug|x86.Build.0 = Debug|Any CPU
+		{3282A49A-ACCE-43A5-AF1C-953ED7322F38}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{3282A49A-ACCE-43A5-AF1C-953ED7322F38}.Release|Any CPU.Build.0 = Release|Any CPU
+		{3282A49A-ACCE-43A5-AF1C-953ED7322F38}.Release|x64.ActiveCfg = Release|Any CPU
+		{3282A49A-ACCE-43A5-AF1C-953ED7322F38}.Release|x64.Build.0 = Release|Any CPU
+		{3282A49A-ACCE-43A5-AF1C-953ED7322F38}.Release|x86.ActiveCfg = Release|Any CPU
+		{3282A49A-ACCE-43A5-AF1C-953ED7322F38}.Release|x86.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE

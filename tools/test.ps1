@@ -1,0 +1,26 @@
+$ErrorActionPreference = 'Stop'
+$root = Split-Path -Parent $PSScriptRoot
+$logs = Join-Path $root 'artifacts/logs'
+New-Item -ItemType Directory -Force -Path $logs | Out-Null
+$sln = Join-Path $root 'PrecisionArena.sln'
+
+dotnet restore $sln --locked-mode 2>&1 | Tee-Object -FilePath (Join-Path $logs 'restore.log')
+if ($LASTEXITCODE -ne 0) { [Console]::Error.WriteLine("restore failed ($LASTEXITCODE)"); exit $LASTEXITCODE }
+
+$targets = @(
+    @{ Name = 'Simulation'; Project = 'tests/Simulation.Tests/PrecisionArena.Simulation.Tests.csproj'; Include = '[PrecisionArena.Simulation]*' },
+    @{ Name = 'Protocol';   Project = 'tests/Protocol.Tests/PrecisionArena.Protocol.Tests.csproj';     Include = '[PrecisionArena.Protocol]*' }
+)
+
+foreach ($t in $targets) {
+    $project = Join-Path $root $t.Project
+    $coverageDir = Join-Path $logs "coverage-$($t.Name)/"
+    dotnet test $project --no-restore --configuration Debug `
+        --logger "trx;LogFileName=$($t.Name).trx" --results-directory $logs `
+        /p:CollectCoverage=true /p:Threshold=80 /p:ThresholdType=line `
+        "/p:Include=$($t.Include)" "/p:CoverletOutput=$coverageDir" /p:CoverletOutputFormat=cobertura `
+        2>&1 | Tee-Object -FilePath (Join-Path $logs "test-$($t.Name).log")
+    if ($LASTEXITCODE -ne 0) { [Console]::Error.WriteLine("$($t.Name) tests failed ($LASTEXITCODE)"); exit $LASTEXITCODE }
+    $coverage = [xml](Get-Content (Join-Path $coverageDir 'coverage.cobertura.xml'))
+    if ([int]$coverage.coverage.'lines-valid' -eq 0) { [Console]::Error.WriteLine("$($t.Name): coverage measured zero lines"); exit 1 }
+}

@@ -13,7 +13,7 @@ Recorded 2026-11-08 on the macOS dev machine. **M0 is not complete**: the Window
 | Godot editor | 4.7.2.stable.mono.official.ed1daf0bf (macOS universal), `~/Applications/Godot_mono.app` |
 | `Godot.NET.Sdk` | 4.7.2 (resolved by the client csproj; the matching nupkg also ships inside the editor at `Contents/Resources/GodotSharp/Tools/nupkgs`) |
 | Renderer | Compatibility (`gl_compatibility`) |
-| PowerShell | 7.6.9 (`~/.powershell`) — not yet used; scripts are M1 |
+| PowerShell | 7.6.9 (`~/.powershell`), used by `tools/*.ps1` |
 | Env | `PRECISION_ARENA_GODOT` -> editor binary; `DOTNET_ROOT`, `PATH` in `~/.zshrc` |
 | SDK pin | `global.json`: 10.0.403, `allowPrerelease:false`, `rollForward:disable` |
 
@@ -33,7 +33,9 @@ Files are kept in `~/godot-dl/`. Templates installed to `~/Library/Application S
 ## Projects
 
 - `shared/Simulation/PrecisionArena.Simulation.csproj` — `Microsoft.NET.Sdk`, no Godot reference, no packages. Contains only `M0Probe` (replaced by real rules in M2).
-- `client/PrecisionArena.Client.csproj` — `Godot.NET.Sdk/4.7.2`, one `ProjectReference` to Simulation. `Main.cs` has an `[Export]` property, a `[Signal]`, and calls `M0Probe.Add`.
+- `shared/Protocol/PrecisionArena.Protocol.csproj` (M1): `Microsoft.NET.Sdk`, no packages, a stub with `ProtocolVersion.Current = 1` and `IsSupported`.
+- `tests/Simulation.Tests`, `tests/Protocol.Tests` (M1): xUnit test projects, each with an architecture test.
+- `client/PrecisionArena.Client.csproj` — `Godot.NET.Sdk/4.7.2`, with `ProjectReference`s to Simulation and Protocol (Protocol added in M1). `Main.cs` has an `[Export]` property, a `[Signal]`, and calls `M0Probe.Add`.
 
 ## Results (macOS)
 
@@ -43,7 +45,8 @@ Files are kept in `~/godot-dl/`. Templates installed to `~/Library/Application S
 | Import | `Godot --headless --path client --import` | Completed |
 | Run (headless) | `Godot --headless --path client -- --m0-smoke` | Exit 0; `M0 OK: library sum=42, runtime=10.0.14, os=macOS`; signal received |
 | Run (windowed) | `Godot --path client -- --m0-smoke` | Exit 0; Compatibility renderer on OpenGL 4.1 / Metal (Apple M3); `M0 OK` printed |
-| Unit tests | — | None exist yet; xUnit arrives in M1 |
+| Unit tests (M1) | `pwsh tools/test.ps1` | Exit 0; Simulation 3 passed and Protocol 3 passed, both at 100% line coverage (gate is 80%, and it fails at zero measured lines) |
+| Locked restore (M1) | `dotnet restore PrecisionArena.sln --locked-mode` | Passes, including after a Godot export |
 
 ## Windows x64 debug export
 
@@ -73,11 +76,23 @@ Result: exit 0, no errors, 196 files, 187 MB, in `artifacts/windows-x64-release/
 
 The M0 review also mapped the client's solution `Release` configurations to `ExportRelease`, the only release configuration Godot.NET.Sdk defines. Before this they built as `Debug`. `dotnet build client/PrecisionArena.Client.sln -c Release` succeeds.
 
+## M1 packages
+
+These versions were resolved with `dotnet add package` on 2026-11-16 and pinned exactly as `[x.y.z]`.
+
+| Package | Version | Projects |
+|---|---|---|
+| `Microsoft.NET.Test.Sdk` | 18.12.0 | Simulation.Tests, Protocol.Tests |
+| `xunit` | 2.9.3 | Simulation.Tests, Protocol.Tests |
+| `xunit.runner.visualstudio` | 4.0.1 | Simulation.Tests, Protocol.Tests |
+| `coverlet.msbuild` | 10.1.1 | Simulation.Tests, Protocol.Tests |
+
 ## Deviations from the plan
 
 1. **`client/PrecisionArena.Client.sln` added.** Godot's C# exporter refuses to export unless a `.sln` named after the project sits beside `project.godot`; the first export produced no assemblies without it. The plan's root `PrecisionArena.sln` is deferred to M1, which should decide whether both coexist.
-2. `Directory.Build.props`, `.editorconfig`, `.gitattributes`, lock files and `packages.lock.json` are M1; not created.
-3. Mac-side only: the plan's scripts are PowerShell for Windows; commands above were run by hand.
+2. M1 added `Directory.Build.props`, `.editorconfig`, `.gitattributes`, and a root `PrecisionArena.sln`. The root solution coexists with `client/PrecisionArena.Client.sln`, which Godot export requires. In both solutions the client's `Release` maps to `ExportRelease`.
+4. **Lock files only on the test projects (M1).** A Godot export restores the client and both libraries with a `win-x64` RID, and the editor's Debug build adds `GodotSharpEditor`. Either one breaks `--locked-mode` (NU1004). The libraries have no packages, and the client's packages are pinned by `Godot.NET.Sdk/4.7.2`.
+3. The M0 commands above were run by hand. Since M1 the same checks run through `tools/build.ps1` and `tools/test.ps1`, under `pwsh` on macOS and in Windows CI.
 
 ## Remaining for M0 acceptance
 
