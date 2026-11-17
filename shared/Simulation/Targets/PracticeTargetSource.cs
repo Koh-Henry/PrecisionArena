@@ -1,0 +1,22 @@
+namespace PrecisionArena.Simulation;
+
+/// <summary>Seeded generator. Always makes exactly three draws per target: cx, cy, dir.</summary>
+public sealed class PracticeTargetSource : ITargetSource
+{
+    private readonly PracticeRngV1 _rng;
+    private readonly (int MinCx, int MaxCx, int MinCy, int MaxCy) _bounds;
+
+    public PracticeTargetSource(ulong seed, Ruleset rules)
+    {
+        _rng = new PracticeRngV1(seed);
+        _bounds = TargetBounds.For(rules.TargetRadius);
+    }
+
+    public TargetSpawn Next(int id, int spawnTick)
+    {
+        int cx = _rng.NextInt32(_bounds.MinCx, _bounds.MaxCx + 1);
+        int cy = _rng.NextInt32(_bounds.MinCy, _bounds.MaxCy + 1);
+        int dir = _rng.NextInt32(0, 2) == 0 ? -1 : 1;
+        return new TargetSpawn(id, spawnTick, cx, cy, dir);
+    }
+}
