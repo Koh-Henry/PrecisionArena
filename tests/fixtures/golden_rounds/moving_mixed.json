@@ -1,0 +1,2290 @@
+{
+  "replaySchemaVersion": 1,
+  "rulesetVersion": 1,
+  "simulationVersion": 1,
+  "generatorVersion": 1,
+  "arithmeticVersion": 1,
+  "rulesetHash": "5f92777218e8c00094c8843123846d74515832f804d9c8c73a2fbf4405a6abc3",
+  "ruleset": {
+    "rulesetVersion": 1,
+    "mode": "moving",
+    "tickRate": 120,
+    "durationTicks": 7200,
+    "targetRadius": 32,
+    "lifetimeTicks": 120,
+    "moveSpeed": 240
+  },
+  "seed": "3",
+  "targets": [
+    {
+      "id": 0,
+      "spawnTick": 0,
+      "cx": 65263,
+      "cy": 196061,
+      "dir": 1
+    },
+    {
+      "id": 1,
+      "spawnTick": 1,
+      "cx": 46312,
+      "cy": 86066,
+      "dir": 1
+    },
+    {
+      "id": 2,
+      "spawnTick": 112,
+      "cx": 75393,
+      "cy": 238895,
+      "dir": -1
+    },
+    {
+      "id": 3,
+      "spawnTick": 223,
+      "cx": 427182,
+      "cy": 195638,
+      "dir": 1
+    },
+    {
+      "id": 4,
+      "spawnTick": 334,
+      "cx": 236498,
+      "cy": 113246,
+      "dir": 1
+    },
+    {
+      "id": 5,
+      "spawnTick": 445,
+      "cx": 385325,
+      "cy": 106438,
+      "dir": -1
+    },
+    {
+      "id": 6,
+      "spawnTick": 556,
+      "cx": 93081,
+      "cy": 170531,
+      "dir": 1
+    },
+    {
+      "id": 7,
+      "spawnTick": 667,
+      "cx": 449208,
+      "cy": 189093,
+      "dir": -1
+    },
+    {
+      "id": 8,
+      "spawnTick": 778,
+      "cx": 302931,
+      "cy": 239218,
+      "dir": -1
+    },
+    {
+      "id": 9,
+      "spawnTick": 889,
+      "cx": 68757,
+      "cy": 182631,
+      "dir": 1
+    },
+    {
+      "id": 10,
+      "spawnTick": 1000,
+      "cx": 336890,
+      "cy": 201587,
+      "dir": -1
+    },
+    {
+      "id": 11,
+      "spawnTick": 1111,
+      "cx": 431980,
+      "cy": 134233,
+      "dir": -1
+    },
+    {
+      "id": 12,
+      "spawnTick": 1222,
+      "cx": 233352,
+      "cy": 189085,
+      "dir": -1
+    },
+    {
+      "id": 13,
+      "spawnTick": 1333,
+      "cx": 184912,
+      "cy": 72604,
+      "dir": 1
+    },
+    {
+      "id": 14,
+      "spawnTick": 1444,
+      "cx": 342301,
+      "cy": 231528,
+      "dir": -1
+    },
+    {
+      "id": 15,
+      "spawnTick": 1555,
+      "cx": 279876,
+      "cy": 240218,
+      "dir": -1
+    },
+    {
+      "id": 16,
+      "spawnTick": 1666,
+      "cx": 266734,
+      "cy": 72128,
+      "dir": 1
+    },
+    {
+      "id": 17,
+      "spawnTick": 1777,
+      "cx": 337675,
+      "cy": 158314,
+      "dir": 1
+    },
+    {
+      "id": 18,
+      "spawnTick": 1888,
+      "cx": 206315,
+      "cy": 134056,
+      "dir": -1
+    },
+    {
+      "id": 19,
+      "spawnTick": 1999,
+      "cx": 324454,
+      "cy": 172674,
+      "dir": -1
+    },
+    {
+      "id": 20,
+      "spawnTick": 2110,
+      "cx": 171214,
+      "cy": 81353,
+      "dir": 1
+    },
+    {
+      "id": 21,
+      "spawnTick": 2221,
+      "cx": 206211,
+      "cy": 152575,
+      "dir": -1
+    },
+    {
+      "id": 22,
+      "spawnTick": 2332,
+      "cx": 253427,
+      "cy": 236452,
+      "dir": 1
+    },
+    {
+      "id": 23,
+      "spawnTick": 2443,
+      "cx": 218481,
+      "cy": 105758,
+      "dir": -1
+    },
+    {
+      "id": 24,
+      "spawnTick": 2554,
+      "cx": 273843,
+      "cy": 140800,
+      "dir": -1
+    },
+    {
+      "id": 25,
+      "spawnTick": 2665,
+      "cx": 48604,
+      "cy": 154391,
+      "dir": -1
+    },
+    {
+      "id": 26,
+      "spawnTick": 2776,
+      "cx": 197939,
+      "cy": 214243,
+      "dir": 1
+    },
+    {
+      "id": 27,
+      "spawnTick": 2887,
+      "cx": 163903,
+      "cy": 110073,
+      "dir": -1
+    },
+    {
+      "id": 28,
+      "spawnTick": 2998,
+      "cx": 347436,
+      "cy": 238492,
+      "dir": -1
+    },
+    {
+      "id": 29,
+      "spawnTick": 3109,
+      "cx": 438847,
+      "cy": 126882,
+      "dir": -1
+    },
+    {
+      "id": 30,
+      "spawnTick": 3220,
+      "cx": 462388,
+      "cy": 256823,
+      "dir": -1
+    },
+    {
+      "id": 31,
+      "spawnTick": 3331,
+      "cx": 355004,
+      "cy": 43657,
+      "dir": 1
+    },
+    {
+      "id": 32,
+      "spawnTick": 3442,
+      "cx": 417551,
+      "cy": 124064,
+      "dir": 1
+    },
+    {
+      "id": 33,
+      "spawnTick": 3553,
+      "cx": 207912,
+      "cy": 186342,
+      "dir": -1
+    },
+    {
+      "id": 34,
+      "spawnTick": 3664,
+      "cx": 411323,
+      "cy": 108105,
+      "dir": 1
+    },
+    {
+      "id": 35,
+      "spawnTick": 3775,
+      "cx": 47685,
+      "cy": 112813,
+      "dir": 1
+    },
+    {
+      "id": 36,
+      "spawnTick": 3886,
+      "cx": 472072,
+      "cy": 91669,
+      "dir": -1
+    },
+    {
+      "id": 37,
+      "spawnTick": 3997,
+      "cx": 213929,
+      "cy": 188804,
+      "dir": -1
+    },
+    {
+      "id": 38,
+      "spawnTick": 4108,
+      "cx": 186661,
+      "cy": 131649,
+      "dir": -1
+    },
+    {
+      "id": 39,
+      "spawnTick": 4219,
+      "cx": 134863,
+      "cy": 98474,
+      "dir": 1
+    },
+    {
+      "id": 40,
+      "spawnTick": 4330,
+      "cx": 25918,
+      "cy": 60465,
+      "dir": 1
+    },
+    {
+      "id": 41,
+      "spawnTick": 4441,
+      "cx": 465088,
+      "cy": 256767,
+      "dir": -1
+    },
+    {
+      "id": 42,
+      "spawnTick": 4552,
+      "cx": 180733,
+      "cy": 102073,
+      "dir": -1
+    },
+    {
+      "id": 43,
+      "spawnTick": 4663,
+      "cx": 315910,
+      "cy": 155603,
+      "dir": 1
+    },
+    {
+      "id": 44,
+      "spawnTick": 4774,
+      "cx": 265162,
+      "cy": 247267,
+      "dir": 1
+    },
+    {
+      "id": 45,
+      "spawnTick": 4885,
+      "cx": 283117,
+      "cy": 44484,
+      "dir": 1
+    },
+    {
+      "id": 46,
+      "spawnTick": 4996,
+      "cx": 366722,
+      "cy": 37559,
+      "dir": -1
+    },
+    {
+      "id": 47,
+      "spawnTick": 5107,
+      "cx": 385099,
+      "cy": 114497,
+      "dir": -1
+    },
+    {
+      "id": 48,
+      "spawnTick": 5218,
+      "cx": 417777,
+      "cy": 117734,
+      "dir": 1
+    },
+    {
+      "id": 49,
+      "spawnTick": 5329,
+      "cx": 469491,
+      "cy": 51544,
+      "dir": -1
+    },
+    {
+      "id": 50,
+      "spawnTick": 5440,
+      "cx": 453831,
+      "cy": 172197,
+      "dir": 1
+    },
+    {
+      "id": 51,
+      "spawnTick": 5551,
+      "cx": 159749,
+      "cy": 53638,
+      "dir": 1
+    },
+    {
+      "id": 52,
+      "spawnTick": 5662,
+      "cx": 152222,
+      "cy": 206484,
+      "dir": -1
+    },
+    {
+      "id": 53,
+      "spawnTick": 5773,
+      "cx": 401244,
+      "cy": 252063,
+      "dir": 1
+    },
+    {
+      "id": 54,
+      "spawnTick": 5884,
+      "cx": 439820,
+      "cy": 259061,
+      "dir": -1
+    },
+    {
+      "id": 55,
+      "spawnTick": 5995,
+      "cx": 104447,
+      "cy": 230058,
+      "dir": -1
+    },
+    {
+      "id": 56,
+      "spawnTick": 6106,
+      "cx": 90713,
+      "cy": 113519,
+      "dir": -1
+    },
+    {
+      "id": 57,
+      "spawnTick": 6217,
+      "cx": 24752,
+      "cy": 59101,
+      "dir": -1
+    },
+    {
+      "id": 58,
+      "spawnTick": 6328,
+      "cx": 27413,
+      "cy": 92347,
+      "dir": -1
+    },
+    {
+      "id": 59,
+      "spawnTick": 6439,
+      "cx": 439009,
+      "cy": 125563,
+      "dir": -1
+    },
+    {
+      "id": 60,
+      "spawnTick": 6550,
+      "cx": 52582,
+      "cy": 164357,
+      "dir": -1
+    },
+    {
+      "id": 61,
+      "spawnTick": 6661,
+      "cx": 291379,
+      "cy": 186429,
+      "dir": -1
+    },
+    {
+      "id": 62,
+      "spawnTick": 6772,
+      "cx": 407563,
+      "cy": 147592,
+      "dir": -1
+    },
+    {
+      "id": 63,
+      "spawnTick": 6883,
+      "cx": 362579,
+      "cy": 53859,
+      "dir": 1
+    },
+    {
+      "id": 64,
+      "spawnTick": 6994,
+      "cx": 364365,
+      "cy": 81761,
+      "dir": -1
+    },
+    {
+      "id": 65,
+      "spawnTick": 7105,
+      "cx": 301941,
+      "cy": 110226,
+      "dir": -1
+    }
+  ],
+  "shots": [
+    {
+      "sequence": 0,
+      "tick": 0,
+      "x": 65263,
+      "y": 196061,
+      "status": "hit",
+      "reason": null,
+      "targetId": 0
+    },
+    {
+      "sequence": 1,
+      "tick": 37,
+      "x": 0,
+      "y": 24576,
+      "status": "miss",
+      "reason": null,
+      "targetId": null
+    },
+    {
+      "sequence": 2,
+      "tick": 74,
+      "x": 0,
+      "y": 24576,
+      "status": "miss",
+      "reason": null,
+      "targetId": null
+    },
+    {
+      "sequence": 3,
+      "tick": 111,
+      "x": 102632,
+      "y": 86066,
+      "status": "hit",
+      "reason": null,
+      "targetId": 1
+    },
+    {
+      "sequence": 4,
+      "tick": 111,
+      "x": 0,
+      "y": 24576,
+      "status": "rejected",
+      "reason": "tickAlreadyUsed",
+      "targetId": null
+    },
+    {
+      "sequence": 5,
+      "tick": 148,
+      "x": 0,
+      "y": 24576,
+      "status": "miss",
+      "reason": null,
+      "targetId": null
+    },
+    {
+      "sequence": 6,
+      "tick": 185,
+      "x": -1,
+      "y": 24576,
+      "status": "rejected",
+      "reason": "outOfBounds",
+      "targetId": null
+    },
+    {
+      "sequence": 7,
+      "tick": 185,
+      "x": 0,
+      "y": 24576,
+      "status": "miss",
+      "reason": null,
+      "targetId": null
+    },
+    {
+      "sequence": 8,
+      "tick": 222,
+      "x": 19073,
+      "y": 238895,
+      "status": "hit",
+      "reason": null,
+      "targetId": 2
+    },
+    {
+      "sequence": 8,
+      "tick": 259,
+      "x": 0,
+      "y": 24576,
+      "status": "rejected",
+      "reason": "sequenceNotIncreasing",
+      "targetId": null
+    },
+    {
+      "sequence": 9,
+      "tick": 259,
+      "x": 0,
+      "y": 24576,
+      "status": "miss",
+      "reason": null,
+      "targetId": null
+    },
+    {
+      "sequence": 10,
+      "tick": 296,
+      "x": 0,
+      "y": 24576,
+      "status": "miss",
+      "reason": null,
+      "targetId": null
+    },
+    {
+      "sequence": 11,
+      "tick": 295,
+      "x": 0,
+      "y": 24576,
+      "status": "rejected",
+      "reason": "retroactive",
+      "targetId": null
+    },
+    {
+      "sequence": 12,
+      "tick": 333,
+      "x": 474962,
+      "y": 195638,
+      "status": "hit",
+      "reason": null,
+      "targetId": 3
+    },
+    {
+      "sequence": 13,
+      "tick": 370,
+      "x": 0,
+      "y": 24576,
+      "status": "miss",
+      "reason": null,
+      "targetId": null
+    },
+    {
+      "sequence": 14,
+      "tick": 407,
+      "x": 0,
+      "y": 24576,
+      "status": "miss",
+      "reason": null,
+      "targetId": null
+    },
+    {
+      "sequence": 15,
+      "tick": 444,
+      "x": 292818,
+      "y": 113246,
+      "status": "hit",
+      "reason": null,
+      "targetId": 4
+    },
+    {
+      "sequence": 16,
+      "tick": 481,
+      "x": 0,
+      "y": 24576,
+      "status": "miss",
+      "reason": null,
+      "targetId": null
+    },
+    {
+      "sequence": 17,
+      "tick": 518,
+      "x": 0,
+      "y": 24576,
+      "status": "miss",
+      "reason": null,
+      "targetId": null
+    },
+    {
+      "sequence": 18,
+      "tick": 555,
+      "x": 329005,
+      "y": 106438,
+      "status": "hit",
+      "reason": null,
+      "targetId": 5
+    },
+    {
+      "sequence": 19,
+      "tick": 592,
+      "x": 0,
+      "y": 24576,
+      "status": "miss",
+      "reason": null,
+      "targetId": null
+    },
+    {
+      "sequence": 20,
+      "tick": 629,
+      "x": 0,
+      "y": 24576,
+      "status": "miss",
+      "reason": null,
+      "targetId": null
+    },
+    {
+      "sequence": 21,
+      "tick": 666,
+      "x": 149401,
+      "y": 170531,
+      "status": "hit",
+      "reason": null,
+      "targetId": 6
+    },
+    {
+      "sequence": 22,
+      "tick": 703,
+      "x": 0,
+      "y": 24576,
+      "status": "miss",
+      "reason": null,
+      "targetId": null
+    },
+    {
+      "sequence": 23,
+      "tick": 740,
+      "x": 0,
+      "y": 24576,
+      "status": "miss",
+      "reason": null,
+      "targetId": null
+    },
+    {
+      "sequence": 24,
+      "tick": 777,
+      "x": 392888,
+      "y": 189093,
+      "status": "hit",
+      "reason": null,
+      "targetId": 7
+    },
+    {
+      "sequence": 25,
+      "tick": 814,
+      "x": 0,
+      "y": 24576,
+      "status": "miss",
+      "reason": null,
+      "targetId": null
+    },
+    {
+      "sequence": 26,
+      "tick": 851,
+      "x": 0,
+      "y": 24576,
+      "status": "miss",
+      "reason": null,
+      "targetId": null
+    },
+    {
+      "sequence": 27,
+      "tick": 888,
+      "x": 246611,
+      "y": 239218,
+      "status": "hit",
+      "reason": null,
+      "targetId": 8
+    },
+    {
+      "sequence": 28,
+      "tick": 925,
+      "x": 0,
+      "y": 24576,
+      "status": "miss",
+      "reason": null,
+      "targetId": null
+    },
+    {
+      "sequence": 29,
+      "tick": 962,
+      "x": 0,
+      "y": 24576,
+      "status": "miss",
+      "reason": null,
+      "targetId": null
+    },
+    {
+      "sequence": 30,
+      "tick": 999,
+      "x": 125077,
+      "y": 182631,
+      "status": "hit",
+      "reason": null,
+      "targetId": 9
+    },
+    {
+      "sequence": 31,
+      "tick": 1036,
+      "x": 0,
+      "y": 24576,
+      "status": "miss",
+      "reason": null,
+      "targetId": null
+    },
+    {
+      "sequence": 32,
+      "tick": 1073,
+      "x": 0,
+      "y": 24576,
+      "status": "miss",
+      "reason": null,
+      "targetId": null
+    },
+    {
+      "sequence": 33,
+      "tick": 1110,
+      "x": 280570,
+      "y": 201587,
+      "status": "hit",
+      "reason": null,
+      "targetId": 10
+    },
+    {
+      "sequence": 34,
+      "tick": 1147,
+      "x": 0,
+      "y": 24576,
+      "status": "miss",
+      "reason": null,
+      "targetId": null
+    },
+    {
+      "sequence": 35,
+      "tick": 1184,
+      "x": 0,
+      "y": 24576,
+      "status": "miss",
+      "reason": null,
+      "targetId": null
+    },
+    {
+      "sequence": 36,
+      "tick": 1221,
+      "x": 375660,
+      "y": 134233,
+      "status": "hit",
+      "reason": null,
+      "targetId": 11
+    },
+    {
+      "sequence": 37,
+      "tick": 1258,
+      "x": 0,
+      "y": 24576,
+      "status": "miss",
+      "reason": null,
+      "targetId": null
+    },
+    {
+      "sequence": 38,
+      "tick": 1295,
+      "x": 0,
+      "y": 24576,
+      "status": "miss",
+      "reason": null,
+      "targetId": null
+    },
+    {
+      "sequence": 39,
+      "tick": 1332,
+      "x": 177032,
+      "y": 189085,
+      "status": "hit",
+      "reason": null,
+      "targetId": 12
+    },
+    {
+      "sequence": 40,
+      "tick": 1369,
+      "x": 0,
+      "y": 24576,
+      "status": "miss",
+      "reason": null,
+      "targetId": null
+    },
+    {
+      "sequence": 41,
+      "tick": 1406,
+      "x": 0,
+      "y": 24576,
+      "status": "miss",
+      "reason": null,
+      "targetId": null
+    },
+    {
+      "sequence": 42,
+      "tick": 1443,
+      "x": 241232,
+      "y": 72604,
+      "status": "hit",
+      "reason": null,
+      "targetId": 13
+    },
+    {
+      "sequence": 43,
+      "tick": 1480,
+      "x": 0,
+      "y": 24576,
+      "status": "miss",
+      "reason": null,
+      "targetId": null
+    },
+    {
+      "sequence": 44,
+      "tick": 1517,
+      "x": 0,
+      "y": 24576,
+      "status": "miss",
+      "reason": null,
+      "targetId": null
+    },
+    {
+      "sequence": 45,
+      "tick": 1554,
+      "x": 285981,
+      "y": 231528,
+      "status": "hit",
+      "reason": null,
+      "targetId": 14
+    },
+    {
+      "sequence": 46,
+      "tick": 1591,
+      "x": 0,
+      "y": 24576,
+      "status": "miss",
+      "reason": null,
+      "targetId": null
+    },
+    {
+      "sequence": 47,
+      "tick": 1628,
+      "x": 0,
+      "y": 24576,
+      "status": "miss",
+      "reason": null,
+      "targetId": null
+    },
+    {
+      "sequence": 48,
+      "tick": 1665,
+      "x": 223556,
+      "y": 240218,
+      "status": "hit",
+      "reason": null,
+      "targetId": 15
+    },
+    {
+      "sequence": 49,
+      "tick": 1702,
+      "x": 0,
+      "y": 24576,
+      "status": "miss",
+      "reason": null,
+      "targetId": null
+    },
+    {
+      "sequence": 50,
+      "tick": 1739,
+      "x": 0,
+      "y": 24576,
+      "status": "miss",
+      "reason": null,
+      "targetId": null
+    },
+    {
+      "sequence": 51,
+      "tick": 1776,
+      "x": 323054,
+      "y": 72128,
+      "status": "hit",
+      "reason": null,
+      "targetId": 16
+    },
+    {
+      "sequence": 52,
+      "tick": 1813,
+      "x": 0,
+      "y": 24576,
+      "status": "miss",
+      "reason": null,
+      "targetId": null
+    },
+    {
+      "sequence": 53,
+      "tick": 1850,
+      "x": 0,
+      "y": 24576,
+      "status": "miss",
+      "reason": null,
+      "targetId": null
+    },
+    {
+      "sequence": 54,
+      "tick": 1887,
+      "x": 393995,
+      "y": 158314,
+      "status": "hit",
+      "reason": null,
+      "targetId": 17
+    },
+    {
+      "sequence": 55,
+      "tick": 1924,
+      "x": 0,
+      "y": 24576,
+      "status": "miss",
+      "reason": null,
+      "targetId": null
+    },
+    {
+      "sequence": 56,
+      "tick": 1961,
+      "x": 0,
+      "y": 24576,
+      "status": "miss",
+      "reason": null,
+      "targetId": null
+    },
+    {
+      "sequence": 57,
+      "tick": 1998,
+      "x": 149995,
+      "y": 134056,
+      "status": "hit",
+      "reason": null,
+      "targetId": 18
+    },
+    {
+      "sequence": 58,
+      "tick": 2035,
+      "x": 0,
+      "y": 24576,
+      "status": "miss",
+      "reason": null,
+      "targetId": null
+    },
+    {
+      "sequence": 59,
+      "tick": 2072,
+      "x": 0,
+      "y": 24576,
+      "status": "miss",
+      "reason": null,
+      "targetId": null
+    },
+    {
+      "sequence": 60,
+      "tick": 2109,
+      "x": 268134,
+      "y": 172674,
+      "status": "hit",
+      "reason": null,
+      "targetId": 19
+    },
+    {
+      "sequence": 61,
+      "tick": 2146,
+      "x": 0,
+      "y": 24576,
+      "status": "miss",
+      "reason": null,
+      "targetId": null
+    },
+    {
+      "sequence": 62,
+      "tick": 2183,
+      "x": 0,
+      "y": 24576,
+      "status": "miss",
+      "reason": null,
+      "targetId": null
+    },
+    {
+      "sequence": 63,
+      "tick": 2220,
+      "x": 227534,
+      "y": 81353,
+      "status": "hit",
+      "reason": null,
+      "targetId": 20
+    },
+    {
+      "sequence": 64,
+      "tick": 2257,
+      "x": 0,
+      "y": 24576,
+      "status": "miss",
+      "reason": null,
+      "targetId": null
+    },
+    {
+      "sequence": 65,
+      "tick": 2294,
+      "x": 0,
+      "y": 24576,
+      "status": "miss",
+      "reason": null,
+      "targetId": null
+    },
+    {
+      "sequence": 66,
+      "tick": 2331,
+      "x": 149891,
+      "y": 152575,
+      "status": "hit",
+      "reason": null,
+      "targetId": 21
+    },
+    {
+      "sequence": 67,
+      "tick": 2368,
+      "x": 0,
+      "y": 24576,
+      "status": "miss",
+      "reason": null,
+      "targetId": null
+    },
+    {
+      "sequence": 68,
+      "tick": 2405,
+      "x": 0,
+      "y": 24576,
+      "status": "miss",
+      "reason": null,
+      "targetId": null
+    },
+    {
+      "sequence": 69,
+      "tick": 2442,
+      "x": 309747,
+      "y": 236452,
+      "status": "hit",
+      "reason": null,
+      "targetId": 22
+    },
+    {
+      "sequence": 70,
+      "tick": 2479,
+      "x": 0,
+      "y": 24576,
+      "status": "miss",
+      "reason": null,
+      "targetId": null
+    },
+    {
+      "sequence": 71,
+      "tick": 2516,
+      "x": 0,
+      "y": 24576,
+      "status": "miss",
+      "reason": null,
+      "targetId": null
+    },
+    {
+      "sequence": 72,
+      "tick": 2553,
+      "x": 162161,
+      "y": 105758,
+      "status": "hit",
+      "reason": null,
+      "targetId": 23
+    },
+    {
+      "sequence": 73,
+      "tick": 2590,
+      "x": 0,
+      "y": 24576,
+      "status": "miss",
+      "reason": null,
+      "targetId": null
+    },
+    {
+      "sequence": 74,
+      "tick": 2627,
+      "x": 0,
+      "y": 24576,
+      "status": "miss",
+      "reason": null,
+      "targetId": null
+    },
+    {
+      "sequence": 75,
+      "tick": 2664,
+      "x": 217523,
+      "y": 140800,
+      "status": "hit",
+      "reason": null,
+      "targetId": 24
+    },
+    {
+      "sequence": 76,
+      "tick": 2701,
+      "x": 0,
+      "y": 24576,
+      "status": "miss",
+      "reason": null,
+      "targetId": null
+    },
+    {
+      "sequence": 77,
+      "tick": 2738,
+      "x": 0,
+      "y": 24576,
+      "status": "miss",
+      "reason": null,
+      "targetId": null
+    },
+    {
+      "sequence": 78,
+      "tick": 2775,
+      "x": 32292,
+      "y": 154391,
+      "status": "hit",
+      "reason": null,
+      "targetId": 25
+    },
+    {
+      "sequence": 79,
+      "tick": 2812,
+      "x": 0,
+      "y": 24576,
+      "status": "miss",
+      "reason": null,
+      "targetId": null
+    },
+    {
+      "sequence": 80,
+      "tick": 2849,
+      "x": 0,
+      "y": 24576,
+      "status": "miss",
+      "reason": null,
+      "targetId": null
+    },
+    {
+      "sequence": 81,
+      "tick": 2886,
+      "x": 254259,
+      "y": 214243,
+      "status": "hit",
+      "reason": null,
+      "targetId": 26
+    },
+    {
+      "sequence": 82,
+      "tick": 2923,
+      "x": 0,
+      "y": 24576,
+      "status": "miss",
+      "reason": null,
+      "targetId": null
+    },
+    {
+      "sequence": 83,
+      "tick": 2960,
+      "x": 0,
+      "y": 24576,
+      "status": "miss",
+      "reason": null,
+      "targetId": null
+    },
+    {
+      "sequence": 84,
+      "tick": 2997,
+      "x": 107583,
+      "y": 110073,
+      "status": "hit",
+      "reason": null,
+      "targetId": 27
+    },
+    {
+      "sequence": 85,
+      "tick": 3034,
+      "x": 0,
+      "y": 24576,
+      "status": "miss",
+      "reason": null,
+      "targetId": null
+    },
+    {
+      "sequence": 86,
+      "tick": 3071,
+      "x": 0,
+      "y": 24576,
+      "status": "miss",
+      "reason": null,
+      "targetId": null
+    },
+    {
+      "sequence": 87,
+      "tick": 3108,
+      "x": 291116,
+      "y": 238492,
+      "status": "hit",
+      "reason": null,
+      "targetId": 28
+    },
+    {
+      "sequence": 88,
+      "tick": 3145,
+      "x": 0,
+      "y": 24576,
+      "status": "miss",
+      "reason": null,
+      "targetId": null
+    },
+    {
+      "sequence": 89,
+      "tick": 3182,
+      "x": 0,
+      "y": 24576,
+      "status": "miss",
+      "reason": null,
+      "targetId": null
+    },
+    {
+      "sequence": 90,
+      "tick": 3219,
+      "x": 382527,
+      "y": 126882,
+      "status": "hit",
+      "reason": null,
+      "targetId": 29
+    },
+    {
+      "sequence": 91,
+      "tick": 3256,
+      "x": 0,
+      "y": 24576,
+      "status": "miss",
+      "reason": null,
+      "targetId": null
+    },
+    {
+      "sequence": 92,
+      "tick": 3293,
+      "x": 0,
+      "y": 24576,
+      "status": "miss",
+      "reason": null,
+      "targetId": null
+    },
+    {
+      "sequence": 93,
+      "tick": 3330,
+      "x": 406068,
+      "y": 256823,
+      "status": "hit",
+      "reason": null,
+      "targetId": 30
+    },
+    {
+      "sequence": 94,
+      "tick": 3367,
+      "x": 0,
+      "y": 24576,
+      "status": "miss",
+      "reason": null,
+      "targetId": null
+    },
+    {
+      "sequence": 95,
+      "tick": 3404,
+      "x": 0,
+      "y": 24576,
+      "status": "miss",
+      "reason": null,
+      "targetId": null
+    },
+    {
+      "sequence": 96,
+      "tick": 3441,
+      "x": 411324,
+      "y": 43657,
+      "status": "hit",
+      "reason": null,
+      "targetId": 31
+    },
+    {
+      "sequence": 97,
+      "tick": 3478,
+      "x": 0,
+      "y": 24576,
+      "status": "miss",
+      "reason": null,
+      "targetId": null
+    },
+    {
+      "sequence": 98,
+      "tick": 3515,
+      "x": 0,
+      "y": 24576,
+      "status": "miss",
+      "reason": null,
+      "targetId": null
+    },
+    {
+      "sequence": 99,
+      "tick": 3552,
+      "x": 473871,
+      "y": 124064,
+      "status": "hit",
+      "reason": null,
+      "targetId": 32
+    },
+    {
+      "sequence": 100,
+      "tick": 3589,
+      "x": 0,
+      "y": 24576,
+      "status": "miss",
+      "reason": null,
+      "targetId": null
+    },
+    {
+      "sequence": 101,
+      "tick": 3626,
+      "x": 0,
+      "y": 24576,
+      "status": "miss",
+      "reason": null,
+      "targetId": null
+    },
+    {
+      "sequence": 102,
+      "tick": 3663,
+      "x": 151592,
+      "y": 186342,
+      "status": "hit",
+      "reason": null,
+      "targetId": 33
+    },
+    {
+      "sequence": 103,
+      "tick": 3700,
+      "x": 0,
+      "y": 24576,
+      "status": "miss",
+      "reason": null,
+      "targetId": null
+    },
+    {
+      "sequence": 104,
+      "tick": 3737,
+      "x": 0,
+      "y": 24576,
+      "status": "miss",
+      "reason": null,
+      "targetId": null
+    },
+    {
+      "sequence": 105,
+      "tick": 3774,
+      "x": 467643,
+      "y": 108105,
+      "status": "hit",
+      "reason": null,
+      "targetId": 34
+    },
+    {
+      "sequence": 106,
+      "tick": 3811,
+      "x": 0,
+      "y": 24576,
+      "status": "miss",
+      "reason": null,
+      "targetId": null
+    },
+    {
+      "sequence": 107,
+      "tick": 3848,
+      "x": 0,
+      "y": 24576,
+      "status": "miss",
+      "reason": null,
+      "targetId": null
+    },
+    {
+      "sequence": 108,
+      "tick": 3885,
+      "x": 104005,
+      "y": 112813,
+      "status": "hit",
+      "reason": null,
+      "targetId": 35
+    },
+    {
+      "sequence": 109,
+      "tick": 3922,
+      "x": 0,
+      "y": 24576,
+      "status": "miss",
+      "reason": null,
+      "targetId": null
+    },
+    {
+      "sequence": 110,
+      "tick": 3959,
+      "x": 0,
+      "y": 24576,
+      "status": "miss",
+      "reason": null,
+      "targetId": null
+    },
+    {
+      "sequence": 111,
+      "tick": 3996,
+      "x": 415752,
+      "y": 91669,
+      "status": "hit",
+      "reason": null,
+      "targetId": 36
+    },
+    {
+      "sequence": 112,
+      "tick": 4033,
+      "x": 0,
+      "y": 24576,
+      "status": "miss",
+      "reason": null,
+      "targetId": null
+    },
+    {
+      "sequence": 113,
+      "tick": 4070,
+      "x": 0,
+      "y": 24576,
+      "status": "miss",
+      "reason": null,
+      "targetId": null
+    },
+    {
+      "sequence": 114,
+      "tick": 4107,
+      "x": 157609,
+      "y": 188804,
+      "status": "hit",
+      "reason": null,
+      "targetId": 37
+    },
+    {
+      "sequence": 115,
+      "tick": 4144,
+      "x": 0,
+      "y": 24576,
+      "status": "miss",
+      "reason": null,
+      "targetId": null
+    },
+    {
+      "sequence": 116,
+      "tick": 4181,
+      "x": 0,
+      "y": 24576,
+      "status": "miss",
+      "reason": null,
+      "targetId": null
+    },
+    {
+      "sequence": 117,
+      "tick": 4218,
+      "x": 130341,
+      "y": 131649,
+      "status": "hit",
+      "reason": null,
+      "targetId": 38
+    },
+    {
+      "sequence": 118,
+      "tick": 4255,
+      "x": 0,
+      "y": 24576,
+      "status": "miss",
+      "reason": null,
+      "targetId": null
+    },
+    {
+      "sequence": 119,
+      "tick": 4292,
+      "x": 0,
+      "y": 24576,
+      "status": "miss",
+      "reason": null,
+      "targetId": null
+    },
+    {
+      "sequence": 120,
+      "tick": 4329,
+      "x": 191183,
+      "y": 98474,
+      "status": "hit",
+      "reason": null,
+      "targetId": 39
+    },
+    {
+      "sequence": 121,
+      "tick": 4366,
+      "x": 0,
+      "y": 24576,
+      "status": "miss",
+      "reason": null,
+      "targetId": null
+    },
+    {
+      "sequence": 122,
+      "tick": 4403,
+      "x": 0,
+      "y": 24576,
+      "status": "miss",
+      "reason": null,
+      "targetId": null
+    },
+    {
+      "sequence": 123,
+      "tick": 4440,
+      "x": 82238,
+      "y": 60465,
+      "status": "hit",
+      "reason": null,
+      "targetId": 40
+    },
+    {
+      "sequence": 124,
+      "tick": 4477,
+      "x": 0,
+      "y": 24576,
+      "status": "miss",
+      "reason": null,
+      "targetId": null
+    },
+    {
+      "sequence": 125,
+      "tick": 4514,
+      "x": 0,
+      "y": 24576,
+      "status": "miss",
+      "reason": null,
+      "targetId": null
+    },
+    {
+      "sequence": 126,
+      "tick": 4551,
+      "x": 408768,
+      "y": 256767,
+      "status": "hit",
+      "reason": null,
+      "targetId": 41
+    },
+    {
+      "sequence": 127,
+      "tick": 4588,
+      "x": 0,
+      "y": 24576,
+      "status": "miss",
+      "reason": null,
+      "targetId": null
+    },
+    {
+      "sequence": 128,
+      "tick": 4625,
+      "x": 0,
+      "y": 24576,
+      "status": "miss",
+      "reason": null,
+      "targetId": null
+    },
+    {
+      "sequence": 129,
+      "tick": 4662,
+      "x": 124413,
+      "y": 102073,
+      "status": "hit",
+      "reason": null,
+      "targetId": 42
+    },
+    {
+      "sequence": 130,
+      "tick": 4699,
+      "x": 0,
+      "y": 24576,
+      "status": "miss",
+      "reason": null,
+      "targetId": null
+    },
+    {
+      "sequence": 131,
+      "tick": 4736,
+      "x": 0,
+      "y": 24576,
+      "status": "miss",
+      "reason": null,
+      "targetId": null
+    },
+    {
+      "sequence": 132,
+      "tick": 4773,
+      "x": 372230,
+      "y": 155603,
+      "status": "hit",
+      "reason": null,
+      "targetId": 43
+    },
+    {
+      "sequence": 133,
+      "tick": 4810,
+      "x": 0,
+      "y": 24576,
+      "status": "miss",
+      "reason": null,
+      "targetId": null
+    },
+    {
+      "sequence": 134,
+      "tick": 4847,
+      "x": 0,
+      "y": 24576,
+      "status": "miss",
+      "reason": null,
+      "targetId": null
+    },
+    {
+      "sequence": 135,
+      "tick": 4884,
+      "x": 321482,
+      "y": 247267,
+      "status": "hit",
+      "reason": null,
+      "targetId": 44
+    },
+    {
+      "sequence": 136,
+      "tick": 4921,
+      "x": 0,
+      "y": 24576,
+      "status": "miss",
+      "reason": null,
+      "targetId": null
+    },
+    {
+      "sequence": 137,
+      "tick": 4958,
+      "x": 0,
+      "y": 24576,
+      "status": "miss",
+      "reason": null,
+      "targetId": null
+    },
+    {
+      "sequence": 138,
+      "tick": 4995,
+      "x": 339437,
+      "y": 44484,
+      "status": "hit",
+      "reason": null,
+      "targetId": 45
+    },
+    {
+      "sequence": 139,
+      "tick": 5032,
+      "x": 0,
+      "y": 24576,
+      "status": "miss",
+      "reason": null,
+      "targetId": null
+    },
+    {
+      "sequence": 140,
+      "tick": 5069,
+      "x": 0,
+      "y": 24576,
+      "status": "miss",
+      "reason": null,
+      "targetId": null
+    },
+    {
+      "sequence": 141,
+      "tick": 5106,
+      "x": 310402,
+      "y": 37559,
+      "status": "hit",
+      "reason": null,
+      "targetId": 46
+    },
+    {
+      "sequence": 142,
+      "tick": 5143,
+      "x": 0,
+      "y": 24576,
+      "status": "miss",
+      "reason": null,
+      "targetId": null
+    },
+    {
+      "sequence": 143,
+      "tick": 5180,
+      "x": 0,
+      "y": 24576,
+      "status": "miss",
+      "reason": null,
+      "targetId": null
+    },
+    {
+      "sequence": 144,
+      "tick": 5217,
+      "x": 328779,
+      "y": 114497,
+      "status": "hit",
+      "reason": null,
+      "targetId": 47
+    },
+    {
+      "sequence": 145,
+      "tick": 5254,
+      "x": 0,
+      "y": 24576,
+      "status": "miss",
+      "reason": null,
+      "targetId": null
+    },
+    {
+      "sequence": 146,
+      "tick": 5291,
+      "x": 0,
+      "y": 24576,
+      "status": "miss",
+      "reason": null,
+      "targetId": null
+    },
+    {
+      "sequence": 147,
+      "tick": 5328,
+      "x": 474097,
+      "y": 117734,
+      "status": "hit",
+      "reason": null,
+      "targetId": 48
+    },
+    {
+      "sequence": 148,
+      "tick": 5365,
+      "x": 0,
+      "y": 24576,
+      "status": "miss",
+      "reason": null,
+      "targetId": null
+    },
+    {
+      "sequence": 149,
+      "tick": 5402,
+      "x": 0,
+      "y": 24576,
+      "status": "miss",
+      "reason": null,
+      "targetId": null
+    },
+    {
+      "sequence": 150,
+      "tick": 5439,
+      "x": 413171,
+      "y": 51544,
+      "status": "hit",
+      "reason": null,
+      "targetId": 49
+    },
+    {
+      "sequence": 151,
+      "tick": 5476,
+      "x": 0,
+      "y": 24576,
+      "status": "miss",
+      "reason": null,
+      "targetId": null
+    },
+    {
+      "sequence": 152,
+      "tick": 5513,
+      "x": 0,
+      "y": 24576,
+      "status": "miss",
+      "reason": null,
+      "targetId": null
+    },
+    {
+      "sequence": 153,
+      "tick": 5550,
+      "x": 448313,
+      "y": 172197,
+      "status": "hit",
+      "reason": null,
+      "targetId": 50
+    },
+    {
+      "sequence": 154,
+      "tick": 5587,
+      "x": 0,
+      "y": 24576,
+      "status": "miss",
+      "reason": null,
+      "targetId": null
+    },
+    {
+      "sequence": 155,
+      "tick": 5624,
+      "x": 0,
+      "y": 24576,
+      "status": "miss",
+      "reason": null,
+      "targetId": null
+    },
+    {
+      "sequence": 156,
+      "tick": 5661,
+      "x": 216069,
+      "y": 53638,
+      "status": "hit",
+      "reason": null,
+      "targetId": 51
+    },
+    {
+      "sequence": 157,
+      "tick": 5698,
+      "x": 0,
+      "y": 24576,
+      "status": "miss",
+      "reason": null,
+      "targetId": null
+    },
+    {
+      "sequence": 158,
+      "tick": 5735,
+      "x": 0,
+      "y": 24576,
+      "status": "miss",
+      "reason": null,
+      "targetId": null
+    },
+    {
+      "sequence": 159,
+      "tick": 5772,
+      "x": 95902,
+      "y": 206484,
+      "status": "hit",
+      "reason": null,
+      "targetId": 52
+    },
+    {
+      "sequence": 160,
+      "tick": 5809,
+      "x": 0,
+      "y": 24576,
+      "status": "miss",
+      "reason": null,
+      "targetId": null
+    },
+    {
+      "sequence": 161,
+      "tick": 5846,
+      "x": 0,
+      "y": 24576,
+      "status": "miss",
+      "reason": null,
+      "targetId": null
+    },
+    {
+      "sequence": 162,
+      "tick": 5883,
+      "x": 457564,
+      "y": 252063,
+      "status": "hit",
+      "reason": null,
+      "targetId": 53
+    },
+    {
+      "sequence": 163,
+      "tick": 5920,
+      "x": 0,
+      "y": 24576,
+      "status": "miss",
+      "reason": null,
+      "targetId": null
+    },
+    {
+      "sequence": 164,
+      "tick": 5957,
+      "x": 0,
+      "y": 24576,
+      "status": "miss",
+      "reason": null,
+      "targetId": null
+    },
+    {
+      "sequence": 165,
+      "tick": 5994,
+      "x": 383500,
+      "y": 259061,
+      "status": "hit",
+      "reason": null,
+      "targetId": 54
+    },
+    {
+      "sequence": 166,
+      "tick": 6031,
+      "x": 0,
+      "y": 24576,
+      "status": "miss",
+      "reason": null,
+      "targetId": null
+    },
+    {
+      "sequence": 167,
+      "tick": 6068,
+      "x": 0,
+      "y": 24576,
+      "status": "miss",
+      "reason": null,
+      "targetId": null
+    },
+    {
+      "sequence": 168,
+      "tick": 6105,
+      "x": 48127,
+      "y": 230058,
+      "status": "hit",
+      "reason": null,
+      "targetId": 55
+    },
+    {
+      "sequence": 169,
+      "tick": 6142,
+      "x": 0,
+      "y": 24576,
+      "status": "miss",
+      "reason": null,
+      "targetId": null
+    },
+    {
+      "sequence": 170,
+      "tick": 6179,
+      "x": 0,
+      "y": 24576,
+      "status": "miss",
+      "reason": null,
+      "targetId": null
+    },
+    {
+      "sequence": 171,
+      "tick": 6216,
+      "x": 34393,
+      "y": 113519,
+      "status": "hit",
+      "reason": null,
+      "targetId": 56
+    },
+    {
+      "sequence": 172,
+      "tick": 6253,
+      "x": 0,
+      "y": 24576,
+      "status": "miss",
+      "reason": null,
+      "targetId": null
+    },
+    {
+      "sequence": 173,
+      "tick": 6290,
+      "x": 0,
+      "y": 24576,
+      "status": "miss",
+      "reason": null,
+      "targetId": null
+    },
+    {
+      "sequence": 174,
+      "tick": 6327,
+      "x": 56144,
+      "y": 59101,
+      "status": "hit",
+      "reason": null,
+      "targetId": 57
+    },
+    {
+      "sequence": 175,
+      "tick": 6364,
+      "x": 0,
+      "y": 24576,
+      "status": "miss",
+      "reason": null,
+      "targetId": null
+    },
+    {
+      "sequence": 176,
+      "tick": 6401,
+      "x": 0,
+      "y": 24576,
+      "status": "miss",
+      "reason": null,
+      "targetId": null
+    },
+    {
+      "sequence": 177,
+      "tick": 6438,
+      "x": 53483,
+      "y": 92347,
+      "status": "hit",
+      "reason": null,
+      "targetId": 58
+    },
+    {
+      "sequence": 178,
+      "tick": 6475,
+      "x": 0,
+      "y": 24576,
+      "status": "miss",
+      "reason": null,
+      "targetId": null
+    },
+    {
+      "sequence": 179,
+      "tick": 6512,
+      "x": 0,
+      "y": 24576,
+      "status": "miss",
+      "reason": null,
+      "targetId": null
+    },
+    {
+      "sequence": 180,
+      "tick": 6549,
+      "x": 382689,
+      "y": 125563,
+      "status": "hit",
+      "reason": null,
+      "targetId": 59
+    },
+    {
+      "sequence": 181,
+      "tick": 6586,
+      "x": 0,
+      "y": 24576,
+      "status": "miss",
+      "reason": null,
+      "targetId": null
+    },
+    {
+      "sequence": 182,
+      "tick": 6623,
+      "x": 0,
+      "y": 24576,
+      "status": "miss",
+      "reason": null,
+      "targetId": null
+    },
+    {
+      "sequence": 183,
+      "tick": 6660,
+      "x": 28314,
+      "y": 164357,
+      "status": "hit",
+      "reason": null,
+      "targetId": 60
+    },
+    {
+      "sequence": 184,
+      "tick": 6697,
+      "x": 0,
+      "y": 24576,
+      "status": "miss",
+      "reason": null,
+      "targetId": null
+    },
+    {
+      "sequence": 185,
+      "tick": 6734,
+      "x": 0,
+      "y": 24576,
+      "status": "miss",
+      "reason": null,
+      "targetId": null
+    },
+    {
+      "sequence": 186,
+      "tick": 6771,
+      "x": 235059,
+      "y": 186429,
+      "status": "hit",
+      "reason": null,
+      "targetId": 61
+    },
+    {
+      "sequence": 187,
+      "tick": 6808,
+      "x": 0,
+      "y": 24576,
+      "status": "miss",
+      "reason": null,
+      "targetId": null
+    },
+    {
+      "sequence": 188,
+      "tick": 6845,
+      "x": 0,
+      "y": 24576,
+      "status": "miss",
+      "reason": null,
+      "targetId": null
+    },
+    {
+      "sequence": 189,
+      "tick": 6882,
+      "x": 351243,
+      "y": 147592,
+      "status": "hit",
+      "reason": null,
+      "targetId": 62
+    },
+    {
+      "sequence": 190,
+      "tick": 6919,
+      "x": 0,
+      "y": 24576,
+      "status": "miss",
+      "reason": null,
+      "targetId": null
+    },
+    {
+      "sequence": 191,
+      "tick": 6956,
+      "x": 0,
+      "y": 24576,
+      "status": "miss",
+      "reason": null,
+      "targetId": null
+    },
+    {
+      "sequence": 192,
+      "tick": 6993,
+      "x": 418899,
+      "y": 53859,
+      "status": "hit",
+      "reason": null,
+      "targetId": 63
+    },
+    {
+      "sequence": 193,
+      "tick": 7030,
+      "x": 0,
+      "y": 24576,
+      "status": "miss",
+      "reason": null,
+      "targetId": null
+    },
+    {
+      "sequence": 194,
+      "tick": 7067,
+      "x": 0,
+      "y": 24576,
+      "status": "miss",
+      "reason": null,
+      "targetId": null
+    },
+    {
+      "sequence": 195,
+      "tick": 7104,
+      "x": 308045,
+      "y": 81761,
+      "status": "hit",
+      "reason": null,
+      "targetId": 64
+    },
+    {
+      "sequence": 196,
+      "tick": 7141,
+      "x": 0,
+      "y": 24576,
+      "status": "miss",
+      "reason": null,
+      "targetId": null
+    },
+    {
+      "sequence": 197,
+      "tick": 7178,
+      "x": 0,
+      "y": 24576,
+      "status": "miss",
+      "reason": null,
+      "targetId": null
+    }
+  ],
+  "terminal": {
+    "state": "completed",
+    "abortReason": null,
+    "tick": 7200
+  },
+  "result": {
+    "hits": 65,
+    "misses": 130,
+    "expired": 0,
+    "rejected": 4,
+    "score": 6500,
+    "accuracyBasisPoints": 3333,
+    "medianAcquisitionTicks": 110,
+    "meanAcquisitionTicksX1000": 108307
+  }
+}

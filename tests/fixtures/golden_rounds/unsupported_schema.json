@@ -1,0 +1,37 @@
+{
+  "replaySchemaVersion": 99,
+  "rulesetVersion": 1,
+  "simulationVersion": 1,
+  "generatorVersion": 1,
+  "arithmeticVersion": 1,
+  "rulesetHash": "ec6769eac7e4aca42f568d5ad8965ac6052bc356fa66706e7fd792cbe1e4056c",
+  "ruleset": {
+    "rulesetVersion": 1,
+    "mode": "static",
+    "tickRate": 120,
+    "durationTicks": 7200,
+    "targetRadius": 32,
+    "lifetimeTicks": 120,
+    "moveSpeed": 0
+  },
+  "seed": "0",
+  "targets": [
+    { "id": 0, "spawnTick": 0, "cx": 424745, "cy": 134962, "dir": -1 }
+  ],
+  "shots": [],
+  "terminal": {
+    "state": "completed",
+    "abortReason": null,
+    "tick": 7200
+  },
+  "result": {
+    "hits": 0,
+    "misses": 0,
+    "expired": 0,
+    "rejected": 0,
+    "score": 0,
+    "accuracyBasisPoints": 0,
+    "medianAcquisitionTicks": null,
+    "meanAcquisitionTicksX1000": null
+  }
+}

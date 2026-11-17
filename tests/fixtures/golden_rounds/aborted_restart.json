@@ -1,0 +1,97 @@
+{
+  "replaySchemaVersion": 1,
+  "rulesetVersion": 1,
+  "simulationVersion": 1,
+  "generatorVersion": 1,
+  "arithmeticVersion": 1,
+  "rulesetHash": "ec6769eac7e4aca42f568d5ad8965ac6052bc356fa66706e7fd792cbe1e4056c",
+  "ruleset": {
+    "rulesetVersion": 1,
+    "mode": "static",
+    "tickRate": 120,
+    "durationTicks": 7200,
+    "targetRadius": 32,
+    "lifetimeTicks": 120,
+    "moveSpeed": 0
+  },
+  "seed": "5",
+  "targets": [
+    {
+      "id": 0,
+      "spawnTick": 0,
+      "cx": 192887,
+      "cy": 207885,
+      "dir": -1
+    },
+    {
+      "id": 1,
+      "spawnTick": 11,
+      "cx": 58674,
+      "cy": 79592,
+      "dir": -1
+    },
+    {
+      "id": 2,
+      "spawnTick": 132,
+      "cx": 472491,
+      "cy": 153052,
+      "dir": -1
+    },
+    {
+      "id": 3,
+      "spawnTick": 253,
+      "cx": 294061,
+      "cy": 139270,
+      "dir": -1
+    },
+    {
+      "id": 4,
+      "spawnTick": 374,
+      "cx": 420514,
+      "cy": 139777,
+      "dir": 1
+    },
+    {
+      "id": 5,
+      "spawnTick": 495,
+      "cx": 450737,
+      "cy": 225797,
+      "dir": -1
+    }
+  ],
+  "shots": [
+    {
+      "sequence": 0,
+      "tick": 10,
+      "x": 192887,
+      "y": 207885,
+      "status": "hit",
+      "reason": null,
+      "targetId": 0
+    },
+    {
+      "sequence": 1,
+      "tick": 20,
+      "x": 0,
+      "y": 24576,
+      "status": "miss",
+      "reason": null,
+      "targetId": null
+    }
+  ],
+  "terminal": {
+    "state": "aborted",
+    "abortReason": "restart",
+    "tick": 500
+  },
+  "result": {
+    "hits": 1,
+    "misses": 1,
+    "expired": 4,
+    "rejected": 0,
+    "score": 100,
+    "accuracyBasisPoints": 5000,
+    "medianAcquisitionTicks": 10,
+    "meanAcquisitionTicksX1000": 10000
+  }
+}

@@ -1,0 +1,556 @@
+{
+  "replaySchemaVersion": 1,
+  "rulesetVersion": 1,
+  "simulationVersion": 1,
+  "generatorVersion": 1,
+  "arithmeticVersion": 1,
+  "rulesetHash": "5f92777218e8c00094c8843123846d74515832f804d9c8c73a2fbf4405a6abc3",
+  "ruleset": {
+    "rulesetVersion": 1,
+    "mode": "moving",
+    "tickRate": 120,
+    "durationTicks": 7200,
+    "targetRadius": 32,
+    "lifetimeTicks": 120,
+    "moveSpeed": 240
+  },
+  "seed": "4",
+  "targets": [
+    {
+      "id": 0,
+      "spawnTick": 0,
+      "cx": 213754,
+      "cy": 239733,
+      "dir": 1
+    },
+    {
+      "id": 1,
+      "spawnTick": 121,
+      "cx": 241919,
+      "cy": 126563,
+      "dir": 1
+    },
+    {
+      "id": 2,
+      "spawnTick": 242,
+      "cx": 442194,
+      "cy": 138875,
+      "dir": -1
+    },
+    {
+      "id": 3,
+      "spawnTick": 363,
+      "cx": 263350,
+      "cy": 217374,
+      "dir": 1
+    },
+    {
+      "id": 4,
+      "spawnTick": 484,
+      "cx": 265942,
+      "cy": 191497,
+      "dir": 1
+    },
+    {
+      "id": 5,
+      "spawnTick": 605,
+      "cx": 383267,
+      "cy": 175046,
+      "dir": -1
+    },
+    {
+      "id": 6,
+      "spawnTick": 726,
+      "cx": 367863,
+      "cy": 67417,
+      "dir": -1
+    },
+    {
+      "id": 7,
+      "spawnTick": 847,
+      "cx": 17381,
+      "cy": 176378,
+      "dir": -1
+    },
+    {
+      "id": 8,
+      "spawnTick": 967,
+      "cx": 263035,
+      "cy": 243084,
+      "dir": 1
+    },
+    {
+      "id": 9,
+      "spawnTick": 1088,
+      "cx": 418425,
+      "cy": 93634,
+      "dir": 1
+    },
+    {
+      "id": 10,
+      "spawnTick": 1208,
+      "cx": 449354,
+      "cy": 48981,
+      "dir": -1
+    },
+    {
+      "id": 11,
+      "spawnTick": 1329,
+      "cx": 97858,
+      "cy": 238495,
+      "dir": 1
+    },
+    {
+      "id": 12,
+      "spawnTick": 1450,
+      "cx": 298763,
+      "cy": 260873,
+      "dir": 1
+    },
+    {
+      "id": 13,
+      "spawnTick": 1571,
+      "cx": 105309,
+      "cy": 206428,
+      "dir": 1
+    },
+    {
+      "id": 14,
+      "spawnTick": 1692,
+      "cx": 13503,
+      "cy": 96117,
+      "dir": -1
+    },
+    {
+      "id": 15,
+      "spawnTick": 1812,
+      "cx": 247869,
+      "cy": 256814,
+      "dir": -1
+    },
+    {
+      "id": 16,
+      "spawnTick": 1933,
+      "cx": 441066,
+      "cy": 120322,
+      "dir": 1
+    },
+    {
+      "id": 17,
+      "spawnTick": 2053,
+      "cx": 228755,
+      "cy": 156276,
+      "dir": -1
+    },
+    {
+      "id": 18,
+      "spawnTick": 2174,
+      "cx": 349124,
+      "cy": 229237,
+      "dir": 1
+    },
+    {
+      "id": 19,
+      "spawnTick": 2295,
+      "cx": 329211,
+      "cy": 68489,
+      "dir": -1
+    },
+    {
+      "id": 20,
+      "spawnTick": 2416,
+      "cx": 264727,
+      "cy": 137004,
+      "dir": 1
+    },
+    {
+      "id": 21,
+      "spawnTick": 2537,
+      "cx": 36366,
+      "cy": 112409,
+      "dir": -1
+    },
+    {
+      "id": 22,
+      "spawnTick": 2657,
+      "cx": 99391,
+      "cy": 121100,
+      "dir": 1
+    },
+    {
+      "id": 23,
+      "spawnTick": 2778,
+      "cx": 192281,
+      "cy": 189206,
+      "dir": -1
+    },
+    {
+      "id": 24,
+      "spawnTick": 2899,
+      "cx": 185824,
+      "cy": 92012,
+      "dir": -1
+    },
+    {
+      "id": 25,
+      "spawnTick": 3020,
+      "cx": 27885,
+      "cy": 117322,
+      "dir": 1
+    },
+    {
+      "id": 26,
+      "spawnTick": 3141,
+      "cx": 226218,
+      "cy": 253045,
+      "dir": -1
+    },
+    {
+      "id": 27,
+      "spawnTick": 3262,
+      "cx": 266212,
+      "cy": 194369,
+      "dir": -1
+    },
+    {
+      "id": 28,
+      "spawnTick": 3383,
+      "cx": 369542,
+      "cy": 47435,
+      "dir": 1
+    },
+    {
+      "id": 29,
+      "spawnTick": 3504,
+      "cx": 339403,
+      "cy": 43339,
+      "dir": 1
+    },
+    {
+      "id": 30,
+      "spawnTick": 3625,
+      "cx": 157053,
+      "cy": 144486,
+      "dir": -1
+    },
+    {
+      "id": 31,
+      "spawnTick": 3746,
+      "cx": 460210,
+      "cy": 142501,
+      "dir": 1
+    },
+    {
+      "id": 32,
+      "spawnTick": 3866,
+      "cx": 210148,
+      "cy": 207242,
+      "dir": 1
+    },
+    {
+      "id": 33,
+      "spawnTick": 3987,
+      "cx": 18736,
+      "cy": 251765,
+      "dir": -1
+    },
+    {
+      "id": 34,
+      "spawnTick": 4107,
+      "cx": 261366,
+      "cy": 241957,
+      "dir": -1
+    },
+    {
+      "id": 35,
+      "spawnTick": 4228,
+      "cx": 35112,
+      "cy": 213574,
+      "dir": -1
+    },
+    {
+      "id": 36,
+      "spawnTick": 4348,
+      "cx": 417228,
+      "cy": 253608,
+      "dir": -1
+    },
+    {
+      "id": 37,
+      "spawnTick": 4469,
+      "cx": 163460,
+      "cy": 200613,
+      "dir": -1
+    },
+    {
+      "id": 38,
+      "spawnTick": 4590,
+      "cx": 40854,
+      "cy": 193517,
+      "dir": -1
+    },
+    {
+      "id": 39,
+      "spawnTick": 4710,
+      "cx": 378786,
+      "cy": 50308,
+      "dir": 1
+    },
+    {
+      "id": 40,
+      "spawnTick": 4831,
+      "cx": 400760,
+      "cy": 181407,
+      "dir": 1
+    },
+    {
+      "id": 41,
+      "spawnTick": 4952,
+      "cx": 73947,
+      "cy": 155923,
+      "dir": -1
+    },
+    {
+      "id": 42,
+      "spawnTick": 5073,
+      "cx": 151158,
+      "cy": 48297,
+      "dir": -1
+    },
+    {
+      "id": 43,
+      "spawnTick": 5194,
+      "cx": 102750,
+      "cy": 78229,
+      "dir": -1
+    },
+    {
+      "id": 44,
+      "spawnTick": 5315,
+      "cx": 25168,
+      "cy": 213256,
+      "dir": 1
+    },
+    {
+      "id": 45,
+      "spawnTick": 5436,
+      "cx": 177702,
+      "cy": 251107,
+      "dir": 1
+    },
+    {
+      "id": 46,
+      "spawnTick": 5557,
+      "cx": 330976,
+      "cy": 180538,
+      "dir": -1
+    },
+    {
+      "id": 47,
+      "spawnTick": 5678,
+      "cx": 66451,
+      "cy": 149056,
+      "dir": -1
+    },
+    {
+      "id": 48,
+      "spawnTick": 5798,
+      "cx": 74464,
+      "cy": 89834,
+      "dir": 1
+    },
+    {
+      "id": 49,
+      "spawnTick": 5919,
+      "cx": 91051,
+      "cy": 48495,
+      "dir": -1
+    },
+    {
+      "id": 50,
+      "spawnTick": 6040,
+      "cx": 30322,
+      "cy": 188280,
+      "dir": 1
+    },
+    {
+      "id": 51,
+      "spawnTick": 6161,
+      "cx": 137962,
+      "cy": 237461,
+      "dir": 1
+    },
+    {
+      "id": 52,
+      "spawnTick": 6282,
+      "cx": 284478,
+      "cy": 106402,
+      "dir": 1
+    },
+    {
+      "id": 53,
+      "spawnTick": 6403,
+      "cx": 58827,
+      "cy": 69746,
+      "dir": 1
+    },
+    {
+      "id": 54,
+      "spawnTick": 6524,
+      "cx": 441369,
+      "cy": 86234,
+      "dir": -1
+    },
+    {
+      "id": 55,
+      "spawnTick": 6645,
+      "cx": 444769,
+      "cy": 43176,
+      "dir": -1
+    },
+    {
+      "id": 56,
+      "spawnTick": 6766,
+      "cx": 260605,
+      "cy": 204886,
+      "dir": -1
+    },
+    {
+      "id": 57,
+      "spawnTick": 6887,
+      "cx": 273198,
+      "cy": 40837,
+      "dir": 1
+    },
+    {
+      "id": 58,
+      "spawnTick": 7008,
+      "cx": 433615,
+      "cy": 227881,
+      "dir": 1
+    },
+    {
+      "id": 59,
+      "spawnTick": 7128,
+      "cx": 441110,
+      "cy": 214464,
+      "dir": 1
+    }
+  ],
+  "shots": [
+    {
+      "sequence": 0,
+      "tick": 966,
+      "x": 68123,
+      "y": 176378,
+      "status": "hit",
+      "reason": null,
+      "targetId": 7
+    },
+    {
+      "sequence": 1,
+      "tick": 1207,
+      "x": 479111,
+      "y": 93634,
+      "status": "hit",
+      "reason": null,
+      "targetId": 9
+    },
+    {
+      "sequence": 2,
+      "tick": 1811,
+      "x": 72001,
+      "y": 96117,
+      "status": "hit",
+      "reason": null,
+      "targetId": 14
+    },
+    {
+      "sequence": 3,
+      "tick": 2052,
+      "x": 456470,
+      "y": 120322,
+      "status": "hit",
+      "reason": null,
+      "targetId": 16
+    },
+    {
+      "sequence": 4,
+      "tick": 2656,
+      "x": 49138,
+      "y": 112409,
+      "status": "hit",
+      "reason": null,
+      "targetId": 21
+    },
+    {
+      "sequence": 5,
+      "tick": 3865,
+      "x": 437326,
+      "y": 142501,
+      "status": "hit",
+      "reason": null,
+      "targetId": 31
+    },
+    {
+      "sequence": 6,
+      "tick": 4106,
+      "x": 66768,
+      "y": 251765,
+      "status": "hit",
+      "reason": null,
+      "targetId": 33
+    },
+    {
+      "sequence": 7,
+      "tick": 4347,
+      "x": 50392,
+      "y": 213574,
+      "status": "hit",
+      "reason": null,
+      "targetId": 35
+    },
+    {
+      "sequence": 8,
+      "tick": 4709,
+      "x": 44650,
+      "y": 193517,
+      "status": "hit",
+      "reason": null,
+      "targetId": 38
+    },
+    {
+      "sequence": 9,
+      "tick": 5797,
+      "x": 19053,
+      "y": 149056,
+      "status": "hit",
+      "reason": null,
+      "targetId": 47
+    },
+    {
+      "sequence": 10,
+      "tick": 7127,
+      "x": 463921,
+      "y": 227881,
+      "status": "hit",
+      "reason": null,
+      "targetId": 58
+    }
+  ],
+  "terminal": {
+    "state": "completed",
+    "abortReason": null,
+    "tick": 7200
+  },
+  "result": {
+    "hits": 11,
+    "misses": 0,
+    "expired": 48,
+    "rejected": 0,
+    "score": 1100,
+    "accuracyBasisPoints": 10000,
+    "medianAcquisitionTicks": 119,
+    "meanAcquisitionTicksX1000": 119000
+  }
+}
