@@ -74,6 +74,9 @@ public sealed class LocalPracticeSession : ISessionClient
     /// <summary>The most recent round that reached Running and then ended; null until then and after the next Start is prepared.</summary>
     public CompletedRound? LastRound { get; private set; }
 
+    /// <summary>Exceptions thrown by event subscribers and contained by the session. Each one except from a Failed handler is also reported as <c>internalError</c>.</summary>
+    public int HandlerFaults { get; private set; }
+
     public void Start(SessionStartRequest request)
     {
         ArgumentNullException.ThrowIfNull(request);
@@ -362,7 +365,7 @@ public sealed class LocalPracticeSession : ISessionClient
 
         RoundResult result = sim.Result;
         ReplayRecord replay = ReplayRecorder.From(sim, rules, _seed);
-        ReplayReport selfCheck = ReplayRunner.Run(replay);
+        ReplayReport selfCheck = ReplaySelfCheck.Run(replay);
         SessionResultDto dto = SessionMapper.Result(RoundId, rules, _rulesHash, result);
         dto = Checked(dto, PayloadLimits.Validate(dto));
         LastRound = new CompletedRound(dto, _rulesetId, rules, _inputCategory, replay, selfCheck, abortDetail);
@@ -467,7 +470,10 @@ public sealed class LocalPracticeSession : ISessionClient
         _pendingSnapshot = Checked(snapshot, PayloadLimits.Validate(snapshot));
     }
 
-    /// <summary>Raises staged events: outcomes, then one snapshot, then errors, then the result. Commands issued by handlers are flushed by the same loop.</summary>
+    /// <summary>
+    /// Raises staged events: outcomes, then one snapshot, then errors, then the result. Commands issued by handlers are flushed by the same loop.
+    /// Each subscriber is invoked on its own, so one that throws neither skips the others nor escapes into the caller's frame.
+    /// </summary>
     private void Flush()
     {
         if (_flushing)
@@ -491,28 +497,69 @@ public sealed class LocalPracticeSession : ISessionClient
 
                 foreach (ShotOutcomeDto outcome in outcomes)
                 {
-                    ShotResolved?.Invoke(outcome);
+                    Raise(ShotResolved, outcome, reportFault: true);
                 }
 
                 if (snapshot is not null)
                 {
-                    StateChanged?.Invoke(snapshot);
+                    Raise(StateChanged, snapshot, reportFault: true);
                 }
 
                 foreach (SessionError error in errors)
                 {
-                    Failed?.Invoke(error);
+                    // A Failed handler that throws is only counted; reporting it through Failed again could loop.
+                    Raise(Failed, error, reportFault: false);
                 }
 
                 if (result is not null)
                 {
-                    Completed?.Invoke(result);
+                    Raise(Completed, result, reportFault: true);
                 }
             }
         }
         finally
         {
             _flushing = false;
+        }
+    }
+
+    private void Raise<T>(Action<T>? handlers, T value, bool reportFault)
+    {
+        if (handlers is null)
+        {
+            return;
+        }
+
+        if (handlers.HasSingleTarget)
+        {
+            Invoke(handlers, value, reportFault);
+            return;
+        }
+
+        foreach (Delegate handler in handlers.GetInvocationList())
+        {
+            if (_disposed)
+            {
+                return;
+            }
+
+            Invoke((Action<T>)handler, value, reportFault);
+        }
+    }
+
+    private void Invoke<T>(Action<T> handler, T value, bool reportFault)
+    {
+        try
+        {
+            handler(value);
+        }
+        catch (Exception ex)
+        {
+            HandlerFaults++;
+            if (reportFault && !_disposed)
+            {
+                _pendingErrors.Add(Error(SessionErrorCodes.InternalError, $"An event handler threw {ex.GetType().Name}."));
+            }
         }
     }
 

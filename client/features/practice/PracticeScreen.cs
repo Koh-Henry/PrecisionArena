@@ -15,6 +15,8 @@ public partial class PracticeScreen : Node
     private ArenaView _arena = null!;
     private FeedbackAudio _audio = null!;
     private bool _suppressRouting;
+    private bool _routed;
+    private SessionResultDto? _suppressedResult;
     private int? _lastCountdown;
 
     public ISessionClient Session { get; private set; } = null!;
@@ -76,21 +78,36 @@ public partial class PracticeScreen : Node
         else if (@event.IsActionPressed(InputActions.Menu))
         {
             GetViewport().SetInputAsHandled();
-            StopQuietly(StopReason.Menu);
-            _router.ShowMenu();
+            if (StopQuietly(StopReason.Menu) is { } completed)
+            {
+                ShowResults(completed);
+            }
+            else
+            {
+                ShowMenu();
+            }
         }
     }
 
     private void Restart()
     {
-        StopQuietly(StopReason.Restart);
+        if (StopQuietly(StopReason.Restart) is { } completed)
+        {
+            ShowResults(completed);
+            return;
+        }
+
         Session.Start(_request);
     }
 
-    /// <summary>Stops without routing to results: the caller decides where to go next.</summary>
-    private void StopQuietly(StopReason reason)
+    /// <summary>
+    /// Stops without routing to results: the caller decides where to go next. Returns the result when the stop's
+    /// final running step reached the deadline, so a round that completed anyway is shown rather than discarded.
+    /// </summary>
+    private SessionResultDto? StopQuietly(StopReason reason)
     {
         _suppressRouting = true;
+        _suppressedResult = null;
         try
         {
             Session.Stop(reason);
@@ -99,6 +116,32 @@ public partial class PracticeScreen : Node
         {
             _suppressRouting = false;
         }
+
+        return _suppressedResult is { Terminal: SessionStates.Completed } completed ? completed : null;
+    }
+
+    private void ShowResults(SessionResultDto result)
+    {
+        _router.ShowResults(new ResultsModel(result, _request, _rules));
+        _routed = true;
+    }
+
+    private void ShowMenu(string? message = null)
+    {
+        _router.ShowMenu(message);
+        _routed = true;
+    }
+
+    /// <summary>Runs after the frame's events: a failure that ended the round without a result would otherwise leave a dead screen.</summary>
+    private void LeaveIfStranded(SessionError error)
+    {
+        // A null snapshot here means the start itself failed, so no round is coming.
+        if (!IsInstanceValid(this) || !IsInsideTree() || _routed || LastSnapshot is { State: SessionStates.Countdown or SessionStates.Running })
+        {
+            return;
+        }
+
+        ShowMenu($"Round stopped ({error.Code}): {error.Message}");
     }
 
     private void OnStateChanged(SessionSnapshot snapshot)
@@ -151,12 +194,18 @@ public partial class PracticeScreen : Node
 
     private void OnCompleted(SessionResultDto result)
     {
-        if (_suppressRouting || result.RoundId != RoundId)
+        if (result.RoundId != RoundId)
         {
             return;
         }
 
-        _router.ShowResults(new ResultsModel(result, _request, _rules));
+        if (_suppressRouting)
+        {
+            _suppressedResult = result;
+            return;
+        }
+
+        ShowResults(result);
     }
 
     private void OnFailed(SessionError error)
@@ -169,5 +218,7 @@ public partial class PracticeScreen : Node
         {
             GD.PushWarning($"Session error: {error.Code}: {error.Message}");
         }
+
+        Callable.From(() => LeaveIfStranded(error)).CallDeferred();
     }
 }

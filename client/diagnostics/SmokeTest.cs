@@ -198,6 +198,40 @@ public partial class SmokeTest : Node
         yield return true;
         double orphansAfter = Performance.GetMonitor(Performance.Monitor.ObjectOrphanNodeCount);
         Check(orphansAfter <= orphansBefore, $"orphan nodes grew from {orphansBefore} to {orphansAfter}");
+
+        foreach (bool s in RestartAtTheDeadline())
+        {
+            yield return s;
+        }
+    }
+
+    /// <summary>S10: R pressed after the deadline but before the pump that would finish the round shows the completed result instead of discarding it.</summary>
+    private IEnumerable<bool> RestartAtTheDeadline()
+    {
+        _scenario = "S10";
+        int endedBefore = _main.Services.RoundsEnded;
+        Click(Ui.Centre(Screen<MainMenu>().StartButton));
+        foreach (bool s in WaitFor<PracticeScreen>())
+        {
+            yield return s;
+        }
+
+        PracticeScreen practice = Screen<PracticeScreen>();
+        foreach (bool s in AdvanceUntil(() => practice.LastSnapshot is { State: SessionStates.Running, Tick: >= 7_170 } || Router.Current is not PracticeScreen, "the last 30 ticks"))
+        {
+            yield return s;
+        }
+
+        Check(practice.LastSnapshot!.State == SessionStates.Running, $"round left Running early ({practice.LastSnapshot.State})");
+        _clock.Advance(((7_200L - practice.LastSnapshot.Tick) * 1_000_000 / 120) + 10_000);
+        Key(Godot.Key.R);
+        foreach (bool s in WaitFor<ResultsScreen>())
+        {
+            yield return s;
+        }
+
+        Check(Screen<ResultsScreen>().Model.Result.Terminal == SessionStates.Completed, "the deadline round was not shown as completed");
+        Check(_main.Services.RoundsEnded - endedBefore == 1, $"expected one result, saw {_main.Services.RoundsEnded - endedBefore}");
     }
 
     private T Screen<T>()
