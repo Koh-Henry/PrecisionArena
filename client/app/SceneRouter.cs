@@ -20,7 +20,7 @@ public sealed class SceneRouter
     public void ShowMenu(string? message = null)
     {
         var menu = new MainMenu();
-        menu.Init(this, message);
+        menu.Init(this, _services, message);
         Show(menu);
     }
 
@@ -36,6 +36,20 @@ public sealed class SceneRouter
         var results = new ResultsScreen();
         results.Init(this, model);
         Show(results);
+    }
+
+    public void ShowHistory()
+    {
+        var history = new HistoryScreen();
+        history.Init(this, _services);
+        Show(history);
+    }
+
+    public void ShowSettings()
+    {
+        var settings = new SettingsScreen();
+        settings.Init(this, _services);
+        Show(settings);
     }
 
     private void Show(Node screen) => Callable.From(() => Replace(screen)).CallDeferred();

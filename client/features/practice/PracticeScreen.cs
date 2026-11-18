@@ -65,8 +65,14 @@ public partial class PracticeScreen : Node
         Router = new InputRouter();
         Router.Init(Session, _services.Clock, _arena, () => LastSnapshot);
         AddChild(Router);
+        GetTree().Root.SizeChanged += OnSizeChanged;
         Session.Start(_request);
     }
+
+    public override void _ExitTree() => GetTree().Root.SizeChanged -= OnSizeChanged;
+
+    /// <summary>Called by Main on application or window focus loss.</summary>
+    public void OnFocusLost() => Interrupt(StopReason.FocusLoss);
 
     public override void _UnhandledInput(InputEvent @event)
     {
@@ -100,6 +106,24 @@ public partial class PracticeScreen : Node
         Session.Start(_request);
     }
 
+    private void OnSizeChanged() => Interrupt(StopReason.DisplayChange);
+
+    /// <summary>Focus loss or a display change: a running round goes to results; a countdown has no result, so return to the menu.</summary>
+    private void Interrupt(StopReason reason)
+    {
+        if (!IsRoundActive)
+        {
+            return;
+        }
+
+        Session.Stop(reason);
+        if (!_routed)
+        {
+            string why = reason == StopReason.FocusLoss ? DisplayFormat.AbortReason("focusLoss") : DisplayFormat.AbortReason(null, SessionErrorCodes.DisplayChanged);
+            ShowMenu("Round cancelled: " + why + ".");
+        }
+    }
+
     /// <summary>
     /// Stops without routing to results: the caller decides where to go next. Returns the result when the stop's
     /// final running step reached the deadline, so a round that completed anyway is shown rather than discarded.
@@ -122,7 +146,7 @@ public partial class PracticeScreen : Node
 
     private void ShowResults(SessionResultDto result)
     {
-        _router.ShowResults(new ResultsModel(result, _request, _rules));
+        _router.ShowResults(new ResultsModel(result, _request, _rules, _services.RecordFor(result.RoundId)));
         _routed = true;
     }
 
