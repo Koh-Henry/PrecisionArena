@@ -43,7 +43,7 @@ Record the hardware for every run. A row the available hardware can't exercise i
 | D9 | 720p, 1080p, 1440p, 4K, ultrawide (or the nearest available) | Same as D7; letterbox bars never fire shots | not tested by hand: only the built-in 2560×1600 panel was used (smoke S9 covers five window sizes headless) |
 | D10 | Multi-monitor: move the window to the other monitor between rounds | Plays normally; moving it during a round aborts | not tested: no second monitor connected |
 | D11 | Mouse polling rates 125 / 500 / 1000 Hz where available | Every press produces exactly one outcome (feedback ring recolours) | not tested: polling rate not changed |
-| D12 | In Settings, tick and untick Fullscreen, press F11, then Back | The window switches as soon as the box is ticked; F11 flips the box too; Back keeps whatever the box shows | |
+| D12 | In Settings, tick and untick Fullscreen, press F11, then Back | The window switches as soon as the box is ticked; F11 flips the box too; Back keeps whatever the box shows | pass (commit `33f6b32`) |
 
 ## Persistence
 
