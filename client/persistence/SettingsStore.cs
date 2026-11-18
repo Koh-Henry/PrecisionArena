@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Globalization;
 using System.IO;
 using Godot;
 using PrecisionArena.ClientCore;
@@ -26,8 +25,15 @@ public sealed class SettingsStore
         Error error = config.Load(_path);
         if (error != Error.Ok)
         {
-            Preserve();
-            return (PracticeSettings.Defaults, $"Settings could not be read ({error}); defaults are used.");
+            // Rewrite defaults only once the original is safely copied aside, so the copy isn't repeated on every launch.
+            if (!CorruptCopies.TryPreserve(new PhysicalFileStore(), _path, DateTimeOffset.UtcNow))
+            {
+                GD.PushWarning("Could not keep a copy of the unreadable settings file; it is left unchanged.");
+                return (PracticeSettings.Defaults, $"Settings could not be read ({error}); defaults are used.");
+            }
+
+            string? saveError = Save(PracticeSettings.Defaults);
+            return (PracticeSettings.Defaults, $"Settings could not be read ({error}); a copy was kept and defaults are used.{(saveError is null ? string.Empty : " " + saveError)}");
         }
 
         PracticeSettings defaults = PracticeSettings.Defaults;
@@ -56,17 +62,5 @@ public sealed class SettingsStore
         Directory.CreateDirectory(Path.GetDirectoryName(_path)!);
         Error error = config.Save(_path);
         return error == Error.Ok ? null : $"Settings were not saved ({error}).";
-    }
-
-    private void Preserve()
-    {
-        try
-        {
-            File.Copy(_path, $"{_path}.corrupt-{DateTime.UtcNow.ToString("yyyyMMddTHHmmssfffZ", CultureInfo.InvariantCulture)}", overwrite: true);
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            GD.PushWarning($"Could not keep a copy of the unreadable settings file: {ex.Message}");
-        }
     }
 }

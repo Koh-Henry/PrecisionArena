@@ -52,3 +52,4 @@ Record the hardware for every run. A row the available hardware can't exercise i
 | S2 | Make `%APPDATA%\Godot\app_userdata\Precision Arena\` read-only, then finish a round | Results show "Not saved: …"; the game keeps running | |
 | S3 | Corrupt `practice_history_v1.json` by hand, then relaunch | Menu says the last good copy was restored; a `.corrupt-*` copy exists | |
 | S4 | Turn on Save replays and finish a round | A file appears under `replays\`; at most 20 are kept | |
+| S5 | Corrupt `settings.cfg` by hand, then relaunch twice | First launch: "a copy was kept and defaults are used"; second launch: no settings warning; one `settings.cfg.corrupt-*` file | |

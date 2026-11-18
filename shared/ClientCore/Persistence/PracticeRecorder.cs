@@ -27,6 +27,8 @@ public sealed class ReplayArchive
     public SaveResult Save(ReplayRecord replay, long roundId, DateTimeOffset at)
     {
         ArgumentNullException.ThrowIfNull(replay);
+        string path = Path.Combine(_directory, string.Create(CultureInfo.InvariantCulture, $"{at.UtcDateTime:yyyyMMddTHHmmssfffZ}-{roundId}.json"));
+        string temp = path + ".tmp";
         try
         {
             byte[] bytes = Encoding.UTF8.GetBytes(ReplaySerializer.Serialize(replay));
@@ -36,9 +38,8 @@ public sealed class ReplayArchive
             }
 
             _files.CreateDirectory(_directory);
-            string path = Path.Combine(_directory, string.Create(CultureInfo.InvariantCulture, $"{at.UtcDateTime:yyyyMMddTHHmmssfffZ}-{roundId}.json"));
-            _files.WriteFlushed(path + ".tmp", bytes);
-            _files.Move(path + ".tmp", path, overwrite: true);
+            _files.WriteFlushed(temp, bytes);
+            _files.Move(temp, path, overwrite: true);
             IReadOnlyList<string> saved = _files.List(_directory, "*.json");
             for (int i = 0; i < saved.Count - MaxFiles; i++)
             {
@@ -49,7 +50,24 @@ public sealed class ReplayArchive
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
+            TryDelete(temp);
             return SaveResult.Failed(ex.Message);
+        }
+    }
+
+    // Best effort: pruning lists only *.json, so a leftover temp file would never be cleaned up otherwise.
+    private void TryDelete(string path)
+    {
+        try
+        {
+            if (_files.Exists(path))
+            {
+                _files.Delete(path);
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // The temp name is unique per round, so a leftover never blocks a later save.
         }
     }
 }

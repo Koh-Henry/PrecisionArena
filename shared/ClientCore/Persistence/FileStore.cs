@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 
 namespace PrecisionArena.ClientCore;
@@ -29,6 +30,35 @@ public interface IFileStore
     IReadOnlyList<string> List(string directory, string pattern);
 
     void CreateDirectory(string path);
+}
+
+/// <summary>Keeps an unreadable file's original beside it as <c>&lt;name&gt;.corrupt-&lt;yyyyMMddTHHmmssfffZ&gt;</c>, pruned to the newest few.</summary>
+public static class CorruptCopies
+{
+    public const int MaxCopies = 3;
+
+    /// <summary>False when the copy could not be made; the original is then left untouched and must not be overwritten.</summary>
+    public static bool TryPreserve(IFileStore files, string path, DateTimeOffset utcNow, int keep = MaxCopies)
+    {
+        ArgumentNullException.ThrowIfNull(files);
+        ArgumentException.ThrowIfNullOrEmpty(path);
+        try
+        {
+            string stamp = utcNow.UtcDateTime.ToString("yyyyMMddTHHmmssfffZ", CultureInfo.InvariantCulture);
+            files.Copy(path, $"{path}.corrupt-{stamp}");
+            IReadOnlyList<string> copies = files.List(Path.GetDirectoryName(path) ?? string.Empty, Path.GetFileName(path) + ".corrupt-*");
+            for (int i = 0; i < copies.Count - keep; i++)
+            {
+                files.Delete(copies[i]);
+            }
+
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return false;
+        }
+    }
 }
 
 public sealed class PhysicalFileStore : IFileStore

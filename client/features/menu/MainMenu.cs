@@ -51,7 +51,7 @@ public partial class MainMenu : Control
         modes.AddChild(StaticButton);
         modes.AddChild(MovingButton);
         string rules = settings.IsCustom
-            ? $"Custom practice: radius {settings.TargetRadius}, lifetime {DisplayFormat.Seconds(settings.LifetimeTicks, 120)} s"
+            ? $"Custom practice: radius {settings.TargetRadius}, lifetime {DisplayFormat.Seconds(settings.LifetimeTicks, RulesetCatalog.TickRateFor(settings.DefaultMode))} s"
             : "Preset rules";
         box.AddChild(Ui.Label(rules, 22));
 

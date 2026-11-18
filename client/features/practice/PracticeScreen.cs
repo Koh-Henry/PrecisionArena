@@ -146,7 +146,8 @@ public partial class PracticeScreen : Node
 
     private void ShowResults(SessionResultDto result)
     {
-        _router.ShowResults(new ResultsModel(result, _request, _rules, _services.RecordFor(result.RoundId)));
+        // The router attaches the saved record when it builds the screen, after the deferred record has run.
+        _router.ShowResults(new ResultsModel(result, _request, _rules, null));
         _routed = true;
     }
 

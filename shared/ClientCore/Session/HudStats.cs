@@ -53,9 +53,11 @@ public static class DisplayFormat
     public static string Configuration(PracticeSummary summary)
     {
         ArgumentNullException.ThrowIfNull(summary);
-        string mode = summary.Mode == PracticeSummary.MovingMode ? "Moving" : "Static";
+        bool moving = summary.Mode == PracticeSummary.MovingMode;
+        string mode = moving ? "Moving" : "Static";
+        int tickRate = RulesetCatalog.TickRateFor(moving ? PracticeMode.Moving : PracticeMode.Static);
         return summary.RulesetId == PayloadLimits.CustomPracticeRulesetId
-            ? string.Create(CultureInfo.InvariantCulture, $"{mode} · r={summary.TargetRadius}, {Seconds(summary.LifetimeTicks, PracticeTickRate)} s")
+            ? string.Create(CultureInfo.InvariantCulture, $"{mode} · r={summary.TargetRadius}, {Seconds(summary.LifetimeTicks, tickRate)} s")
             : mode;
     }
 
@@ -85,6 +87,4 @@ public static class DisplayFormat
         var parts = new[] { record.Saved ? "Saved" : string.Empty, best, record.Message ?? string.Empty };
         return string.Join("  ·  ", Array.FindAll(parts, p => p.Length > 0));
     }
-
-    private const int PracticeTickRate = 120;
 }

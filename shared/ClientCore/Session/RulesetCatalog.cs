@@ -20,6 +20,9 @@ public static class RulesetCatalog
     public static Ruleset PresetFor(PracticeMode mode) =>
         mode == PracticeMode.Moving ? Ruleset.MovingClickV1 : Ruleset.StaticClickV1;
 
+    /// <summary>Custom practice keeps its preset's tick rate, so this is the rate for every configuration of the mode.</summary>
+    public static int TickRateFor(PracticeMode mode) => PresetFor(mode).TickRate;
+
     public static string PresetIdFor(PracticeMode mode) =>
         mode == PracticeMode.Moving ? MovingClickV1Id : StaticClickV1Id;
 

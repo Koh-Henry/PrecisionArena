@@ -108,7 +108,7 @@ public partial class SettingsScreen : Control
     private void Refresh()
     {
         _radiusValue.Text = _draft.TargetRadius.ToString(CultureInfo.InvariantCulture);
-        _lifetimeValue.Text = DisplayFormat.Seconds(_draft.LifetimeTicks, 120) + " s";
+        _lifetimeValue.Text = DisplayFormat.Seconds(_draft.LifetimeTicks, RulesetCatalog.TickRateFor(_draft.DefaultMode)) + " s";
         _volumeValue.Text = _draft.MasterVolumePercent.ToString(CultureInfo.InvariantCulture) + "%";
     }
 

@@ -58,7 +58,7 @@ public sealed class AppServices
         }
     }
 
-    /// <summary>Creates a session and subscribes first, so recording runs before any screen handler sees the result.</summary>
+    /// <summary>Creates a session and subscribes first, so the deferred record is queued before any screen's deferred switch.</summary>
     public ISessionClient CreateSession()
     {
         var session = new LocalPracticeSession(Clock, _entropy);
@@ -90,7 +90,16 @@ public sealed class AppServices
             GD.PushError($"Replay self-check failed for round {round.Result.RoundId}: {string.Join("; ", round.SelfCheck.Mismatches.Take(5))}");
         }
 
-        LastRecord = Recorder.Record(round, _utcNow(), Settings.SaveReplays);
+        // A round can end inside an input callback (R, Escape, focus loss), so the disk writes run at the end of the
+        // frame instead. This call is queued before any screen's deferred switch, so results always find the record.
+        DateTimeOffset at = _utcNow();
+        bool saveReplay = Settings.SaveReplays;
+        Callable.From(() => Record(round, at, saveReplay)).CallDeferred();
+    }
+
+    private void Record(CompletedRound round, DateTimeOffset at, bool saveReplay)
+    {
+        LastRecord = Recorder.Record(round, at, saveReplay);
         if (LastRecord.Message is { } message)
         {
             GD.PushWarning(message);
