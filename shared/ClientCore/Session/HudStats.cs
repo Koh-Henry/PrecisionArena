@@ -48,4 +48,43 @@ public static class DisplayFormat
         "queueOverflow" => "too many clicks were queued",
         _ => "an internal error",
     };
+
+    /// <summary>"Static", or "Moving · r=40, 1.50 s" for custom practice.</summary>
+    public static string Configuration(PracticeSummary summary)
+    {
+        ArgumentNullException.ThrowIfNull(summary);
+        string mode = summary.Mode == PracticeSummary.MovingMode ? "Moving" : "Static";
+        return summary.RulesetId == PayloadLimits.CustomPracticeRulesetId
+            ? string.Create(CultureInfo.InvariantCulture, $"{mode} · r={summary.TargetRadius}, {Seconds(summary.LifetimeTicks, PracticeTickRate)} s")
+            : mode;
+    }
+
+    /// <summary>One history row, with the recording time shown in <paramref name="zone"/>.</summary>
+    public static string HistoryLine(PracticeSummary summary, TimeZoneInfo zone)
+    {
+        ArgumentNullException.ThrowIfNull(summary);
+        ArgumentNullException.ThrowIfNull(zone);
+        DateTimeOffset at = TimeZoneInfo.ConvertTime(DateTimeOffset.Parse(summary.RecordedAtUtc, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind), zone);
+        string outcome = summary.Terminal == PracticeSummary.Completed ? "completed" : "aborted: " + AbortReason(summary.AbortReason, summary.AbortDetail);
+        return string.Create(
+            CultureInfo.InvariantCulture,
+            $"{at:yyyy-MM-dd HH:mm}  {Configuration(summary)}  {outcome}  Score {summary.Score}  {Accuracy(summary.AccuracyBasisPoints)}  {summary.Hits}/{summary.Misses}");
+    }
+
+    /// <summary>Results-screen line: saved state, personal best and any save message.</summary>
+    public static string RecordLine(RecordOutcome? record)
+    {
+        if (record is null)
+        {
+            return "Not recorded";
+        }
+
+        string best = record.NewPersonalBest
+            ? record.PreviousBest is { } previous ? string.Create(CultureInfo.InvariantCulture, $"New personal best (previous {previous.Score})") : "New personal best"
+            : record.PreviousBest is { } current ? string.Create(CultureInfo.InvariantCulture, $"Personal best {current.Score}") : string.Empty;
+        var parts = new[] { record.Saved ? "Saved" : string.Empty, best, record.Message ?? string.Empty };
+        return string.Join("  ·  ", Array.FindAll(parts, p => p.Length > 0));
+    }
+
+    private const int PracticeTickRate = 120;
 }
