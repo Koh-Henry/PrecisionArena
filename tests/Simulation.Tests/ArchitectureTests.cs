@@ -16,6 +16,7 @@ public class ArchitectureTests
             .ToList();
 
         Assert.DoesNotContain(referenced, n => n == "PrecisionArena.Protocol");
+        Assert.DoesNotContain(referenced, n => n == "PrecisionArena.ClientCore");
         Assert.DoesNotContain(referenced, n => n.StartsWith("GodotSharp", StringComparison.Ordinal));
     }
 }

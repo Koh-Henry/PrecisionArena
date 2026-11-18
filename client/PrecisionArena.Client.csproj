@@ -8,5 +8,6 @@
   <ItemGroup>
     <ProjectReference Include="../shared/Simulation/PrecisionArena.Simulation.csproj" />
     <ProjectReference Include="../shared/Protocol/PrecisionArena.Protocol.csproj" />
+    <ProjectReference Include="../shared/ClientCore/PrecisionArena.ClientCore.csproj" />
   </ItemGroup>
 </Project>
