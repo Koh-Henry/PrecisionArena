@@ -68,12 +68,22 @@ public partial class SettingsScreen : Control
         Row(grid, "Target lifetime", Lifetime, _lifetimeValue);
 
         Fullscreen = new CheckBox { ButtonPressed = _draft.Fullscreen };
-        Fullscreen.Toggled += on => _draft = _draft with { Fullscreen = on };
+        // Fullscreen and volume take effect at once so the player can see and hear them; all settings are saved on leaving.
+        Fullscreen.Toggled += on =>
+        {
+            _draft = _draft with { Fullscreen = on };
+            AppServices.ApplyFullscreen(_draft);
+        };
         Row(grid, "Fullscreen", Fullscreen, null);
 
         Volume = Slider(0, 100, 5, _draft.MasterVolumePercent);
         _volumeValue = Ui.Label(string.Empty, 24);
-        Volume.ValueChanged += v => { _draft = _draft with { MasterVolumePercent = (int)v }; Refresh(); };
+        Volume.ValueChanged += v =>
+        {
+            _draft = _draft with { MasterVolumePercent = (int)v };
+            AppServices.ApplyVolume(_draft);
+            Refresh();
+        };
         Row(grid, "Volume", Volume, _volumeValue);
 
         SaveReplays = new CheckBox { ButtonPressed = _draft.SaveReplays };
@@ -92,6 +102,12 @@ public partial class SettingsScreen : Control
         {
             GetViewport().SetInputAsHandled();
             Leave();
+        }
+        else if (@event.IsActionPressed(InputActions.ToggleFullscreen))
+        {
+            // Handled here rather than in Main, so the checkbox (and the draft saved on leaving) stays in step with the window.
+            GetViewport().SetInputAsHandled();
+            Fullscreen.ButtonPressed = !Fullscreen.ButtonPressed;
         }
     }
 

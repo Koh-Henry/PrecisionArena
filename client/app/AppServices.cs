@@ -48,13 +48,25 @@ public sealed class AppServices
 
     public static void Apply(PracticeSettings settings)
     {
+        ApplyVolume(settings);
+        ApplyFullscreen(settings);
+    }
+
+    public static void ApplyVolume(PracticeSettings settings)
+    {
         ArgumentNullException.ThrowIfNull(settings);
         AudioServer.SetBusMute(0, settings.MasterVolumePercent == 0);
         AudioServer.SetBusVolumeDb(0, Mathf.LinearToDb(Math.Max(settings.MasterVolumePercent, 1) / 100f));
-        DisplayServer.WindowMode mode = settings.Fullscreen ? DisplayServer.WindowMode.Fullscreen : DisplayServer.WindowMode.Windowed;
-        if (DisplayServer.WindowGetMode() != mode)
+    }
+
+    /// <summary>Switches only when fullscreen-ness differs, so a maximized or minimized window is left as it is.</summary>
+    public static void ApplyFullscreen(PracticeSettings settings)
+    {
+        ArgumentNullException.ThrowIfNull(settings);
+        bool fullscreen = DisplayServer.WindowGetMode() is DisplayServer.WindowMode.Fullscreen or DisplayServer.WindowMode.ExclusiveFullscreen;
+        if (fullscreen != settings.Fullscreen)
         {
-            DisplayServer.WindowSetMode(mode);
+            DisplayServer.WindowSetMode(settings.Fullscreen ? DisplayServer.WindowMode.Fullscreen : DisplayServer.WindowMode.Windowed);
         }
     }
 
