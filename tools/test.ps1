@@ -9,7 +9,8 @@ if ($LASTEXITCODE -ne 0) { [Console]::Error.WriteLine("restore failed ($LASTEXIT
 
 $targets = @(
     @{ Name = 'Simulation'; Project = 'tests/Simulation.Tests/PrecisionArena.Simulation.Tests.csproj'; Include = '[PrecisionArena.Simulation]*' },
-    @{ Name = 'Protocol';   Project = 'tests/Protocol.Tests/PrecisionArena.Protocol.Tests.csproj';     Include = '[PrecisionArena.Protocol]*' }
+    @{ Name = 'Protocol';   Project = 'tests/Protocol.Tests/PrecisionArena.Protocol.Tests.csproj';     Include = '[PrecisionArena.Protocol]*' },
+    @{ Name = 'ClientCore'; Project = 'tests/ClientCore.Tests/PrecisionArena.ClientCore.Tests.csproj'; Include = '[PrecisionArena.ClientCore]*' }
 )
 
 foreach ($t in $targets) {

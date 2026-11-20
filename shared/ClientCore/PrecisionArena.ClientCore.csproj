@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <RootNamespace>PrecisionArena.ClientCore</RootNamespace>
+  </PropertyGroup>
+  <!-- Engine-free practice client logic. No Godot package, so the compiler enforces the boundary. The future server must not reference this project. -->
+  <ItemGroup>
+    <ProjectReference Include="../Simulation/PrecisionArena.Simulation.csproj" />
+    <ProjectReference Include="../Protocol/PrecisionArena.Protocol.csproj" />
+  </ItemGroup>
+</Project>

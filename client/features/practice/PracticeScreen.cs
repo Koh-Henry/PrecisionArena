@@ -1,0 +1,224 @@
+using System;
+using Godot;
+using PrecisionArena.ClientCore;
+using PrecisionArena.Protocol;
+
+namespace PrecisionArena.Client;
+
+/// <summary>One practice screen: owns the session controller, input router and views. Presents DTOs only.</summary>
+public partial class PracticeScreen : Node
+{
+    private SceneRouter _router = null!;
+    private AppServices _services = null!;
+    private SessionStartRequest _request = null!;
+    private PublicRulesetDto _rules = null!;
+    private ArenaView _arena = null!;
+    private FeedbackAudio _audio = null!;
+    private bool _suppressRouting;
+    private bool _routed;
+    private SessionResultDto? _suppressedResult;
+    private int? _lastCountdown;
+
+    public ISessionClient Session { get; private set; } = null!;
+
+    public InputRouter Router { get; private set; } = null!;
+
+    public Hud Hud { get; private set; } = null!;
+
+    public SessionSnapshot? LastSnapshot { get; private set; }
+
+    public ShotOutcomeDto? LastOutcome { get; private set; }
+
+    public int ResolvedShots { get; private set; }
+
+    public long RoundId => LastSnapshot?.RoundId ?? LocalPracticeSession.NoRound;
+
+    public bool IsRoundActive => LastSnapshot is null || LastSnapshot.State is SessionStates.Countdown or SessionStates.Running;
+
+    public void Init(SceneRouter router, AppServices services, SessionStartRequest request)
+    {
+        _router = router;
+        _services = services;
+        _request = request;
+    }
+
+    public override void _Ready()
+    {
+        _rules = RulesetCatalog.Describe(_request) ?? throw new InvalidOperationException("The practice request is invalid.");
+        _arena = new ArenaView();
+        AddChild(_arena);
+        var hudLayer = new CanvasLayer { Layer = 1 };
+        AddChild(hudLayer);
+        Hud = new Hud();
+        hudLayer.AddChild(Hud);
+        _audio = new FeedbackAudio();
+        AddChild(_audio);
+
+        Session = _services.CreateSession();
+        Session.StateChanged += OnStateChanged;
+        Session.ShotResolved += OnShotResolved;
+        Session.Completed += OnCompleted;
+        Session.Failed += OnFailed;
+        var controller = new SessionController();
+        controller.Init(Session);
+        AddChild(controller);
+        Router = new InputRouter();
+        Router.Init(Session, _services.Clock, _arena, () => LastSnapshot);
+        AddChild(Router);
+        Session.Start(_request);
+    }
+
+    public override void _UnhandledInput(InputEvent @event)
+    {
+        if (@event.IsActionPressed(InputActions.Restart))
+        {
+            GetViewport().SetInputAsHandled();
+            Restart();
+        }
+        else if (@event.IsActionPressed(InputActions.Menu))
+        {
+            GetViewport().SetInputAsHandled();
+            if (StopQuietly(StopReason.Menu) is { } completed)
+            {
+                ShowResults(completed);
+            }
+            else
+            {
+                ShowMenu();
+            }
+        }
+    }
+
+    private void Restart()
+    {
+        if (StopQuietly(StopReason.Restart) is { } completed)
+        {
+            ShowResults(completed);
+            return;
+        }
+
+        Session.Start(_request);
+    }
+
+    /// <summary>
+    /// Stops without routing to results: the caller decides where to go next. Returns the result when the stop's
+    /// final running step reached the deadline, so a round that completed anyway is shown rather than discarded.
+    /// </summary>
+    private SessionResultDto? StopQuietly(StopReason reason)
+    {
+        _suppressRouting = true;
+        _suppressedResult = null;
+        try
+        {
+            Session.Stop(reason);
+        }
+        finally
+        {
+            _suppressRouting = false;
+        }
+
+        return _suppressedResult is { Terminal: SessionStates.Completed } completed ? completed : null;
+    }
+
+    private void ShowResults(SessionResultDto result)
+    {
+        _router.ShowResults(new ResultsModel(result, _request, _rules));
+        _routed = true;
+    }
+
+    private void ShowMenu(string? message = null)
+    {
+        _router.ShowMenu(message);
+        _routed = true;
+    }
+
+    /// <summary>Runs after the frame's events: a failure that ended the round without a result would otherwise leave a dead screen.</summary>
+    private void LeaveIfStranded(SessionError error)
+    {
+        // A null snapshot here means the start itself failed, so no round is coming.
+        if (!IsInstanceValid(this) || !IsInsideTree() || _routed || LastSnapshot is { State: SessionStates.Countdown or SessionStates.Running })
+        {
+            return;
+        }
+
+        ShowMenu($"Round stopped ({error.Code}): {error.Message}");
+    }
+
+    private void OnStateChanged(SessionSnapshot snapshot)
+    {
+        if (snapshot.RoundId != RoundId)
+        {
+            _arena.Feedback.Clear();
+            ResolvedShots = 0;
+        }
+
+        LastSnapshot = snapshot;
+        _arena.Target.Apply(snapshot.Targets.Count > 0 ? snapshot.Targets[0] : null);
+        Hud.Apply(snapshot, _rules);
+
+        int? countdown = HudStats.From(snapshot, _rules).CountdownSeconds;
+        if (countdown != _lastCountdown)
+        {
+            if (countdown is not null)
+            {
+                _audio.Tick();
+            }
+            else if (snapshot.State == SessionStates.Running)
+            {
+                _audio.Go();
+            }
+
+            _lastCountdown = countdown;
+        }
+    }
+
+    private void OnShotResolved(ShotOutcomeDto outcome)
+    {
+        if (outcome.RoundId != RoundId)
+        {
+            return;
+        }
+
+        ResolvedShots++;
+        LastOutcome = outcome;
+        _arena.Feedback.Resolve(outcome.Sequence, outcome.Status);
+        if (outcome.Status == ShotStatuses.Hit)
+        {
+            _audio.Hit();
+        }
+        else if (outcome.Status == ShotStatuses.Miss)
+        {
+            _audio.Miss();
+        }
+    }
+
+    private void OnCompleted(SessionResultDto result)
+    {
+        if (result.RoundId != RoundId)
+        {
+            return;
+        }
+
+        if (_suppressRouting)
+        {
+            _suppressedResult = result;
+            return;
+        }
+
+        ShowResults(result);
+    }
+
+    private void OnFailed(SessionError error)
+    {
+        if (error.Code == SessionErrorCodes.InternalError)
+        {
+            GD.PushError($"Session error: {error.Code}: {error.Message}");
+        }
+        else
+        {
+            GD.PushWarning($"Session error: {error.Code}: {error.Message}");
+        }
+
+        Callable.From(() => LeaveIfStranded(error)).CallDeferred();
+    }
+}
