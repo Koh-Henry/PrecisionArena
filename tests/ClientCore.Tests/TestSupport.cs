@@ -19,10 +19,10 @@ internal sealed class ThrowingClock : ISessionClock
     public long NowMicroseconds => Throw ? throw new InvalidOperationException("clock failure") : Value;
 }
 
-/// <summary>Round IDs 100, 101, …; seeds 0, 1, ….</summary>
-internal sealed class SequenceEntropy : ISessionEntropy
+/// <summary>Round IDs 100, 101, … (or from <c>firstId</c>); seeds 0, 1, ….</summary>
+internal sealed class SequenceEntropy(long firstId = 100) : ISessionEntropy
 {
-    private long _nextId = 100;
+    private long _nextId = firstId;
     private ulong _nextSeed;
 
     public long NextRoundId() => _nextId++;
@@ -62,10 +62,47 @@ internal sealed class Driver
     public const long Epoch = 3_000_000;
     public const int TickRate = 120;
 
-    public Driver(SessionLimits? limits = null)
+    public Driver(SessionLimits? limits = null, long firstRoundId = 100)
     {
-        Session = new LocalPracticeSession(Clock, new SequenceEntropy(), limits);
+        Session = new LocalPracticeSession(Clock, new SequenceEntropy(firstRoundId), limits);
         Log = new EventLog(Session);
+    }
+
+    /// <summary>Plays one round with <paramref name="hits"/> centre clicks and <paramref name="misses"/> far clicks, then completes or stops it.</summary>
+    public static CompletedRound Play(long roundId, PracticeMode mode = PracticeMode.Static, int hits = 1, int misses = 0, StopReason? stop = null, int radius = 32, int lifetimeTicks = 120)
+    {
+        var d = new Driver(firstRoundId: roundId);
+        d.Session.Start(PracticeRequests.For(mode, radius, lifetimeTicks));
+        d.Session.Pump();
+        d.PumpAt(TimestampFor(0));
+        d.Shots.Reset(d.Session.RoundId);
+        int tick = 0;
+        for (int i = 0; i < hits + misses; i++)
+        {
+            d.RunTo(tick += 10);
+            VisibleTargetDto target = d.ActiveTarget;
+            if (i < hits)
+            {
+                d.Click(tick, target.Cx, target.Cy);
+            }
+            else
+            {
+                d.Click(tick, target.Cx > 245_760 ? 2_560 : 488_960, target.Cy);
+            }
+
+            d.PumpAt(TimestampFor(tick));
+        }
+
+        if (stop is { } reason)
+        {
+            d.Session.Stop(reason);
+        }
+        else
+        {
+            d.RunTo(7_200, stepTicks: 30);
+        }
+
+        return d.Session.LastRound!;
     }
 
     public FakeClock Clock { get; } = new();

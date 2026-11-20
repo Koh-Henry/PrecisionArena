@@ -23,6 +23,9 @@ public partial class Main : Node
     /// <summary>Set by the smoke harness before the node enters the tree.</summary>
     public ISessionEntropy? EntropyOverride { get; set; }
 
+    /// <summary>Set by the smoke harness before the node enters the tree; otherwise the globalized <c>user://</c>.</summary>
+    public string? DataDirectoryOverride { get; set; }
+
     public AppServices Services { get; private set; } = null!;
 
     public SceneRouter Router { get; private set; } = null!;
@@ -43,8 +46,40 @@ public partial class Main : Node
         }
 
         InputActions.EnsureRegistered();
-        Services = new AppServices(ClockOverride ?? new MonotonicSessionClock(), EntropyOverride ?? new CryptoSessionEntropy());
+        Services = new AppServices(
+            ClockOverride ?? new MonotonicSessionClock(),
+            EntropyOverride ?? new CryptoSessionEntropy(),
+            DataDirectoryOverride ?? UserPaths.DataDirectory());
+        AppServices.Apply(Services.Settings);
         Router = new SceneRouter(GetNode<Node>("ScreenRoot"), Services);
-        Router.ShowMenu();
+        Router.ShowMenu(Services.StartupMessage);
+    }
+
+    public override void _Notification(int what)
+    {
+        if (what == NotificationApplicationFocusOut || what == NotificationWMWindowFocusOut)
+        {
+            (Router?.Current as PracticeScreen)?.OnFocusLost();
+        }
+    }
+
+    /// <summary>F11 toggles fullscreen between rounds and is ignored during a countdown or round.</summary>
+    public override void _UnhandledInput(InputEvent @event)
+    {
+        if (Services is null || !@event.IsActionPressed(InputActions.ToggleFullscreen))
+        {
+            return;
+        }
+
+        GetViewport().SetInputAsHandled();
+        if (Router.Current is PracticeScreen { IsRoundActive: true })
+        {
+            return;
+        }
+
+        if (Services.UpdateSettings(Services.Settings with { Fullscreen = !Services.Settings.Fullscreen }) is { } error)
+        {
+            GD.PushWarning(error);
+        }
     }
 }
