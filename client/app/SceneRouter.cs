@@ -1,3 +1,4 @@
+using System;
 using Godot;
 using PrecisionArena.Protocol;
 
@@ -20,7 +21,7 @@ public sealed class SceneRouter
     public void ShowMenu(string? message = null)
     {
         var menu = new MainMenu();
-        menu.Init(this, message);
+        menu.Init(this, _services, message);
         Show(menu);
     }
 
@@ -31,14 +32,32 @@ public sealed class SceneRouter
         Show(practice);
     }
 
+    /// <summary>The round's record is attached when the switch runs: recording is deferred too and was queued first.</summary>
     public void ShowResults(ResultsModel model)
     {
         var results = new ResultsScreen();
-        results.Init(this, model);
-        Show(results);
+        Show(results, () => results.Init(this, model with { Record = model.Record ?? _services.RecordFor(model.Result.RoundId) }));
     }
 
-    private void Show(Node screen) => Callable.From(() => Replace(screen)).CallDeferred();
+    public void ShowHistory()
+    {
+        var history = new HistoryScreen();
+        history.Init(this, _services);
+        Show(history);
+    }
+
+    public void ShowSettings()
+    {
+        var settings = new SettingsScreen();
+        settings.Init(this, _services);
+        Show(settings);
+    }
+
+    private void Show(Node screen, Action? init = null) => Callable.From(() =>
+    {
+        init?.Invoke();
+        Replace(screen);
+    }).CallDeferred();
 
     private void Replace(Node screen)
     {

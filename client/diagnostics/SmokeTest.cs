@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using Godot;
 using PrecisionArena.ClientCore;
@@ -17,6 +18,8 @@ public partial class SmokeTest : Node
     private const int MaxFrames = 40_000;
     private const long FrameStepUs = 200_000;
     private readonly ManualSessionClock _clock = new();
+    private readonly FixedSessionEntropy _entropy = new();
+    private readonly string _dataDirectory = Path.Combine(Path.GetTempPath(), "precision-arena-smoke-" + Guid.NewGuid().ToString("N"));
     private IEnumerator<bool>? _script;
     private Main _main = null!;
     private string _scenario = "setup";
@@ -27,11 +30,32 @@ public partial class SmokeTest : Node
     public override void _Ready()
     {
         ProcessPriority = -100;
+        Launch();
+        _script = Script().GetEnumerator();
+    }
+
+    public override void _ExitTree()
+    {
+        if (Directory.Exists(_dataDirectory))
+        {
+            Directory.Delete(_dataDirectory, recursive: true);
+        }
+    }
+
+    /// <summary>A fresh Main on the same clock, entropy and data directory, like relaunching the game.</summary>
+    private void Launch()
+    {
+        if (_main is not null)
+        {
+            RemoveChild(_main);
+            _main.QueueFree();
+        }
+
         _main = GD.Load<PackedScene>("res://app/main.tscn").Instantiate<Main>();
         _main.ClockOverride = _clock;
-        _main.EntropyOverride = new FixedSessionEntropy();
+        _main.EntropyOverride = _entropy;
+        _main.DataDirectoryOverride = _dataDirectory;
         AddChild(_main);
-        _script = Script().GetEnumerator();
     }
 
     public override void _Process(double delta)
@@ -112,6 +136,7 @@ public partial class SmokeTest : Node
         Check(results.Model.Result == round.Result, "results screen differs from the session result");
         Check(results.Model.Result.Terminal == SessionStates.Completed && results.Model.Result.Score == 100, "unexpected static result");
         Check(round.SelfCheck.Passed, "replay self-check failed");
+        Check(results.Model.Record is { Saved: true, NewPersonalBest: true }, $"first round not saved as a best: {results.RecordText}");
 
         // S2: moving round completes.
         _scenario = "S2";
@@ -199,19 +224,150 @@ public partial class SmokeTest : Node
         double orphansAfter = Performance.GetMonitor(Performance.Monitor.ObjectOrphanNodeCount);
         Check(orphansAfter <= orphansBefore, $"orphan nodes grew from {orphansBefore} to {orphansAfter}");
 
+        // S6: Escape aborted the round with "menu", and the summary is on disk.
+        _scenario = "S6";
+        PracticeSummary last = _main.Services.Recorder.History.Entries[^1];
+        Check(last is { Terminal: PracticeSummary.Aborted, AbortReason: "menu" }, $"last summary is {last.Terminal}/{last.AbortReason}");
+        Check(File.Exists(_main.Services.HistoryStore.MainPath), "history file was not written");
+
         foreach (bool s in RestartAtTheDeadline())
         {
             yield return s;
         }
+
+        // S7: focus loss aborts a running round to results, and cancels a countdown back to the menu.
+        _scenario = "S7";
+        foreach (bool s in StartRound())
+        {
+            yield return s;
+        }
+
+        _main.Notification((int)NotificationApplicationFocusOut);
+        foreach (bool s in WaitFor<ResultsScreen>())
+        {
+            yield return s;
+        }
+
+        Check(Screen<ResultsScreen>().Model.Result.AbortReason == "focusLoss", "focus loss did not abort with focusLoss");
+        Click(Ui.Centre(Screen<ResultsScreen>().MenuButton));
+        foreach (bool s in WaitFor<MainMenu>())
+        {
+            yield return s;
+        }
+
+        Click(Ui.Centre(Screen<MainMenu>().StartButton));
+        foreach (bool s in WaitFor<PracticeScreen>())
+        {
+            yield return s;
+        }
+
+        yield return true;
+        _main.Notification((int)NotificationWMWindowFocusOut);
+        foreach (bool s in WaitFor<MainMenu>())
+        {
+            yield return s;
+        }
+
+        Check(Screen<MainMenu>().Message?.Contains("focus lost", StringComparison.Ordinal) == true, $"countdown cancel message was '{Screen<MainMenu>().Message}'");
+
+        // S8: a relaunch lists the saved history; a corrupted file is recovered from the backup with a message.
+        _scenario = "S8";
+        int saved = _main.Services.Recorder.History.Entries.Count;
+        Launch();
+        foreach (bool s in WaitFor<MainMenu>())
+        {
+            yield return s;
+        }
+
+        Check(_main.Services.StartupMessage is null, $"clean relaunch reported '{_main.Services.StartupMessage}'");
+        Click(Ui.Centre(Screen<MainMenu>().HistoryButton));
+        foreach (bool s in WaitFor<HistoryScreen>())
+        {
+            yield return s;
+        }
+
+        Check(Screen<HistoryScreen>().Entries.ItemCount == saved, $"history lists {Screen<HistoryScreen>().Entries.ItemCount} of {saved}");
+        File.WriteAllText(_main.Services.HistoryStore.MainPath, "{ corrupted");
+        Launch();
+        foreach (bool s in WaitFor<MainMenu>())
+        {
+            yield return s;
+        }
+
+        Check(Screen<MainMenu>().Message?.Contains("restored", StringComparison.Ordinal) == true, $"recovery message was '{Screen<MainMenu>().Message}'");
+        Check(_main.Services.Recorder.History.Entries.Count == saved - 1, $"backup held {_main.Services.Recorder.History.Entries.Count}, expected {saved - 1}");
+
+        // S9: window-pixel clicks map to the same logical points at several window sizes; a resize during a round aborts it.
+        _scenario = "S9";
+        Window root = GetTree().Root;
+        Vector2I original = root.Size;
+        root.Size = new Vector2I(1280, 720);
+        yield return true;
+        if (root.Size != new Vector2I(1280, 720))
+        {
+            GD.Print("SMOKE NOTE S9: headless Godot ignores window size; the display matrix stays on the manual checklist.");
+            yield break;
+        }
+
+        foreach (Vector2I size in new[] { new Vector2I(1280, 720), new Vector2I(1920, 1080), new Vector2I(2560, 1440), new Vector2I(3840, 2160), new Vector2I(2560, 1080) })
+        {
+            root.Size = size;
+            yield return true;
+            foreach (bool s in StartRound())
+            {
+                yield return s;
+            }
+
+            InputRouter input = Screen<PracticeScreen>().Router;
+            float scale = Math.Min(size.X / 1920f, size.Y / 1080f);
+            var offset = new Vector2((size.X - (1920 * scale)) / 2, (size.Y - (1080 * scale)) / 2);
+            foreach (Vector2 logical in new[] { new Vector2(0.5f, 96.5f), new Vector2(1919.5f, 1079.5f), new Vector2(960.25f, 540.75f) })
+            {
+                int before = input.Submitted;
+                ClickWindow(offset + (logical * scale));
+                Check(input.Submitted == before + 1, $"{size}: click at logical {logical} was not submitted");
+                ShotRequest request = input.LastRequest!;
+                Check(Math.Abs(request.X - (logical.X * 256)) <= 1 && Math.Abs(request.Y - (logical.Y * 256)) <= 1, $"{size}: logical {logical} became ({request.X}, {request.Y})");
+            }
+
+            int ignored = input.IgnoredOutsideArena;
+            ClickWindow(offset + (new Vector2(500, 40) * scale));
+            Check(input.IgnoredOutsideArena == ignored + 1, $"{size}: a HUD-band click was not ignored");
+            if (offset.X >= 2)
+            {
+                ClickWindow(new Vector2(offset.X / 2, size.Y / 2f));
+                Check(input.IgnoredOutsideArena == ignored + 2, $"{size}: a letterbox click was not ignored");
+            }
+
+            Key(Godot.Key.Escape);
+            foreach (bool s in WaitFor<MainMenu>())
+            {
+                yield return s;
+            }
+        }
+
+        foreach (bool s in StartRound())
+        {
+            yield return s;
+        }
+
+        root.Size = new Vector2I(1600, 900);
+        foreach (bool s in WaitFor<ResultsScreen>())
+        {
+            yield return s;
+        }
+
+        ResultsScreen resized = Screen<ResultsScreen>();
+        Check(resized.Model.Result.AbortReason == "failure" && resized.Model.Record?.Summary.AbortDetail == SessionErrorCodes.DisplayChanged, "a resize did not abort with displayChanged");
+        root.Size = original;
     }
 
-    /// <summary>S10: R pressed after the deadline but before the pump that would finish the round shows the completed result instead of discarding it.</summary>
+    /// <summary>S10: R pressed after the deadline but before the pump that would finish the round shows the completed, recorded result instead of discarding it.</summary>
     private IEnumerable<bool> RestartAtTheDeadline()
     {
         _scenario = "S10";
         int endedBefore = _main.Services.RoundsEnded;
-        Click(Ui.Centre(Screen<MainMenu>().StartButton));
-        foreach (bool s in WaitFor<PracticeScreen>())
+        foreach (bool s in StartRound())
         {
             yield return s;
         }
@@ -230,8 +386,43 @@ public partial class SmokeTest : Node
             yield return s;
         }
 
-        Check(Screen<ResultsScreen>().Model.Result.Terminal == SessionStates.Completed, "the deadline round was not shown as completed");
+        ResultsScreen results = Screen<ResultsScreen>();
+        Check(results.Model.Result.Terminal == SessionStates.Completed, "the deadline round was not shown as completed");
+        Check(results.Model.Record?.Summary.RoundId == results.Model.Result.RoundId, "the deadline round's record is missing from the results");
         Check(_main.Services.RoundsEnded - endedBefore == 1, $"expected one result, saw {_main.Services.RoundsEnded - endedBefore}");
+        Click(Ui.Centre(results.MenuButton));
+        foreach (bool s in WaitFor<MainMenu>())
+        {
+            yield return s;
+        }
+    }
+
+    /// <summary>From the menu: Start, then advance to Running.</summary>
+    private IEnumerable<bool> StartRound()
+    {
+        foreach (bool s in WaitFor<MainMenu>())
+        {
+            yield return s;
+        }
+
+        Click(Ui.Centre(Screen<MainMenu>().StartButton));
+        foreach (bool s in WaitFor<PracticeScreen>())
+        {
+            yield return s;
+        }
+
+        PracticeScreen practice = Screen<PracticeScreen>();
+        foreach (bool s in AdvanceUntil(() => practice.LastSnapshot?.State == SessionStates.Running, "running"))
+        {
+            yield return s;
+        }
+    }
+
+    /// <summary>A click in window pixels, transformed by the stretch like real OS input.</summary>
+    private void ClickWindow(Vector2 windowPosition)
+    {
+        GetViewport().PushInput(new InputEventMouseButton { ButtonIndex = MouseButton.Left, Pressed = true, Position = windowPosition, GlobalPosition = windowPosition });
+        GetViewport().PushInput(new InputEventMouseButton { ButtonIndex = MouseButton.Left, Pressed = false, Position = windowPosition, GlobalPosition = windowPosition });
     }
 
     private T Screen<T>()
