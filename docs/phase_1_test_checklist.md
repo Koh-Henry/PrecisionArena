@@ -54,3 +54,43 @@ Record the hardware for every run. A row the available hardware can't exercise i
 | S3 | Corrupt `practice_history_v1.json` by hand, then relaunch | Menu says the last good copy was restored; a `.corrupt-*` copy exists | pass |
 | S4 | Turn on Save replays and finish a round | A file appears under `replays\`; at most 20 are kept | pass |
 | S5 | Corrupt `settings.cfg` by hand, then relaunch twice | First launch: "a copy was kept and defaults are used"; second launch: no settings warning; one `settings.cfg.corrupt-*` file | pass |
+
+## Clean-machine procedure
+
+Closes M0. The exported release build must run where no editor, SDK or separately installed .NET exists.
+
+1. On the dev machine: `pwsh tools/export_windows.ps1 -Configuration Release -Preserve`, note the build ID, then `pwsh tools/clean_machine.ps1 -BuildId <id>`.
+2. **Windows Sandbox (preferred):** open `artifacts\clean-machine\<id>\sandbox.wsb`. The build folder is mapped read-only at `C:\PA-Input`, the evidence folder writable at `C:\PA-Evidence`, and networking is off. `check.ps1` starts in a PowerShell window by itself.
+   **Hyper-V VM or another PC:** copy `input\` there and run `powershell -ExecutionPolicy Bypass -File check.ps1 -InputDir <copy> -EvidenceDir <folder>`. Disconnect the network first.
+3. `check.ps1` (Windows PowerShell 5.1):
+   - verifies the zip hash
+   - extracts it to `C:\PA Test With Spaces\`
+   - records that `dotnet` is absent
+   - runs the headless `--m0-smoke`, from the install folder and from another working directory
+   - writes `check-results.txt`
+4. Play the rows below. Then run `check.ps1 -Collect` to copy the game's log, history and settings into the evidence folder, and save a screenshot there.
+5. If the Sandbox can't render at all, the headless rows still count for E1–E3; play E4–E8 in a VM or on another PC and say so here. A missing runtime fails packaging: never fix it by installing .NET. Don't diagnose a missing GL driver as a missing runtime.
+
+## Exported build
+
+### Run record
+
+| Field | Value |
+|---|---|
+| Date | |
+| Build ID / zip SHA-256 | |
+| Environment | Windows Sandbox / Hyper-V VM / other PC; OS build |
+| GPU seen / rendering driver | from `check.ps1` and the game log (`opengl3` or ANGLE) |
+
+| ID | Check | Expected | Result |
+|---|---|---|---|
+| E1 | Clean environment | No editor, SDK or modern .NET (`check.ps1` E1) | |
+| E2 | Hash and path | Zip hash matches; extracted to a path with spaces (`check.ps1` E2) | |
+| E3 | Headless smoke | Exit 0 and `M2 OK` (`check.ps1` E3) | |
+| E4 | Both modes, visibly | Static and Moving play from menu to results | |
+| E5 | Persistence | Restart, Escape and a settings change, then quit and relaunch: history and settings persist | |
+| E6 | Working directory | Launch from another folder (`cd C:\; & 'C:\PA Test With Spaces\PrecisionArena.exe'`); `check.ps1` E6-headless also passes | |
+| E7 | Offline | Runs with networking off throughout | |
+| E8 | Renderer | Adapter and rendering driver recorded from the log | |
+| E9 | Debug export (dev machine) | `PrecisionArena.console.exe` shows console output; E3 and E4 pass | |
+| E10 | Release export (dev machine) | P1, P2, P5, P6, D1 and D4 re-run on `artifacts\windows-x64-release\PrecisionArena.exe` | |
