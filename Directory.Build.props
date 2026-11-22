@@ -6,4 +6,8 @@
     <EnableNETAnalyzers>true</EnableNETAnalyzers>
     <Deterministic>true</Deterministic>
   </PropertyGroup>
+  <!-- Godot builds the plain libraries with its ExportRelease configuration, and Microsoft.NET.Sdk optimizes only Release by default. -->
+  <PropertyGroup Condition="'$(Configuration)' == 'ExportRelease'">
+    <Optimize>true</Optimize>
+  </PropertyGroup>
 </Project>
