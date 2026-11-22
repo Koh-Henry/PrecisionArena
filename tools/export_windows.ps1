@@ -100,8 +100,9 @@ if (-not $process.WaitForExit(60000)) {
     $process.Kill($true)
     Fail 'exported smoke did not exit within 60 s'
 }
-$smoke = Get-Content -LiteralPath $smokeLog -Raw
 if ($process.ExitCode -ne 0) { Fail "exported smoke exited $($process.ExitCode)" }
+if (-not (Test-Path -LiteralPath $smokeLog -PathType Leaf)) { Fail "exported smoke wrote no log at $smokeLog" }
+$smoke = Get-Content -LiteralPath $smokeLog -Raw
 if ($smoke -notmatch 'M2 OK') { Fail 'exported smoke did not print M2 OK' }
 if ($smoke -match 'SCRIPT ERROR|ERROR:') { Fail 'exported smoke logged an error' }
 
@@ -109,6 +110,7 @@ if ($smoke -match 'SCRIPT ERROR|ERROR:') { Fail 'exported smoke logged an error'
 if ($Zip -or $Preserve) {
     $zipPath = Join-Path $artifacts "PrecisionArena-$buildId-win-x64-$cfg.zip"
     if (Test-Path -LiteralPath $zipPath) { Remove-Item -LiteralPath $zipPath }
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
     [IO.Compression.ZipFile]::CreateFromDirectory($out, $zipPath, [IO.Compression.CompressionLevel]::Optimal, $false)
     $info.zip = [ordered]@{ file = (Split-Path -Leaf $zipPath); bytes = (Get-Item -LiteralPath $zipPath).Length; sha256 = (Get-FileHash -LiteralPath $zipPath -Algorithm SHA256).Hash.ToLowerInvariant() }
     $info | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $infoPath -Encoding utf8NoBOM
