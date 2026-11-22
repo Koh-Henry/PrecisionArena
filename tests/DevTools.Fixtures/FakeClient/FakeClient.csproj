@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <!-- Test fixture only: named like the shipped client so the release-only rules run against it. Built optimized on purpose. -->
+    <AssemblyName>PrecisionArena.Client</AssemblyName>
+    <RootNamespace>PrecisionArena.Client</RootNamespace>
+    <Optimize>true</Optimize>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../FakeGodotSharp/FakeGodotSharp.csproj" />
+  </ItemGroup>
+</Project>

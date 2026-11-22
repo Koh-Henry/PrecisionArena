@@ -93,6 +93,15 @@
           "xunit.extensibility.core": "[2.9.3]"
         }
       },
+      "GodotSharp": {
+        "type": "Project"
+      },
+      "PrecisionArena.Client": {
+        "type": "Project",
+        "dependencies": {
+          "GodotSharp": "[1.0.0, )"
+        }
+      },
       "precisionarena.clientcore": {
         "type": "Project",
         "dependencies": {
