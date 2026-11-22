@@ -12,6 +12,9 @@
     <ProjectReference Include="../DevTools.Fixtures/FakeClient/FakeClient.csproj" />
   </ItemGroup>
   <ItemGroup>
+    <None Include="../../tools/export_allowlist.json" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+  <ItemGroup>
     <PackageReference Include="coverlet.msbuild" Version="[10.1.1]">
       <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
       <PrivateAssets>all</PrivateAssets>

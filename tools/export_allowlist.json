@@ -1,0 +1,59 @@
+{
+  "schemaVersion": 1,
+  "files": {
+    "debug": [],
+    "release": []
+  },
+  "deniedFiles": {
+    "all": [
+      "**/*.cs",
+      "**/*.csproj",
+      "**/*.sln",
+      "**/export_credentials.cfg",
+      "**/*.key",
+      "**/*Tests*.dll",
+      "**/xunit*",
+      "**/coverlet*",
+      "**/Microsoft.TestPlatform*"
+    ],
+    "release": [
+      "**/*.pdb",
+      "PrecisionArena.console.exe"
+    ]
+  },
+  "assemblies": {
+    "expected": [
+      "PrecisionArena.Client",
+      "PrecisionArena.ClientCore",
+      "PrecisionArena.Simulation",
+      "PrecisionArena.Protocol"
+    ],
+    "engineFree": [
+      "PrecisionArena.ClientCore",
+      "PrecisionArena.Simulation",
+      "PrecisionArena.Protocol"
+    ],
+    "deniedReferences": [
+      "GodotSharpEditor",
+      "PrecisionArena.DevTools",
+      "xunit*",
+      "coverlet*",
+      "Microsoft.TestPlatform*",
+      "*.Tests"
+    ],
+    "releaseDeniedTypes": [
+      "SmokeTest",
+      "ManualSessionClock",
+      "FixedSessionEntropy"
+    ]
+  },
+  "pck": {
+    "denied": [
+      "res://diagnostics/**",
+      "**/*.csproj",
+      "**/*.sln",
+      "res://export_presets.cfg",
+      "**/export_credentials.cfg"
+    ]
+  }
+}
