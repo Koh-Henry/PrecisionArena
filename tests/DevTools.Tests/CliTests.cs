@@ -44,6 +44,19 @@ public class CliTests
     }
 
     [Fact]
+    public void Invalid_argument_values_exit_2_without_usage()
+    {
+        using var dir = new TempDir();
+        FakeExport.Create(dir);
+
+        (int code, _, string err) = Run("inventory", dir.Path, "--config", "debug", "--out", "");
+
+        Assert.Equal(Cli.UsageOrIo, code);
+        Assert.StartsWith("error: ", err, System.StringComparison.Ordinal);
+        Assert.DoesNotContain("usage:", err, System.StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void Inventory_writes_the_document_and_a_summary()
     {
         using var dir = new TempDir();

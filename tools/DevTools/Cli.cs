@@ -48,7 +48,7 @@ public static class Cli
             error.WriteLine(Usage);
             return UsageOrIo;
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or ArgumentException or NotSupportedException or BadImageFormatException or InvalidOperationException)
         {
             error.WriteLine($"error: {ex.Message}");
             return UsageOrIo;
