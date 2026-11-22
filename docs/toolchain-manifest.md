@@ -1,6 +1,6 @@
 # Toolchain manifest (M0)
 
-Recorded 2026-11-08 on the macOS dev machine. **M0 is not complete**: the Windows clean-machine run has not been done (see "Remaining").
+Recorded 2026-11-08 on the macOS dev machine; Windows host and publisher checksums added in piece C. **M0 is not complete** until the clean-machine run (C1 Task 7).
 
 ## Host
 
@@ -17,6 +17,24 @@ Recorded 2026-11-08 on the macOS dev machine. **M0 is not complete**: the Window
 | Env | `PRECISION_ARENA_GODOT` -> editor binary; `DOTNET_ROOT`, `PATH` in `~/.zshrc` |
 | SDK pin | `global.json`: 10.0.403, `allowPrerelease:false`, `rollForward:disable` |
 
+## Host (Windows, since 2026-11-17)
+
+| Item | Value |
+|---|---|
+| OS / arch | Windows 11 Pro build 26200, x64 (ASUS ROG Strix SCAR 16, Intel Core Ultra 9 275HX) |
+| .NET SDK / runtime | 10.0.403 / Microsoft.NETCore.App 10.0.14 |
+| Godot editor | 4.7.2.stable.mono.official.ed1daf0bf, `E:\DevTools\GODOT\4.7.2-dotnet\` (byte-identical to the published zip: console exe `2445d009…`, editor exe `45336315…`) |
+| PowerShell | 7.7.0 for `tools/*.ps1`; Windows PowerShell 5.1.26100 for the clean-machine checker |
+| Env | `PRECISION_ARENA_GODOT` (user level) → the console editor; CI sets it from `tools/install_godot.ps1` |
+
+## Publisher checksums (Windows archives)
+
+`pwsh tools/install_godot.ps1 … -CheckPublisherSums` on 2026-11-22: both archives match `SHA512-SUMS.txt` from the `4.7.2-stable` release.
+
+| Archive | SHA-256 (pinned in `tools/godot-pins.json`) | SHA-512 (publisher) |
+|---|---|---|
+| `Godot_v4.7.2-stable_mono_win64.zip` | `a2a48473a7414c5f19fab690518caebb738c09ef9601f6bd2388676a7f53b3c0` | `79229fd1…3d0367757` (match) |
+| `Godot_v4.7.2-stable_mono_export_templates.tpz` | `92f8681e349ef1f90891b792da95e3b2b0bd1ed610b78018c58feb2d87e15a9d` | `bb5c41d7…e2ff6bd5a` (match) |
 ## Downloaded artifacts
 
 SHA-256 computed locally after download. **Not compared against the publisher's checksum file.**
@@ -97,5 +115,5 @@ These versions were resolved with `dotnet add package` on 2026-11-16 and pinned 
 ## Remaining for M0 acceptance
 
 - [ ] Run the exported build on a **Windows x64 machine without the editor, SDK or .NET runtime**: copy the whole output folder, run `PrecisionArena.console.exe -- --m0-smoke`, expect `M0 OK` and exit code 0. Record Windows version and result here.
-- [ ] Compare download hashes to the publisher's checksums.
+- [x] Compare download hashes to the publisher's checksums. — matched; see "Publisher checksums".
 - [x] Windows x64 release export from macOS (see above). Running it on Windows is still pending, together with the debug build.
