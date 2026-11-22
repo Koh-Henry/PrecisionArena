@@ -24,6 +24,15 @@ public class GlobAndPathTests
     public void Glob_operators_and_case(string pattern, string path, bool expected) =>
         Assert.Equal(expected, new Glob(pattern).IsMatch(path));
 
+    [Theory]
+    [InlineData("res://diagnostics/**", "res://diagnostics/a\nb", true)]
+    [InlineData("**", "a\nb/c", true)]
+    [InlineData("*.pdb", "a.pdb\n", false)]
+    [InlineData("**/*.pdb", "x/a.pdb\r\n", false)]
+    [InlineData("a?c", "a\nc", true)]
+    public void Glob_treats_newlines_as_ordinary_characters(string pattern, string path, bool expected) =>
+        Assert.Equal(expected, new Glob(pattern).IsMatch(path));
+
     [Fact]
     public void Glob_handles_long_hostile_paths_in_linear_time()
     {
@@ -43,6 +52,9 @@ public class GlobAndPathTests
     [InlineData("C:/drive", false)]
     [InlineData("a\\b", false)]
     [InlineData("nul\0", false)]
+    [InlineData("a\nb", false)]
+    [InlineData("a\tb", false)]
+    [InlineData("a\u007fb", false)]
     public void Safe_relative_paths(string path, bool expected) =>
         Assert.Equal(expected, ExportPaths.IsSafeRelative(path));
 

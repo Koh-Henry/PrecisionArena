@@ -19,7 +19,7 @@ public sealed class Glob
     {
         ArgumentException.ThrowIfNullOrEmpty(pattern);
         Pattern = pattern;
-        _regex = new Regex(ToRegex(pattern), RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
+        _regex = new Regex(ToRegex(pattern), RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking | RegexOptions.Singleline);
     }
 
     public string Pattern { get; }
@@ -60,7 +60,7 @@ public sealed class Glob
             }
         }
 
-        return sb.Append('$').ToString();
+        return sb.Append(@"\z").ToString();
     }
 }
 
@@ -71,7 +71,7 @@ public static class ExportPaths
 
     public static bool IsSafeRelative(string path)
     {
-        if (string.IsNullOrEmpty(path) || path.Contains('\\', StringComparison.Ordinal) || path.Contains(':', StringComparison.Ordinal) || path.Contains('\0', StringComparison.Ordinal))
+        if (string.IsNullOrEmpty(path) || path.Contains('\\', StringComparison.Ordinal) || path.Contains(':', StringComparison.Ordinal) || path.Any(char.IsControl))
         {
             return false;
         }
