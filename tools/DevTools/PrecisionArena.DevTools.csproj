@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <RootNamespace>PrecisionArena.DevTools</RootNamespace>
+  </PropertyGroup>
+  <!-- Development tooling: inventories and checks exports, benchmarks the simulation. It never ships, and no shipped project may reference it. No packages, so nothing to lock. -->
+  <ItemGroup>
+    <ProjectReference Include="../../shared/ClientCore/PrecisionArena.ClientCore.csproj" />
+    <ProjectReference Include="../../shared/Simulation/PrecisionArena.Simulation.csproj" />
+  </ItemGroup>
+</Project>
