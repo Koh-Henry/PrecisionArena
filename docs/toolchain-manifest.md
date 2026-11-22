@@ -35,9 +35,10 @@ Recorded 2026-11-08 on the macOS dev machine; Windows host and publisher checksu
 |---|---|---|
 | `Godot_v4.7.2-stable_mono_win64.zip` | `a2a48473a7414c5f19fab690518caebb738c09ef9601f6bd2388676a7f53b3c0` | `79229fd1…3d0367757` (match) |
 | `Godot_v4.7.2-stable_mono_export_templates.tpz` | `92f8681e349ef1f90891b792da95e3b2b0bd1ed610b78018c58feb2d87e15a9d` | `bb5c41d7…e2ff6bd5a` (match) |
+
 ## Downloaded artifacts
 
-SHA-256 computed locally after download. **Not compared against the publisher's checksum file.**
+SHA-256 computed locally after download. **Not compared against the publisher's checksum file.** The Windows archives were later compared (see "Publisher checksums" above); the artifacts below, including the macOS archive, remain uncompared.
 
 | Artifact | Source | SHA-256 |
 |---|---|---|
