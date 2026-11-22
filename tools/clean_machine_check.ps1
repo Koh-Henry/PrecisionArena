@@ -65,7 +65,12 @@ $zip = Get-ChildItem -LiteralPath $InputDir -Filter 'PrecisionArena-*-win-x64-re
 if (-not $zip) { throw "no release zip in $InputDir" }
 $expected = ((Get-Content -LiteralPath "$($zip.FullName).sha256" -Raw).Trim() -split '\s+')[0].ToLowerInvariant()
 $actual = (Get-FileHash -LiteralPath $zip.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
-if (Test-Path -LiteralPath $Target) { Remove-Item -LiteralPath $Target -Recurse -Force }
+if (Test-Path -LiteralPath $Target) {
+    $isEmpty = -not (Get-ChildItem -LiteralPath $Target -Force | Select-Object -First 1)
+    $isPrevious = Test-Path -LiteralPath (Join-Path $Target 'PrecisionArena.exe')
+    if (-not ($isEmpty -or $isPrevious)) { throw "refusing to replace '$Target': not empty and not a previous Precision Arena extraction" }
+    Remove-Item -LiteralPath $Target -Recurse -Force
+}
 Expand-Archive -LiteralPath $zip.FullName -DestinationPath $Target
 $exe = Join-Path $Target 'PrecisionArena.exe'
 Add-Result 'E2' (($expected -eq $actual) -and (Test-Path -LiteralPath $exe)) "$($zip.Name) sha256 $actual (expected $expected), extracted to '$Target'"
