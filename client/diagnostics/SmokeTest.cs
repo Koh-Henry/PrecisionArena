@@ -126,6 +126,173 @@ public partial class SmokeTest : Node
         {
             yield return step;
         }
+
+        foreach (bool step in SettingsScreenScenario())
+        {
+            yield return step;
+        }
+    }
+
+    private IEnumerable<bool> OpenSettings()
+    {
+        Router.ShowSettings();
+        foreach (bool s in WaitFor<SettingsScreen>())
+        {
+            yield return s;
+        }
+    }
+
+    private static IEnumerable<Label> Labels(Node node)
+    {
+        foreach (Node child in node.GetChildren())
+        {
+            if (child is Label label)
+            {
+                yield return label;
+            }
+
+            foreach (Label nested in Labels(child))
+            {
+                yield return nested;
+            }
+        }
+    }
+
+    private static Label? LabelWithText(Node node, string text) => Labels(node).FirstOrDefault(l => l.Text == text);
+
+    /// <summary>S17: the regrouped Settings screen: section order, sensitivity box, cursor options applied on leaving, the Chaos note, mouse restored on every exit path, image import messages, and a hand-edited settings.cfg.</summary>
+    private IEnumerable<bool> SettingsScreenScenario()
+    {
+        _scenario = "S17";
+        Launch();
+        foreach (bool s in WaitFor<MainMenu>())
+        {
+            yield return s;
+        }
+
+        foreach (bool s in OpenSettings())
+        {
+            yield return s;
+        }
+
+        SettingsScreen settings = Screen<SettingsScreen>();
+        string[] sections = Labels(settings).Select(l => l.Text).Where(t => t is "PRACTICE" or "MOUSE & CURSOR" or "DISPLAY & SOUND" or "DATA").ToArray();
+        Check(sections.SequenceEqual(new[] { "PRACTICE", "MOUSE & CURSOR", "DISPLAY & SOUND", "DATA" }), $"section labels are [{string.Join(", ", sections)}]");
+        Check(settings.Mode.ItemCount == 4, "the mode dropdown does not list four modes");
+        Check(settings.CursorLook.ItemCount == CursorLooks.All.Count, "the look dropdown does not list every look");
+        Check(!settings.ChooseImageButton.Visible, "Choose image is visible for a built-in look");
+
+        settings.SensitivityBox.Text = "2.346";
+        settings.SensitivityBox.EmitSignal(LineEdit.SignalName.TextSubmitted, "2.346");
+        Check(settings.SensitivityBox.Text == "2.35", $"the sensitivity box shows '{settings.SensitivityBox.Text}', not 2.35");
+        Check(Mathf.IsEqualApprox((float)settings.Sensitivity.Value, 235f), "the sensitivity slider does not read 235");
+
+        settings.CursorLook.Select(1);
+        settings.CursorLook.EmitSignal(OptionButton.SignalName.ItemSelected, 1L);
+        settings.CursorSize.Value = 64;
+        settings.CursorTrail.ButtonPressed = true;
+
+        Label chaosNote = LabelWithText(settings, "Chaos targets stay until hit") ?? throw new SmokeFailure("the Chaos note label is missing");
+        Check(!chaosNote.Visible, "the Chaos note shows for a non-Chaos mode");
+        settings.Mode.Select((int)PracticeMode.Chaos);
+        settings.Mode.EmitSignal(OptionButton.SignalName.ItemSelected, (long)PracticeMode.Chaos);
+        Check(chaosNote.Visible, "the Chaos note is hidden for Chaos");
+        settings.Mode.Select((int)PracticeMode.Static);
+        settings.Mode.EmitSignal(OptionButton.SignalName.ItemSelected, (long)PracticeMode.Static);
+        Check(!chaosNote.Visible, "the Chaos note stays after leaving Chaos");
+
+        Click(Ui.Centre(settings.BackButton));
+        foreach (bool s in WaitFor<MainMenu>())
+        {
+            yield return s;
+        }
+
+        PracticeSettings saved = _main.Services.Settings;
+        Check(saved.SensitivityHundredths == 235 && saved.CursorLook == "glow" && saved.CursorSize == 64 && saved.CursorTrail, $"settings after Back: {saved}");
+        Check(_main.Pointer.AppliedLookId == "glow", $"the menu pointer look is '{_main.Pointer.AppliedLookId}', not glow");
+
+        // The preview hides the mouse while hovered; every way out must give the pointer back.
+        foreach (string exit in new[] { "escape", "back", "focus", "exit" })
+        {
+            foreach (bool s in OpenSettings())
+            {
+                yield return s;
+            }
+
+            settings = Screen<SettingsScreen>();
+            settings.Preview.OnMouseEntered();
+            Check(settings.Preview.HidingMouse, "hovering the preview did not hide the mouse");
+            // Headless Godot does not report a mouse mode it was given, so "hidden" is asserted on the preview's own state.
+            switch (exit)
+            {
+                case "escape":
+                    Key(Godot.Key.Escape);
+                    break;
+                case "back":
+                    Click(Ui.Centre(settings.BackButton));
+                    break;
+                case "focus":
+                    settings.Preview.Notification((int)Node.NotificationApplicationFocusOut);
+                    Check(!settings.Preview.HidingMouse && Input.MouseMode == Input.MouseModeEnum.Visible, "focus loss did not restore the pointer");
+                    settings.Preview.OnMouseEntered();
+                    Key(Godot.Key.Escape);
+                    break;
+                default:
+                    settings.Preview.OnMouseExited();
+                    Check(!settings.Preview.HidingMouse && Input.MouseMode == Input.MouseModeEnum.Visible, "leaving the preview did not restore the pointer");
+                    settings.Preview.OnMouseEntered();
+                    Key(Godot.Key.Escape);
+                    break;
+            }
+
+            foreach (bool s in WaitFor<MainMenu>())
+            {
+                yield return s;
+            }
+
+            yield return true;
+            Check(Input.MouseMode == Input.MouseModeEnum.Visible, $"after leaving by {exit} the mouse mode is {Input.MouseMode}");
+        }
+
+        foreach (bool s in OpenSettings())
+        {
+            yield return s;
+        }
+
+        settings = Screen<SettingsScreen>();
+        string temp = Path.Combine(_dataDirectory, "s17-temp");
+        Directory.CreateDirectory(temp);
+        try
+        {
+            string big = Path.Combine(temp, "big.png");
+            Check(Image.CreateEmpty(600, 600, false, Image.Format.Rgba8).SavePng(big) == Error.Ok, "could not write the 600x600 test PNG");
+            settings.ImportCursorImage(big);
+            Check(settings.ImportMessage == "The image must be 16 to 512 pixels on each side.", $"import message is '{settings.ImportMessage}'");
+            Check(LabelWithText(settings, "The image must be 16 to 512 pixels on each side.") is { Visible: true }, "the import message is not shown");
+            int custom = CursorLooks.All.Select(l => l.Id).ToList().IndexOf("custom");
+            settings.CursorLook.Select(custom);
+            settings.CursorLook.EmitSignal(OptionButton.SignalName.ItemSelected, (long)custom);
+            Check(settings.ChooseImageButton.Visible, "Choose image is hidden for the custom look");
+            Check(LabelWithText(settings, "Custom images may look blurry or off at some sizes.") is { Visible: true }, "the custom image note is not shown");
+
+            // A hand-edited settings.cfg: out-of-range or unknown values fall back to defaults and are named.
+            string bad = Path.Combine(temp, "bad");
+            Directory.CreateDirectory(bad);
+            File.WriteAllText(Path.Combine(bad, SettingsStore.FileName), "[mouse]\nsensitivity_hundredths=7\n\n[cursor]\nsize=37\nstyle=\"../x\"\n");
+            (PracticeSettings loaded, string? message) = new SettingsStore(bad).Load();
+            Check(loaded.SensitivityHundredths == 100 && loaded.CursorSize == 40 && loaded.CursorLook == "ring", $"hand-edited settings loaded as {loaded}");
+            Check(message is not null && message.Contains("SensitivityHundredths") && message.Contains("CursorSize") && message.Contains("CursorLook"), $"reset message is '{message}'");
+        }
+        finally
+        {
+            Directory.Delete(temp, recursive: true);
+        }
+
+        Click(Ui.Centre(settings.BackButton));
+        foreach (bool s in WaitFor<MainMenu>())
+        {
+            yield return s;
+        }
     }
 
     /// <summary>S16: a valid PNG imports and shows as the custom look and menu pointer; oversized, header-only bomb, non-PNG and over-1-MiB files are refused and leave the stored file alone; a missing stored file falls back to ring.</summary>
