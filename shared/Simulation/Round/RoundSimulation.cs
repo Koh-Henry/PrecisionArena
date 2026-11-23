@@ -65,7 +65,12 @@ public sealed class RoundSimulation
         }
     }
 
-    public int CenterXOf(TargetSpawn spawn, int tick) => TargetMotion.CenterX(spawn, _rules, tick);
+    public LogicalPoint CenterOf(TargetSpawn spawn, int tick) => TargetMotion.Center(spawn, _rules, tick);
+
+    public int CenterXOf(TargetSpawn spawn, int tick) => CenterOf(spawn, tick).X;
+
+    /// <summary>The active target's centre at <see cref="CurrentTick"/>, or null when none is active.</summary>
+    public LogicalPoint? ActiveCenter => _active is { } a ? CenterOf(a, CurrentTick) : null;
 
     public void AdvanceTo(int tick)
     {
@@ -179,7 +184,7 @@ public sealed class RoundSimulation
 
     private bool IsInside(TargetSpawn target, AcceptedShot shot) =>
         CircleHitTest.Contains(
-            new LogicalPoint(CenterXOf(target, shot.Tick), target.Cy),
+            CenterOf(target, shot.Tick),
             _rules.TargetRadius,
             new LogicalPoint(shot.X, shot.Y));
 

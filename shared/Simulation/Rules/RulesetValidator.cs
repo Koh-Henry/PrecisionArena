@@ -40,10 +40,10 @@ public static class RulesetValidator
             if (r.MoveSpeed != 0)
                 errors.Add("MoveSpeed must be 0 for Static mode");
         }
-        else if (r.Mode == TargetMode.Moving)
+        else if (r.Mode is TargetMode.Moving or TargetMode.MovingAny)
         {
             if (r.MoveSpeed is < 1 or > MaxMoveSpeed)
-                errors.Add("MoveSpeed must be in [1, 4096] for Moving mode");
+                errors.Add($"MoveSpeed must be in [1, 4096] for {r.Mode} mode");
 
             // Only divide when TickRate is already valid, so this never divides by zero.
             if (tickRateValid && (long)r.MoveSpeed * ArenaConstants.SubunitsPerUnit % r.TickRate != 0)
