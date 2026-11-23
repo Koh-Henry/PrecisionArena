@@ -11,6 +11,8 @@ public partial class Main : Node
     /// <summary>Pinned hash of <see cref="Ruleset.StaticClickV1"/>; see RulesetHashTests.</summary>
     public const string PinnedStaticHash = "ec6769eac7e4aca42f568d5ad8965ac6052bc356fa66706e7fd792cbe1e4056c";
 
+    private bool _startupPending;
+
     [Signal]
     public delegate void ProbeCompletedEventHandler(string hash);
 
@@ -26,6 +28,12 @@ public partial class Main : Node
     /// <summary>Set by the smoke harness before the node enters the tree; otherwise the globalized <c>user://</c>.</summary>
     public string? DataDirectoryOverride { get; set; }
 
+    /// <summary>Set by the smoke harness before the node enters the tree; otherwise parsed from the user arguments.</summary>
+    public LaunchOptions? LaunchOptionsOverride { get; set; }
+
+    /// <summary>Set by the smoke harness before the node enters the tree; otherwise <see cref="UnprotectedSession"/>.</summary>
+    public IProtectionSession? ProtectionOverride { get; set; }
+
     public AppServices Services { get; private set; } = null!;
 
     public SceneRouter Router { get; private set; } = null!;
@@ -39,20 +47,43 @@ public partial class Main : Node
         GD.Print($"M2 {(ok ? "OK" : "FAIL")}: ruleset hash={hash}, runtime={System.Environment.Version}, os={OS.GetName()}");
 
         // --m0-smoke exits with an explicit code so scripts can gate on it.
-        if (Array.IndexOf(OS.GetCmdlineUserArgs(), "--m0-smoke") >= 0)
+        if (Array.IndexOf(OS.GetCmdlineUserArgs(), LaunchOptions.M0SmokeArgument) >= 0)
         {
             GetTree().Quit(ok ? 0 : 1);
             return;
+        }
+
+        LaunchOptions options = LaunchOptionsOverride ?? LaunchOptions.Parse(OS.GetCmdlineUserArgs());
+        foreach (string warning in options.Warnings)
+        {
+            GD.PushWarning("Launch argument ignored: " + warning);
         }
 
         InputActions.EnsureRegistered();
         Services = new AppServices(
             ClockOverride ?? new MonotonicSessionClock(),
             EntropyOverride ?? new CryptoSessionEntropy(),
-            DataDirectoryOverride ?? UserPaths.DataDirectory());
+            DataDirectoryOverride ?? UserPaths.DataDirectory(),
+            options,
+            ProtectionOverride ?? new UnprotectedSession());
+        GD.Print(Services.Protection.Status.ToLogLine());
+        _startupPending = options.Diagnostics != DiagnosticsLevel.Off;
         AppServices.Apply(Services.Settings);
         Router = new SceneRouter(GetNode<Node>("ScreenRoot"), Services);
         Router.ShowMenu(Services.StartupMessage);
+    }
+
+    /// <summary>With diagnostics on: startup time from process start to the first frame that shows the menu.</summary>
+    public override void _Process(double delta)
+    {
+        if (!_startupPending || Router?.Current is not MainMenu)
+        {
+            return;
+        }
+
+        _startupPending = false;
+        using var process = System.Diagnostics.Process.GetCurrentProcess();
+        Services.StartupMs = (long)(DateTime.Now - process.StartTime).TotalMilliseconds;
     }
 
     public override void _Notification(int what)
@@ -60,6 +91,10 @@ public partial class Main : Node
         if (what == NotificationApplicationFocusOut || what == NotificationWMWindowFocusOut)
         {
             (Router?.Current as PracticeScreen)?.OnFocusLost();
+        }
+        else if (what == NotificationPredelete)
+        {
+            Services?.Protection.Dispose();
         }
     }
 

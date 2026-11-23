@@ -18,6 +18,8 @@ public partial class PracticeScreen : Node
     private bool _routed;
     private SessionResultDto? _suppressedResult;
     private int? _lastCountdown;
+    private RoundDiagnostics? _diagnostics;
+    private bool? _savedAccumulation;
 
     public ISessionClient Session { get; private set; } = null!;
 
@@ -59,17 +61,35 @@ public partial class PracticeScreen : Node
         Session.ShotResolved += OnShotResolved;
         Session.Completed += OnCompleted;
         Session.Failed += OnFailed;
+        _diagnostics = _services.Diagnostics;
         var controller = new SessionController();
-        controller.Init(Session);
+        controller.Init(Session, _diagnostics);
         AddChild(controller);
         Router = new InputRouter();
-        Router.Init(Session, _services.Clock, _arena, () => LastSnapshot);
+        Router.Init(Session, _services.Clock, _arena, () => LastSnapshot, _diagnostics);
         AddChild(Router);
+        if (_diagnostics is not null)
+        {
+            var frames = new FrameProbe();
+            frames.Init(_diagnostics, _services.Clock);
+            AddChild(frames);
+            if (_diagnostics.Level == DiagnosticsLevel.Samples)
+            {
+                var tap = new InputEvidenceTap();
+                tap.Init(_diagnostics, _services.Clock, _arena, () => LastSnapshot);
+                AddChild(tap);
+            }
+        }
+
         GetTree().Root.SizeChanged += OnSizeChanged;
         Session.Start(_request);
     }
 
-    public override void _ExitTree() => GetTree().Root.SizeChanged -= OnSizeChanged;
+    public override void _ExitTree()
+    {
+        GetTree().Root.SizeChanged -= OnSizeChanged;
+        RestoreAccumulation();
+    }
 
     /// <summary>Called by Main on application or window focus loss.</summary>
     public void OnFocusLost() => Interrupt(StopReason.FocusLoss);
@@ -178,6 +198,15 @@ public partial class PracticeScreen : Node
         }
 
         LastSnapshot = snapshot;
+        if (snapshot.State == SessionStates.Running)
+        {
+            SuspendAccumulation();
+        }
+        else if (snapshot.State is SessionStates.Completed or SessionStates.Aborted)
+        {
+            RestoreAccumulation();
+        }
+
         _arena.Target.Apply(snapshot.Targets.Count > 0 ? snapshot.Targets[0] : null);
         Hud.Apply(snapshot, _rules);
 
@@ -206,6 +235,7 @@ public partial class PracticeScreen : Node
 
         ResolvedShots++;
         LastOutcome = outcome;
+        _diagnostics?.Shots.OnResolved(outcome, _services.Clock.NowMicroseconds);
         _arena.Feedback.Resolve(outcome.Sequence, outcome.Status);
         if (outcome.Status == ShotStatuses.Hit)
         {
@@ -231,6 +261,27 @@ public partial class PracticeScreen : Node
         }
 
         ShowResults(result);
+    }
+
+    /// <summary><c>--input-accumulation=off-during-rounds</c>: Godot merges no mouse motion while a round runs.</summary>
+    private void SuspendAccumulation()
+    {
+        if (_services.Options.Accumulation != InputAccumulation.OffDuringRounds || _savedAccumulation is not null)
+        {
+            return;
+        }
+
+        _savedAccumulation = Input.UseAccumulatedInput;
+        Input.UseAccumulatedInput = false;
+    }
+
+    private void RestoreAccumulation()
+    {
+        if (_savedAccumulation is { } saved)
+        {
+            Input.UseAccumulatedInput = saved;
+            _savedAccumulation = null;
+        }
     }
 
     private void OnFailed(SessionError error)
