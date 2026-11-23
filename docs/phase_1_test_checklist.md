@@ -55,6 +55,23 @@ Record the hardware for every run. A row the available hardware can't exercise i
 | S4 | Turn on Save replays and finish a round | A file appears under `replays\`; at most 20 are kept | pass |
 | S5 | Corrupt `settings.cfg` by hand, then relaunch twice | First launch: "a copy was kept and defaults are used"; second launch: no settings warning; one `settings.cfg.corrupt-*` file | pass |
 
+## Gameplay refinements
+
+| ID | Check | Expected | Result |
+|---|---|---|---|
+| G0 | Raw mouse check: run `research/mouse_probe` per its README and record the totals and verdict there | All four captured totals within 5%; visible fast/slow differ in Run A | |
+| G1 | Sensitivity 0.5, 1.0 and 2.0: move the same 10 cm | The cursor covers about half, one and two times the distance | |
+| G2 | Toggle "Enhance pointer precision", then play a round | No change in where the cursor goes | |
+| G3 | Alt-Tab during a round and during the countdown | Round aborts or cancels as before; the Windows pointer is free and visible | |
+| G4 | Each look at sizes 16, 40 and 96, windowed and fullscreen | Crisp, centred aim dot; size relative to targets unchanged | |
+| G5 | Trail on and off | Trail follows only in practice; off by default | |
+| G6 | Custom image: a good PNG, a 600 px PNG, a renamed .jpg, a corrupt file | Good one shows; others show a reason and keep the previous look | |
+| G7 | Menu pointer | Shows the chosen look in menus with no trail | |
+| G8 | Play Moving: any direction | Straight lines in every direction, mirror bounces, 1 s lifetime | |
+| G9 | Play Chaos | Smooth swerves with occasional snaps; bounces; a target stays until hit | |
+| G10 | Drawn-cursor lag | Feels acceptable compared with the Windows pointer | |
+| G11 | Settings preview: hover it, then leave by Escape, Back and Alt-Tab | The Windows pointer is visible again each time | |
+
 ## Clean-machine procedure
 
 Closes M0. The exported release build must run where no editor, SDK or separately installed .NET exists.
