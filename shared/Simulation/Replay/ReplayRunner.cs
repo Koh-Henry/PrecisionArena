@@ -50,7 +50,12 @@ public static class ReplayRunner
 
     private static void CheckVersions(ReplayRecord r)
     {
-        CheckVersion("replaySchemaVersion", r.ReplaySchemaVersion, SimulationVersions.ReplaySchemaVersion);
+        if (r.ReplaySchemaVersion is < 1 or > SimulationVersions.ReplaySchemaVersion)
+        {
+            throw new UnsupportedReplayException(
+                $"replaySchemaVersion: found {r.ReplaySchemaVersion}, supported 1-{SimulationVersions.ReplaySchemaVersion}");
+        }
+
         CheckVersion("rulesetVersion", r.RulesetVersion, SimulationVersions.RulesetVersion);
         CheckVersion("simulationVersion", r.SimulationVersion, SimulationVersions.SimulationVersion);
         CheckVersion("generatorVersion", r.GeneratorVersion, SimulationVersions.GeneratorVersion);
@@ -70,7 +75,7 @@ public static class ReplayRunner
         var spawns = new List<TargetSpawn>(targets.Count);
         foreach (ReplayTarget t in targets)
         {
-            spawns.Add(new TargetSpawn(t.Id, t.SpawnTick, t.Cx, t.Cy, t.Dir));
+            spawns.Add(new TargetSpawn(t.Id, t.SpawnTick, t.Cx, t.Cy, t.Dir, t.MotionSeed ?? 0));
         }
 
         return spawns;
@@ -132,6 +137,7 @@ public static class ReplayRunner
             Check(mismatches, $"{p}.cx", expected[i].Cx, actual[i].Cx);
             Check(mismatches, $"{p}.cy", expected[i].Cy, actual[i].Cy);
             Check(mismatches, $"{p}.dir", expected[i].Dir, actual[i].Dir);
+            Check(mismatches, $"{p}.motionSeed", expected[i].MotionSeed ?? 0, actual[i].MotionSeed);
         }
     }
 

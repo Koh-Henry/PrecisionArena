@@ -19,6 +19,14 @@ public static class ReplayValidator
             throw Fail("ruleset", string.Join("; ", rulesetErrors));
         }
 
+        int expectedSchema = SimulationVersions.ReplaySchemaFor(r.Ruleset.Mode);
+        if (r.ReplaySchemaVersion != expectedSchema)
+        {
+            throw Fail(
+                "replaySchemaVersion",
+                $"{r.ReplaySchemaVersion} does not match schema {expectedSchema}, which {r.Ruleset.Mode} replays use");
+        }
+
         int duration = r.Ruleset.DurationTicks;
         ValidateTargets(r, duration);
         ValidateShots(r, duration);
@@ -82,10 +90,45 @@ public static class ReplayValidator
                 throw Fail($"{p}.cy", $"{t.Cy} is outside [{bounds.MinCy}, {bounds.MaxCy}]");
             }
 
-            if (t.Dir != -1 && t.Dir != 1)
-            {
-                throw Fail($"{p}.dir", $"{t.Dir} is not -1 or +1");
-            }
+            ValidateDirAndSeed(r.Ruleset.Mode, t, p);
+        }
+    }
+
+    private static void ValidateDirAndSeed(TargetMode mode, ReplayTarget t, string p)
+    {
+        switch (mode)
+        {
+            case TargetMode.MovingAny:
+                if (t.Dir < 0 || t.Dir >= Directions.Count)
+                {
+                    throw Fail($"{p}.dir", $"{t.Dir} is not a heading in [0, {Directions.Count})");
+                }
+
+                break;
+            case TargetMode.Chaos:
+                if (t.Dir != 0)
+                {
+                    throw Fail($"{p}.dir", "must be 0 for chaos");
+                }
+
+                if (t.MotionSeed is null)
+                {
+                    throw Fail($"{p}.motionSeed", "required for chaos");
+                }
+
+                break;
+            default:
+                if (t.Dir != -1 && t.Dir != 1)
+                {
+                    throw Fail($"{p}.dir", $"{t.Dir} is not -1 or +1");
+                }
+
+                break;
+        }
+
+        if (mode != TargetMode.Chaos && t.MotionSeed is not null)
+        {
+            throw Fail($"{p}.motionSeed", "only chaos targets have one");
         }
     }
 

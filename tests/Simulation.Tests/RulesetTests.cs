@@ -45,14 +45,22 @@ public sealed class RulesetTests
     }
 
     [Fact]
-    public void Version_constants_are_all_one()
+    public void Version_constants_are_one_except_the_newest_replay_schema()
     {
         Assert.Equal(1, SimulationVersions.RulesetVersion);
         Assert.Equal(1, SimulationVersions.SimulationVersion);
         Assert.Equal(1, SimulationVersions.GeneratorVersion);
         Assert.Equal(1, SimulationVersions.ArithmeticVersion);
-        Assert.Equal(1, SimulationVersions.ReplaySchemaVersion);
+        Assert.Equal(2, SimulationVersions.ReplaySchemaVersion);
     }
+
+    [Theory]
+    [InlineData(TargetMode.Static, 1)]
+    [InlineData(TargetMode.Moving, 1)]
+    [InlineData(TargetMode.MovingAny, 2)]
+    [InlineData(TargetMode.Chaos, 2)]
+    public void Replay_schema_depends_on_the_mode(TargetMode mode, int expected) =>
+        Assert.Equal(expected, SimulationVersions.ReplaySchemaFor(mode));
 }
 
 public sealed class RulesetValidatorTests
