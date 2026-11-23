@@ -223,6 +223,10 @@ public partial class SmokeTest : Node
             settings.Preview.OnMouseEntered();
             Check(settings.Preview.HidingMouse, "hovering the preview did not hide the mouse");
             // Headless Godot does not report a mouse mode it was given, so "hidden" is asserted on the preview's own state.
+            // Record the preview's state at the moment it leaves the tree, so _ExitTree's release is what is tested.
+            CursorPreview preview = settings.Preview;
+            bool? releasedAtExit = null;
+            preview.TreeExited += () => releasedAtExit = !preview.HidingMouse;
             switch (exit)
             {
                 case "escape":
@@ -251,6 +255,7 @@ public partial class SmokeTest : Node
             }
 
             yield return true;
+            Check(releasedAtExit == true, $"leaving Settings by {exit} (releasedAtExit={releasedAtExit?.ToString() ?? "never left"}) did not release the preview's hidden mouse");
             Check(Input.MouseMode == Input.MouseModeEnum.Visible, $"after leaving by {exit} the mouse mode is {Input.MouseMode}");
         }
 
