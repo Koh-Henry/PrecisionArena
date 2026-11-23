@@ -147,6 +147,14 @@ public partial class SmokeTest : Node
             Check(_main.Pointer.AppliedLookId == "custom", "the menu pointer did not apply the custom look");
             byte[] stored = File.ReadAllBytes(custom.StoredPath);
 
+            Image wide = Image.CreateEmpty(64, 16, false, Image.Format.Rgba8);
+            wide.Fill(Colors.White);
+            Image fitted = MenuPointer.FitCentered(wide, 40);
+            Check(fitted.GetWidth() == 40 && fitted.GetHeight() == 40, "FitCentered did not return a square of the pointer size");
+            Rect2I box = fitted.GetUsedRect();
+            Check(Math.Abs(box.Size.X - 40) <= 1 && Math.Abs(box.Size.Y - 10) <= 1, $"FitCentered bounding box is {box.Size}, not 40x10");
+            Check(Math.Abs(box.Position.X + box.Size.X / 2 - 20) <= 1 && Math.Abs(box.Position.Y + box.Size.Y / 2 - 20) <= 1, "FitCentered did not centre the image");
+
             string big = Path.Combine(temp, "big.png");
             Check(Image.CreateEmpty(600, 600, false, Image.Format.Rgba8).SavePng(big) == Error.Ok, "could not write the 600x600 test PNG");
             Check(custom.Import(big) == "The image must be 16 to 512 pixels on each side.", "600x600 was not refused with the size message");

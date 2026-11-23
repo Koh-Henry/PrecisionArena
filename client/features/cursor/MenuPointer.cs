@@ -45,9 +45,7 @@ public partial class MenuPointer : Node
 
             if (look is CustomImageLook && _custom?.Image is { } source)
             {
-                var image = (Image)source.Duplicate();
-                image.Resize(pixels, pixels, Image.Interpolation.Lanczos);
-                SetPointer(image, pixels);
+                SetPointer(FitCentered(source, pixels), pixels);
                 return;
             }
 
@@ -57,6 +55,20 @@ public partial class MenuPointer : Node
         {
             Fail(ex);
         }
+    }
+
+    /// <summary>Scales the image so its longer side is <paramref name="pixels"/> and centres it on a transparent square, like <see cref="CustomImageLook"/> draws it.</summary>
+    public static Image FitCentered(Image source, int pixels)
+    {
+        float scale = (float)pixels / Math.Max(source.GetWidth(), source.GetHeight());
+        int width = Math.Clamp((int)MathF.Round(source.GetWidth() * scale), 1, pixels);
+        int height = Math.Clamp((int)MathF.Round(source.GetHeight() * scale), 1, pixels);
+        var scaled = (Image)source.Duplicate();
+        scaled.Convert(Image.Format.Rgba8);
+        scaled.Resize(width, height, Image.Interpolation.Lanczos);
+        Image canvas = Image.CreateEmpty(pixels, pixels, false, Image.Format.Rgba8);
+        canvas.BlitRect(scaled, new Rect2I(0, 0, width, height), new Vector2I((pixels - width) / 2, (pixels - height) / 2));
+        return canvas;
     }
 
     private async void RenderLook(ICursorLook look, int pixels, int generation)
