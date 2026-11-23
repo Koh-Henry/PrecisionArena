@@ -497,7 +497,7 @@ public partial class SmokeTest : Node
     /// <summary>Every header caption is centred over the matching cell of the first row, whether or not the rows scroll.</summary>
     private void CheckHistoryColumnsAligned(HistoryScreen screen, ScrollContainer scroll, string what)
     {
-        Label[] headings = Labels(screen).Where(l => l.ThemeTypeVariation == NeonTheme.SectionLabel && l.Text != "PERSONAL BESTS").ToArray();
+        Label[] headings = Labels(screen).Where(l => l.ThemeTypeVariation == NeonTheme.TableHeaderLabel).ToArray();
         Label[] cells = Labels(scroll).Take(6).ToArray();
         Check(headings.Length == 6 && cells.Length == 6, $"{what}: found {headings.Length} headings and {cells.Length} first-row cells");
         for (int i = 0; i < 6; i++)
@@ -646,6 +646,17 @@ public partial class SmokeTest : Node
         var stripBox = (StyleBoxFlat)strip.GetThemeStylebox("panel");
         Check(stripBox.ShadowSize + stripBox.ShadowOffset.Y <= 12, "the strip glow reaches past 12 units");
         layer.QueueFree();
+
+        // The primary button is a rounded 9-slice with a glow ring: cyan on the left, magenta on the right, a clear outer corner, and a content rect unchanged by the glow.
+        var primaryBox = NeonTheme.Build().GetStylebox("normal", NeonTheme.PrimaryButton) as StyleBoxTexture;
+        Check(primaryBox is { Texture: not null, ExpandMarginLeft: > 0f }, "the primary button is not a StyleBoxTexture with a glow expand margin");
+        Image art = primaryBox!.Texture!.GetImage();
+        int mid = art.GetHeight() / 2;
+        Color left = art.GetPixel(20, mid);
+        Color right = art.GetPixel(43, mid);
+        Check(left.B > 0.9f && left.R < 0.2f && right.R > 0.9f && right.G < 0.4f, $"the primary button does not read cyan to magenta (left {left}, right {right})");
+        Check(art.GetPixel(0, 0).A < 0.05f && art.GetPixel(art.GetWidth() / 2, 0).A < 0.1f, "the primary button texture has no clear outer corner");
+        Check(art.GetPixel(16, mid).A > 0.9f && art.GetPixel(6, mid).A is > 0.05f and < 0.8f, "the primary button texture has no soft glow outside its rounded body");
 
         Check(NeonFonts.Display(900) is FontVariation { BaseFont: FontFile display } && display.FontName.Contains("Orbitron"), "Display(900) is not Orbitron");
         Check(ReferenceEquals(NeonFonts.Display(900), NeonFonts.Display(900)), "Display(900) is not cached");

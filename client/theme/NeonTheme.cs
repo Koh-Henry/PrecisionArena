@@ -11,6 +11,7 @@ public static class NeonTheme
     public const string TitleGlow = "TitleGlow";
     public const string HeadingLabel = "HeadingLabel";
     public const string SectionLabel = "SectionLabel";
+    public const string TableHeaderLabel = "TableHeaderLabel";
     public const string MutedLabel = "MutedLabel";
     public const string StatValue = "StatValue";
     public const string StatCaption = "StatCaption";
@@ -36,6 +37,7 @@ public static class NeonTheme
         (TitleGlow, "Label"),
         (HeadingLabel, "Label"),
         (SectionLabel, "Label"),
+        (TableHeaderLabel, "Label"),
         (MutedLabel, "Label"),
         (StatValue, "Label"),
         (StatCaption, "Label"),
@@ -150,6 +152,9 @@ public static class NeonTheme
         theme.SetTypeVariation(SectionLabel, "Label");
         LabelStyle(theme, SectionLabel, new FontVariation { BaseFont = NeonFonts.Display(500), SpacingGlyph = 5 }, 20, NeonPalette.Magenta);
 
+        theme.SetTypeVariation(TableHeaderLabel, "Label");
+        LabelStyle(theme, TableHeaderLabel, new FontVariation { BaseFont = NeonFonts.Display(500), SpacingGlyph = 2 }, 18, NeonPalette.Magenta);
+
         theme.SetTypeVariation(MutedLabel, "Label");
         LabelStyle(theme, MutedLabel, NeonFonts.Body(400), 22, NeonPalette.Muted);
 
@@ -166,7 +171,7 @@ public static class NeonTheme
         LabelStyle(theme, TimerLabel, NeonFonts.Display(700), 56, Colors.White, With(NeonPalette.Cyan, 0.6f), 8);
 
         theme.SetTypeVariation(CountdownLabel, "Label");
-        LabelStyle(theme, CountdownLabel, NeonFonts.Display(900), 250, NeonPalette.Magenta, With(NeonPalette.Cyan, 0.6f), 10);
+        LabelStyle(theme, CountdownLabel, NeonFonts.Display(900), 250, Colors.White, With(NeonPalette.Magenta, 0.6f), 10);
 
         theme.SetTypeVariation(CountdownCaption, "Label");
         LabelStyle(theme, CountdownCaption, NeonFonts.Display(500), 26, NeonPalette.Cyan);
@@ -218,6 +223,50 @@ public static class NeonTheme
         theme.SetColor("font_disabled_color", type, With(NeonPalette.ButtonText, 0.4f));
     }
 
+    private const int PrimaryGlow = 12;
+    private const int PrimarySize = 64;
+    private const int PrimaryMargin = 20;
+    private const int PrimaryRadius = 7;
+
+    /// <summary>A 9-slice texture for the primary button: a rounded body (radius 7) with a cyan-to-magenta gradient across its stretchable middle, inside a baked soft outer glow ring that takes the colour of the nearer end.</summary>
+    private static ImageTexture PrimaryTexture()
+    {
+        var image = Image.CreateEmpty(PrimarySize, PrimarySize, false, Image.Format.Rgba8);
+        float half = (PrimarySize / 2f) - PrimaryGlow;
+        float inner = half - PrimaryRadius;
+        float centre = PrimarySize / 2f;
+        for (int y = 0; y < PrimarySize; y++)
+        {
+            for (int x = 0; x < PrimarySize; x++)
+            {
+                // Signed distance to the rounded body: negative inside, positive outside.
+                var q = new Vector2(Mathf.Abs(x + 0.5f - centre) - inner, Mathf.Abs(y + 0.5f - centre) - inner);
+                float distance = new Vector2(Mathf.Max(q.X, 0f), Mathf.Max(q.Y, 0f)).Length() + Mathf.Min(Mathf.Max(q.X, q.Y), 0f) - PrimaryRadius;
+                float cover = Mathf.Clamp(0.5f - distance, 0f, 1f);
+                float falloff = Mathf.Clamp(1f - (Mathf.Max(distance, 0f) / PrimaryGlow), 0f, 1f);
+                float glowAlpha = 0.55f * falloff * falloff;
+                float t = Mathf.Clamp((x + 0.5f - PrimaryMargin) / (PrimarySize - (2 * PrimaryMargin)), 0f, 1f);
+                Color body = NeonPalette.Cyan.Lerp(NeonPalette.Magenta, t);
+                Color glow = NeonPalette.Cyan.Lerp(NeonPalette.Magenta, Mathf.Clamp((x + 0.5f) / PrimarySize, 0f, 1f));
+                float alpha = cover + (glowAlpha * (1f - cover));
+                if (alpha <= 0f)
+                {
+                    image.SetPixel(x, y, Colors.Transparent);
+                    continue;
+                }
+
+                var rgb = new Color(
+                    ((body.R * cover) + (glow.R * glowAlpha * (1f - cover))) / alpha,
+                    ((body.G * cover) + (glow.G * glowAlpha * (1f - cover))) / alpha,
+                    ((body.B * cover) + (glow.B * glowAlpha * (1f - cover))) / alpha,
+                    alpha);
+                image.SetPixel(x, y, rgb);
+            }
+        }
+
+        return ImageTexture.CreateFromImage(image);
+    }
+
     private static void AddButtons(Theme theme)
     {
         foreach (string type in new[] { "Button", "OptionButton", "MenuButton" })
@@ -226,18 +275,12 @@ public static class NeonTheme
         }
 
         theme.SetTypeVariation(PrimaryButton, "Button");
-        var gradient = new GradientTexture2D
-        {
-            Width = 256,
-            Height = 8,
-            Fill = GradientTexture2D.FillEnum.Linear,
-            FillFrom = new Vector2(0, 0),
-            FillTo = new Vector2(1, 0),
-            Gradient = new Gradient { Offsets = new[] { 0f, 1f }, Colors = new[] { NeonPalette.Cyan, NeonPalette.Magenta } },
-        };
+        ImageTexture gradient = PrimaryTexture();
         StyleBoxTexture Primary(Color modulate)
         {
             var box = new StyleBoxTexture { Texture = gradient, ModulateColor = modulate };
+            box.SetTextureMarginAll(PrimaryMargin);
+            box.SetExpandMarginAll(PrimaryGlow);  // the glow ring is drawn outside the control, so the content rect is unchanged
             Margins(box, 96, 21);
             return box;
         }
