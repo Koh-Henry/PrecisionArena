@@ -76,7 +76,9 @@ public partial class ResultsScreen : Control
 
         RecordText = DisplayFormat.RecordLine(Model.Record);
         Label record = Ui.Text(RecordText, NeonTheme.MutedLabel);
-        record.Visible = !newBest;
+        record.Visible = RecordText.Length > 0;
+        record.AutowrapMode = TextServer.AutowrapMode.WordSmart;
+        record.CustomMinimumSize = new Vector2(900, 0);
         box.AddChild(record);
         box.AddChild(Ui.Text("Local Practice — unverified", NeonTheme.MutedLabel));
 

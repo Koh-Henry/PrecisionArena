@@ -281,6 +281,55 @@ public partial class SmokeTest : Node
         {
             yield return s;
         }
+
+        foreach (bool s in LongRecordResultsChecks())
+        {
+            yield return s;
+        }
+    }
+
+    /// <summary>S19 (results screen): a new personal best with a long save message shows the badge and the wrapped record line, both inside the panel.</summary>
+    private IEnumerable<bool> LongRecordResultsChecks()
+    {
+        SessionStartRequest request = PracticeRequests.For(PracticeMode.MovingAny, 64, 360);
+        PublicRulesetDto rules = RulesetCatalog.Describe(request)!;
+        var result = new SessionResultDto
+        {
+            RoundId = 2,
+            Origin = "local",
+            Terminal = SessionStates.Completed,
+            AbortReason = null,
+            RulesHash = string.Empty,
+            RulesetVersion = 1,
+            SimulationVersion = 1,
+            ProtocolVersion = 1,
+            Hits = 24,
+            Misses = 3,
+            Expired = 33,
+            Rejected = 0,
+            Score = 2400,
+            AccuracyBasisPoints = 8889,
+            MedianAcquisitionTicks = 25,
+            MeanAcquisitionTicksX1000 = 27_500,
+        };
+        var summary = new PracticeSummary(2, "2026-11-23T00:00:00Z", "local", PracticeSummary.Completed, null, null, "custom", "Moving", string.Empty, 1, 1, "mouse", 64, 360, 24, 3, 33, 0, 2400, 8889, 25, 27_500);
+        string message = string.Concat(Enumerable.Repeat("could not write the history file, ", 8));
+        Router.ShowResults(new ResultsModel(result, request, rules, new RecordOutcome(false, message, true, null, summary)));
+        foreach (bool s in WaitFor<ResultsScreen>())
+        {
+            yield return s;
+        }
+
+        yield return true;
+        ResultsScreen results = Screen<ResultsScreen>();
+        Check(message.Length >= 200, "the test message is too short");
+        Label? record = Labels(results).FirstOrDefault(l => l.Text == results.RecordText);
+        Label? badge = Labels(results).FirstOrDefault(l => l.ThemeTypeVariation == NeonTheme.BadgeLabel);
+        Check(record is not null && record.Text.Contains(message.Trim()) && record.IsVisibleInTree(), "the record line is hidden on a new best");
+        Check(badge is not null && badge.IsVisibleInTree(), "the badge is hidden on a new best");
+        Rect2 panel = results.Panel.GetGlobalRect();
+        Check(panel.Encloses(record!.GetGlobalRect()) && panel.Encloses(badge!.GetGlobalRect()), "the badge or record line leaves the panel");
+        ResultsPanelChecks(results);
     }
 
     private static void ResultsPanelChecks(ResultsScreen results)
