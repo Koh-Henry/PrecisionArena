@@ -227,8 +227,8 @@ public class InputTests
         SessionSnapshot running = Snapshot(SessionStates.Running, 600, hits: 2, misses: 1);
         SessionSnapshot countdown = Snapshot(SessionStates.Countdown, -121, hits: 0, misses: 0);
 
-        Assert.Equal(new HudStats(200, 6_666, null, 6_600), HudStats.From(running, rules));
-        Assert.Equal(new HudStats(0, 0, 2, 7_200), HudStats.From(countdown, rules));
+        Assert.Equal(new HudStats(200, 6_666, null, 6_600, 6_600 / 7_200.0), HudStats.From(running, rules));
+        Assert.Equal(new HudStats(0, 0, 2, 7_200, 1.0), HudStats.From(countdown, rules));
         Assert.Equal(1, HudStats.From(Snapshot(SessionStates.Countdown, -1, 0, 0), rules).CountdownSeconds);
         Assert.Equal(3, HudStats.From(Snapshot(SessionStates.Countdown, -360, 0, 0), rules).CountdownSeconds);
     }
