@@ -111,6 +111,71 @@ public partial class SmokeTest : Node
         {
             yield return step;
         }
+
+        foreach (bool step in NewModes())
+        {
+            yield return step;
+        }
+    }
+
+    /// <summary>S14: a full round completes for each new mode, Chaos expires nothing, and the history filter lists All plus the four menu names.</summary>
+    private IEnumerable<bool> NewModes()
+    {
+        _scenario = "S14";
+        Launch();
+        foreach (bool s in WaitFor<MainMenu>())
+        {
+            yield return s;
+        }
+
+        foreach (PracticeMode mode in new[] { PracticeMode.MovingAny, PracticeMode.Chaos })
+        {
+            MainMenu menu = Screen<MainMenu>();
+            Click(Ui.Centre(menu.ModeButtons[(int)mode]));
+            Click(Ui.Centre(menu.StartButton));
+            foreach (bool s in WaitFor<PracticeScreen>())
+            {
+                yield return s;
+            }
+
+            PracticeScreen practice = Screen<PracticeScreen>();
+            foreach (bool s in AdvanceUntil(() => practice.LastSnapshot?.State == SessionStates.Running, $"{mode} running"))
+            {
+                yield return s;
+            }
+
+            foreach (bool s in AdvanceUntil(() => Router.Current is ResultsScreen, $"{mode} results"))
+            {
+                yield return s;
+            }
+
+            SessionResultDto result = Screen<ResultsScreen>().Model.Result;
+            Check(result.Terminal == SessionStates.Completed, $"{mode} round ended {result.Terminal}");
+            Check(_main.Services.LastRound!.SelfCheck.Passed, $"{mode} replay self-check failed");
+            if (mode == PracticeMode.Chaos)
+            {
+                Check(result.Expired == 0, $"chaos expired {result.Expired} targets");
+            }
+
+            Click(Ui.Centre(Screen<ResultsScreen>().MenuButton));
+            foreach (bool s in WaitFor<MainMenu>())
+            {
+                yield return s;
+            }
+        }
+
+        Click(Ui.Centre(Screen<MainMenu>().HistoryButton));
+        foreach (bool s in WaitFor<HistoryScreen>())
+        {
+            yield return s;
+        }
+
+        OptionButton filter = Screen<HistoryScreen>().Filter;
+        Check(filter.ItemCount == 1 + PracticeModes.All.Count, $"history filter has {filter.ItemCount} items");
+        for (int i = 0; i < PracticeModes.All.Count; i++)
+        {
+            Check(filter.GetItemText(i + 1) == PracticeModes.MenuName(PracticeModes.All[i]), $"filter item {i + 1} is '{filter.GetItemText(i + 1)}'");
+        }
     }
 
     /// <summary>S11: at the samples level one round writes exactly one report whose counts match what happened; with diagnostics off nothing is written.</summary>
@@ -303,7 +368,7 @@ public partial class SmokeTest : Node
         }
 
         menu = Screen<MainMenu>();
-        Click(Ui.Centre(menu.MovingButton));
+        Click(Ui.Centre(menu.ModeButtons[(int)PracticeMode.Moving]));
         Click(Ui.Centre(menu.StartButton));
         foreach (bool s in WaitFor<PracticeScreen>())
         {

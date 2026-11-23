@@ -42,8 +42,11 @@ public partial class HistoryScreen : Control
 
         Filter = new OptionButton();
         Filter.AddItem("All modes");
-        Filter.AddItem("Static Click");
-        Filter.AddItem("Moving Click");
+        foreach (PracticeMode mode in PracticeModes.All)
+        {
+            Filter.AddItem(PracticeModes.MenuName(mode));
+        }
+
         Filter.ItemSelected += _ => Populate();
         box.AddChild(Filter);
         box.AddChild(Ui.Label("Personal bests", 30));
@@ -68,12 +71,7 @@ public partial class HistoryScreen : Control
 
     private void Populate()
     {
-        string? mode = Filter.Selected switch
-        {
-            1 => PracticeSummary.StaticMode,
-            2 => PracticeSummary.MovingMode,
-            _ => null,
-        };
+        string? mode = Filter.Selected >= 1 ? PracticeModes.HistoryName(PracticeModes.All[Filter.Selected - 1]) : null;
         PracticeHistory history = _services.Recorder.History;
 
         foreach (Node child in _bests.GetChildren())

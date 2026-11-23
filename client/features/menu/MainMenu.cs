@@ -1,3 +1,5 @@
+using System;
+using System.Collections.Generic;
 using Godot;
 using PrecisionArena.ClientCore;
 
@@ -11,9 +13,8 @@ public partial class MainMenu : Control
 
     public string? Message { get; private set; }
 
-    public Button StaticButton { get; private set; } = null!;
-
-    public Button MovingButton { get; private set; } = null!;
+    /// <summary>One toggle per mode, in <see cref="PracticeModes.All"/> order.</summary>
+    public IReadOnlyList<Button> ModeButtons { get; private set; } = Array.Empty<Button>();
 
     public Button StartButton { get; private set; } = null!;
 
@@ -45,11 +46,17 @@ public partial class MainMenu : Control
         modes.AddThemeConstantOverride("separation", 12);
         box.AddChild(modes);
         var group = new ButtonGroup();
-        StaticButton = Ui.Toggle("Static Click", group, () => _mode = PracticeMode.Static);
-        MovingButton = Ui.Toggle("Moving Click", group, () => _mode = PracticeMode.Moving);
-        (_mode == PracticeMode.Moving ? MovingButton : StaticButton).ButtonPressed = true;
-        modes.AddChild(StaticButton);
-        modes.AddChild(MovingButton);
+        var buttons = new List<Button>();
+        foreach (PracticeMode mode in PracticeModes.All)
+        {
+            PracticeMode captured = mode;
+            Button button = Ui.Toggle(PracticeModes.MenuName(mode), group, () => _mode = captured);
+            button.ButtonPressed = mode == _mode;
+            buttons.Add(button);
+            modes.AddChild(button);
+        }
+
+        ModeButtons = buttons;
         string rules = settings.IsCustom
             ? $"Custom practice: radius {settings.TargetRadius}, lifetime {DisplayFormat.Seconds(settings.LifetimeTicks, RulesetCatalog.TickRateFor(settings.DefaultMode))} s"
             : "Preset rules";
