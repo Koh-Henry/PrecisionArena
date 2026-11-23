@@ -1,0 +1,243 @@
+<style>
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;600;800&family=Orbitron:wght@500;700;900&family=Exo+2:wght@400;600;700&family=Barlow+Condensed:wght@500;600;700&family=JetBrains+Mono:wght@500;700&family=Nunito:wght@400;700;800&display=swap');
+
+.tabs { display: flex; gap: .5rem; margin: .25rem 0 1rem; flex-wrap: wrap; }
+.tabs button { font: inherit; padding: .35rem .9rem; border-radius: 999px; border: 1px solid var(--border); background: var(--bg-secondary); color: var(--text-primary); cursor: pointer; }
+.tabs button.on { background: var(--accent); border-color: var(--accent); color: #fff; }
+.looks { display: grid; grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); gap: 1.1rem; }
+.look { background: var(--bg-secondary); border: 2px solid var(--border); border-radius: 12px; overflow: hidden; cursor: pointer; }
+.look.selected { border-color: var(--selected-border); }
+.look.ref { cursor: default; opacity: .92; }
+.look .cap { padding: .7rem .9rem .9rem; }
+.look .cap h3 { margin: 0 0 .2rem; font-size: 1rem; }
+.look .cap p { margin: 0; font-size: .85rem; color: var(--text-secondary); }
+
+/* ---------- shared screen skeleton (sizes in container units) ---------- */
+.screen { container-type: inline-size; aspect-ratio: 16 / 9; position: relative; overflow: hidden; }
+.view { position: absolute; inset: 0; display: none; }
+.view.on { display: flex; }
+.v-menu, .v-results { flex-direction: column; align-items: center; justify-content: center; gap: 1.6cqw; }
+.title { font-size: 5.4cqw; line-height: 1; }
+.modes, .row { display: flex; gap: .9cqw; flex-wrap: nowrap; justify-content: center; }
+.btn { font-size: 1.45cqw; padding: .9cqw 1.5cqw; white-space: nowrap; line-height: 1.1; text-align: center; }
+.btn.primary { font-size: 2cqw; padding: 1.1cqw 5cqw; }
+.note { font-size: 1.2cqw; }
+.v-round { flex-direction: column; }
+.hud { height: 8.9%; display: flex; align-items: center; padding: 0 2cqw; gap: 2cqw; position: relative; }
+.h-left { flex: 1; display: flex; flex-direction: column; justify-content: center; }
+.h-mode { font-size: 1.25cqw; }
+.h-sub { font-size: .9cqw; }
+.h-center { display: flex; flex-direction: column; align-items: center; gap: .3cqw; }
+.time { font-size: 2.9cqw; line-height: 1; }
+.h-right { flex: 1; display: flex; justify-content: flex-end; gap: 1.6cqw; }
+.stat { display: flex; flex-direction: column; align-items: center; }
+.stat b { font-size: 1.7cqw; line-height: 1.05; font-weight: 700; }
+.stat i { font-style: normal; font-size: .75cqw; letter-spacing: .08em; text-transform: uppercase; }
+.bar { position: absolute; left: 0; bottom: 0; height: .3cqw; width: 70.6%; }
+.arena { flex: 1; position: relative; }
+.target { position: absolute; left: 61%; top: 38%; width: 3.33cqw; height: 3.33cqw; border-radius: 50%; transform: translate(-50%,-50%); }
+.cursor { position: absolute; left: 47%; top: 55%; width: 2.1cqw; height: 2.1cqw; border-radius: 50%; transform: translate(-50%,-50%); box-sizing: border-box; }
+.cursor::after { content: ''; position: absolute; left: 50%; top: 50%; width: .3cqw; height: .3cqw; border-radius: 50%; transform: translate(-50%,-50%); }
+.flash { position: absolute; left: 30%; top: 70%; width: 1cqw; height: 1cqw; border-radius: 50%; transform: translate(-50%,-50%); }
+.panel { display: flex; flex-direction: column; align-items: center; gap: 1.2cqw; padding: 2.4cqw 4cqw; }
+.r-title { font-size: 2.6cqw; }
+.score { font-size: 6cqw; line-height: 1; }
+.score-cap { font-size: .95cqw; letter-spacing: .12em; text-transform: uppercase; }
+.grid { display: grid; grid-template-columns: repeat(3, auto); gap: .9cqw 3cqw; }
+.grid .stat b { font-size: 1.9cqw; }
+.badge { font-size: 1.1cqw; padding: .35cqw 1cqw; }
+.unv { font-size: .95cqw; }
+
+/* ---------- Today (approximate default Godot controls) ---------- */
+.s-today { background: #4d4d4d; font-family: 'Inter', sans-serif; color: #e0e0e0; }
+.s-today .title { font-weight: 600; }
+.s-today .btn { background: #262626; color: #ddd; border-radius: .3cqw; }
+.s-today .btn.sel { background: #1c1c1c; color: #fff; outline: .15cqw solid #6a6a6a; }
+.s-today .note, .s-today .unv { color: #ddd; }
+.s-today .v-round { background: #0f1217; }
+.s-today .hud { background: #1a1c24; }
+.s-today .h-sub, .s-today .bar, .s-today .stat i, .s-today .score-cap, .s-today .badge { display: none; }
+.s-today .stat b { font-weight: 400; font-size: 1.45cqw; }
+.s-today .time { font-weight: 400; font-size: 2.1cqw; }
+.s-today .target { background: rgb(242,140,51); box-shadow: 0 0 0 .12cqw #fff; }
+.s-today .cursor { border: .15cqw solid #fff; width: .9cqw; height: .9cqw; border-radius: 0; background: none; }
+.s-today .cursor::after { display: none; }
+.s-today .flash { border: .15cqw solid rgb(77,230,115); }
+.s-today .grid { grid-template-columns: repeat(2, auto); }
+
+/* ---------- A. Clean (esports) ---------- */
+.s-clean { --a: #2dd4bf; background: #0e1116; font-family: 'Inter', sans-serif; color: #e6edf3; }
+.s-clean .title { font-weight: 800; letter-spacing: .02em; }
+.s-clean .title span { color: var(--a); }
+.s-clean .btn { background: #161b22; border: .1cqw solid #2a313c; border-radius: .45cqw; color: #c9d1d9; font-weight: 600; }
+.s-clean .btn.sel { background: rgba(45,212,191,.14); border-color: var(--a); color: #e6fffb; }
+.s-clean .btn.primary { background: var(--a); border-color: var(--a); color: #04201c; }
+.s-clean .note, .s-clean .h-sub, .s-clean .stat i, .s-clean .score-cap, .s-clean .unv { color: #8b949e; }
+.s-clean .v-round { background: #0b0e13; }
+.s-clean .hud { background: #121821; border-bottom: .1cqw solid #232b36; }
+.s-clean .h-mode { font-weight: 700; letter-spacing: .06em; }
+.s-clean .time { font-weight: 800; font-variant-numeric: tabular-nums; }
+.s-clean .stat b { font-variant-numeric: tabular-nums; }
+.s-clean .bar { background: var(--a); }
+.s-clean .target { background: rgb(242,140,51); box-shadow: 0 0 0 .12cqw #fff; }
+.s-clean .cursor { border: .2cqw solid #fff; box-shadow: 0 0 0 .1cqw rgba(0,0,0,.7); }
+.s-clean .cursor::after { background: #fff; }
+.s-clean .flash { background: rgba(77,230,115,.85); }
+.s-clean .v-results { background: #0e1116; }
+.s-clean .panel { background: #161b22; border: .1cqw solid #2a313c; border-radius: .9cqw; }
+.s-clean .r-title { font-weight: 700; }
+.s-clean .score { font-weight: 800; color: var(--a); font-variant-numeric: tabular-nums; }
+.s-clean .badge { background: rgba(45,212,191,.14); color: var(--a); border-radius: 999px; font-weight: 700; }
+
+/* ---------- B. Neon arcade ---------- */
+.s-neon { --c: #00e5ff; --m: #ff2fd6; background: radial-gradient(ellipse at 50% 40%, #1d0533 0%, #07000d 70%); font-family: 'Exo 2', sans-serif; color: #f2e9ff; }
+.s-neon .title { font-family: 'Orbitron', sans-serif; font-weight: 900; background: linear-gradient(90deg, var(--c), var(--m)); -webkit-background-clip: text; background-clip: text; color: transparent; filter: drop-shadow(0 0 .8cqw rgba(255,47,214,.45)); }
+.s-neon .btn { background: rgba(255,255,255,.03); border: .12cqw solid rgba(0,229,255,.55); border-radius: .35cqw; color: #bdf6ff; font-weight: 600; box-shadow: 0 0 .7cqw rgba(0,229,255,.25) inset; }
+.s-neon .btn.sel { border-color: var(--m); color: #fff; box-shadow: 0 0 1cqw rgba(255,47,214,.6), 0 0 .6cqw rgba(255,47,214,.4) inset; }
+.s-neon .btn.primary { background: linear-gradient(90deg, var(--c), var(--m)); border: none; color: #12001f; font-family: 'Orbitron', sans-serif; font-weight: 700; box-shadow: 0 0 1.4cqw rgba(255,47,214,.55); }
+.s-neon .note, .s-neon .h-sub, .s-neon .stat i, .s-neon .score-cap, .s-neon .unv { color: #a98fd0; }
+.s-neon .v-round { background: #06000b; background-image: linear-gradient(rgba(0,229,255,.06) .08cqw, transparent .08cqw), linear-gradient(90deg, rgba(0,229,255,.06) .08cqw, transparent .08cqw); background-size: 4cqw 4cqw; }
+.s-neon .hud { background: rgba(20,0,36,.92); border-bottom: .12cqw solid var(--m); box-shadow: 0 .3cqw 1.2cqw rgba(255,47,214,.35); }
+.s-neon .h-mode { font-family: 'Orbitron', sans-serif; font-weight: 700; color: var(--c); }
+.s-neon .time { font-family: 'Orbitron', sans-serif; font-weight: 700; color: #fff; text-shadow: 0 0 1cqw var(--c); }
+.s-neon .stat b { font-family: 'Orbitron', sans-serif; font-weight: 500; color: #fff; text-shadow: 0 0 .6cqw var(--m); }
+.s-neon .bar { background: linear-gradient(90deg, var(--c), var(--m)); box-shadow: 0 0 .8cqw var(--m); }
+.s-neon .target { background: rgb(255,140,51); box-shadow: 0 0 0 .12cqw #fff, 0 0 1.4cqw rgba(255,140,51,.8); }
+.s-neon .cursor { border: .2cqw solid var(--c); box-shadow: 0 0 .9cqw var(--c); }
+.s-neon .cursor::after { background: var(--c); }
+.s-neon .flash { background: #6dff9b; box-shadow: 0 0 1cqw #6dff9b; }
+.s-neon .panel { background: rgba(255,255,255,.035); border: .12cqw solid rgba(255,47,214,.6); border-radius: .6cqw; box-shadow: 0 0 2cqw rgba(255,47,214,.25); }
+.s-neon .r-title { font-family: 'Orbitron', sans-serif; font-weight: 700; color: var(--c); }
+.s-neon .score { font-family: 'Orbitron', sans-serif; font-weight: 900; color: #fff; text-shadow: 0 0 1.4cqw var(--m); }
+.s-neon .badge { border: .12cqw solid var(--c); color: var(--c); border-radius: .3cqw; font-family: 'Orbitron', sans-serif; box-shadow: 0 0 .8cqw rgba(0,229,255,.5); }
+
+/* ---------- C. Tactical ---------- */
+.s-tac { --amb: #ffb000; background: #111311; font-family: 'Barlow Condensed', sans-serif; color: #e8e6d9; text-transform: uppercase; }
+.s-tac .title { font-weight: 700; letter-spacing: .14em; font-size: 5cqw; }
+.s-tac .title span { color: var(--amb); }
+.s-tac .btn { background: #1a1d19; border: .1cqw solid #3a4136; color: #d9d6c7; font-weight: 600; letter-spacing: .08em; position: relative; border-radius: 0; }
+.s-tac .btn.sel { border-color: var(--amb); color: var(--amb); background: rgba(255,176,0,.08); }
+.s-tac .btn.primary { background: var(--amb); border-color: var(--amb); color: #1a1300; font-weight: 700; letter-spacing: .2em; clip-path: polygon(.8cqw 0, 100% 0, calc(100% - .8cqw) 100%, 0 100%); }
+.s-tac .note, .s-tac .h-sub, .s-tac .stat i, .s-tac .score-cap, .s-tac .unv { color: #8d8a78; letter-spacing: .1em; }
+.s-tac .v-round { background: #0d0f0d; }
+.s-tac .hud { background: #141713; border-bottom: .1cqw solid #3a4136; }
+.s-tac .h-mode { font-weight: 700; color: var(--amb); letter-spacing: .14em; }
+.s-tac .time { font-family: 'JetBrains Mono', monospace; font-weight: 700; color: var(--amb); }
+.s-tac .stat { border-left: .1cqw solid #3a4136; padding-left: 1cqw; align-items: flex-start; }
+.s-tac .stat b { font-family: 'JetBrains Mono', monospace; font-weight: 500; font-size: 1.5cqw; }
+.s-tac .bar { background: var(--amb); }
+.s-tac .target { background: rgb(242,140,51); box-shadow: 0 0 0 .12cqw #fff; }
+.s-tac .cursor { border: .18cqw solid #e8e6d9; }
+.s-tac .cursor::after { background: var(--amb); }
+.s-tac .flash { background: #9be36d; }
+.s-tac .panel { background: #161915; border: .1cqw solid #3a4136; position: relative; }
+.s-tac .panel::before, .s-tac .panel::after { content: ''; position: absolute; width: 1.6cqw; height: 1.6cqw; border: .2cqw solid var(--amb); }
+.s-tac .panel::before { left: -.2cqw; top: -.2cqw; border-right: none; border-bottom: none; }
+.s-tac .panel::after { right: -.2cqw; bottom: -.2cqw; border-left: none; border-top: none; }
+.s-tac .r-title { font-weight: 700; letter-spacing: .16em; }
+.s-tac .score { font-family: 'JetBrains Mono', monospace; font-weight: 700; color: var(--amb); }
+.s-tac .grid .stat b { font-size: 1.7cqw; }
+.s-tac .badge { border: .1cqw solid var(--amb); color: var(--amb); letter-spacing: .14em; }
+
+/* ---------- D. Soft light ---------- */
+.s-soft { --o: #ee8a2f; background: #f3f1ec; font-family: 'Nunito', sans-serif; color: #1f2328; }
+.s-soft .title { font-weight: 800; }
+.s-soft .title span { color: var(--o); }
+.s-soft .btn { background: #fff; border-radius: 999px; color: #2d333a; font-weight: 700; box-shadow: 0 .2cqw .6cqw rgba(31,35,40,.10); }
+.s-soft .btn.sel { background: #1f2328; color: #fff; }
+.s-soft .btn.primary { background: var(--o); color: #fff; box-shadow: 0 .3cqw 1cqw rgba(238,138,47,.45); }
+.s-soft .note, .s-soft .h-sub, .s-soft .stat i, .s-soft .score-cap, .s-soft .unv { color: #6e7681; }
+.s-soft .v-round { background: #e7e3da; }
+.s-soft .hud { background: #fff; box-shadow: 0 .2cqw .8cqw rgba(31,35,40,.10); }
+.s-soft .h-mode { font-weight: 800; }
+.s-soft .time { font-weight: 800; }
+.s-soft .stat { background: #f3f1ec; border-radius: .8cqw; padding: .25cqw .9cqw; }
+.s-soft .bar { background: var(--o); }
+.s-soft .target { background: var(--o); box-shadow: 0 0 0 .12cqw #1f2328; }
+.s-soft .cursor { border: .2cqw solid #1f2328; }
+.s-soft .cursor::after { background: #1f2328; }
+.s-soft .flash { background: #2ea44f; }
+.s-soft .panel { background: #fff; border-radius: 1.4cqw; box-shadow: 0 .6cqw 2.4cqw rgba(31,35,40,.12); }
+.s-soft .r-title { font-weight: 800; }
+.s-soft .score { font-weight: 800; color: var(--o); }
+.s-soft .badge { background: #fff1e3; color: #b35c0f; border-radius: 999px; font-weight: 800; }
+</style>
+
+<h2>Which overall look?</h2>
+<p class="subtitle">The same three screens in four example styles, plus today's look for reference. Switch screens with the tabs. Click a card to pick it — or tell me what to mix (e.g. "A's layout with B's colours"). Targets stay orange in every style so play stays readable.</p>
+
+<div class="tabs">
+  <button class="on" data-view="menu">Main menu</button>
+  <button data-view="round">In a round</button>
+  <button data-view="results">Results</button>
+</div>
+
+<div class="looks" id="looks"></div>
+
+<script>
+(() => {
+  const looks = [
+    { id: 'today', cls: 's-today', ref: true, name: 'Today (reference)', desc: 'Godot\'s default controls on a grey background; HUD text placed at fixed spots.' },
+    { id: 'clean', cls: 's-clean', name: 'A. Clean', desc: 'Dark slate, crisp type, one teal accent, flat panels with thin borders. Calm and readable — the esports-tool look.' },
+    { id: 'neon', cls: 's-neon', name: 'B. Neon arcade', desc: 'Deep purple, cyan and magenta glow, a faint grid in the arena. Loud and energetic.' },
+    { id: 'tactical', cls: 's-tac', name: 'C. Tactical', desc: 'Graphite and amber, condensed uppercase type, monospace numbers, corner brackets. Military/sci-fi readout.' },
+    { id: 'soft', cls: 's-soft', name: 'D. Soft light', desc: 'Light warm grey, white cards, pill buttons, orange accent. Friendly and bright; the only light option.' },
+  ];
+  const title = (id) => id === 'today' ? 'Precision Arena' : 'Precision <span>Arena</span>';
+  const screen = (l) => `
+    <div class="screen ${l.cls}">
+      <div class="view v-menu on" data-v="menu">
+        <div class="title">${title(l.id)}</div>
+        <div class="modes"><span class="btn sel">Static Click</span><span class="btn">Moving Click (side to side)</span><span class="btn">Moving: any direction</span><span class="btn">Chaos</span></div>
+        <div class="note">Custom practice: radius 40, lifetime 1.50 s</div>
+        <div class="btn primary">Start</div>
+        <div class="row"><span class="btn">History</span><span class="btn">Settings</span><span class="btn">Quit</span></div>
+      </div>
+      <div class="view v-round" data-v="round">
+        <div class="hud">
+          <div class="h-left"><span class="h-mode">PRACTICE</span><span class="h-sub">Static Click</span></div>
+          <div class="h-center"><span class="time">42.37</span></div>
+          <div class="h-right">
+            <span class="stat"><b>${l.id === 'today' ? 'Score 1200' : '1,200'}</b><i>Score</i></span>
+            <span class="stat"><b>86.36%</b><i>Accuracy</i></span>
+            <span class="stat"><b>${l.id === 'today' ? 'Hits 12  Misses 2' : '12'}</b><i>Hits</i></span>
+            ${l.id === 'today' ? '' : '<span class="stat"><b>2</b><i>Misses</i></span>'}
+          </div>
+          <div class="bar"></div>
+        </div>
+        <div class="arena"><div class="target"></div><div class="cursor"></div><div class="flash"></div></div>
+      </div>
+      <div class="view v-results" data-v="results">
+        <div class="panel">
+          <div class="r-title">Round complete</div>
+          <div class="score">${l.id === 'today' ? 'Score 2400' : '2,400'}</div>
+          <div class="score-cap">Score</div>
+          <div class="grid">
+            <span class="stat"><b>24</b><i>Hits</i></span>
+            <span class="stat"><b>3</b><i>Misses</i></span>
+            <span class="stat"><b>33</b><i>Expired</i></span>
+            <span class="stat"><b>88.89%</b><i>Accuracy</i></span>
+            <span class="stat"><b>412 ms</b><i>Median</i></span>
+            <span class="stat"><b>455 ms</b><i>Mean</i></span>
+          </div>
+          <div class="badge">New personal best</div>
+          <div class="unv">Local Practice — unverified</div>
+          <div class="row"><span class="btn primary" style="padding:.9cqw 3cqw;font-size:1.6cqw">Retry</span><span class="btn">Menu</span></div>
+        </div>
+      </div>
+    </div>`;
+  const root = document.getElementById('looks');
+  root.innerHTML = looks.map((l) => `
+    <div class="look ${l.ref ? 'ref' : 'card'}" ${l.ref ? '' : `data-choice="${l.id}" onclick="toggleSelect(this)"`}>
+      ${screen(l)}
+      <div class="cap"><h3>${l.name}</h3><p>${l.desc}</p></div>
+    </div>`).join('');
+  // toggleSelect expects options/cards containers; give the grid the class so selection is exclusive.
+  root.classList.add('cards');
+  root.style.display = 'grid';
+  document.querySelectorAll('.tabs button').forEach((b) => b.addEventListener('click', () => {
+    document.querySelectorAll('.tabs button').forEach((x) => x.classList.toggle('on', x === b));
+    document.querySelectorAll('.view').forEach((v) => v.classList.toggle('on', v.dataset.v === b.dataset.view));
+  }));
+})();
+</script>

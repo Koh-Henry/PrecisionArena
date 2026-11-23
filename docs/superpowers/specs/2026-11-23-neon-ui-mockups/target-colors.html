@@ -1,0 +1,173 @@
+<style>
+.ctl { display: flex; gap: 1.2rem; align-items: center; flex-wrap: wrap; font-size: .9rem; margin: .25rem 0 1rem; }
+.ctl select { font: inherit; padding: .2rem .5rem; }
+.tgrid { display: grid; grid-template-columns: repeat(auto-fit, minmax(360px, 1fr)); gap: 1rem; }
+.card.demo:hover { transform: none; }
+canvas.arena { display: block; width: 100%; aspect-ratio: 16 / 8.2; cursor: crosshair; }
+.swatch { display: inline-block; width: .9rem; height: .9rem; border-radius: 50%; vertical-align: -2px; margin-right: .35rem; border: 1px solid rgba(0,0,0,.2); }
+.stats { font-size: .8rem; color: var(--text-secondary); margin-top: .3rem; }
+</style>
+
+<h2>Target colour on the Neon arena</h2>
+<p class="subtitle">Each box is the real Neon play area with a moving target at real size. Click the targets to try them (green flash = hit, red = miss). Switch the cursor look to see how each colour sits next to it. Click a card's text to pick it.</p>
+
+<div class="ctl">
+  <label>Cursor look
+    <select id="look"><option value="accent">Accent ring (cyan)</option><option value="ring">Clean ring (white)</option></select>
+  </label>
+  <label>Motion
+    <select id="motion"><option value="any">Moving: any direction</option><option value="static">Static</option></select>
+  </label>
+</div>
+
+<div class="cards tgrid">
+  <div class="card demo" data-choice="orange" onclick="toggleSelect(this)">
+    <canvas class="arena" data-fill="#ff8c33" data-glow="rgba(255,140,51,0.85)" data-style="solid"></canvas>
+    <div class="card-body"><h3><span class="swatch" style="background:#ff8c33"></span>A. Orange glow (today's colour)</h3><p>Warm against the cool purple; never confused with the cyan cursor or the green/red flashes.</p><div class="stats"></div></div>
+  </div>
+  <div class="card demo" data-choice="magenta" onclick="toggleSelect(this)">
+    <canvas class="arena" data-fill="#ff2fd6" data-glow="rgba(255,47,214,0.9)" data-style="solid"></canvas>
+    <div class="card-body"><h3><span class="swatch" style="background:#ff2fd6"></span>B. Hot magenta</h3><p>Matches the theme's second accent, so the arena feels part of the UI. Slightly less contrast against the purple glow.</p><div class="stats"></div></div>
+  </div>
+  <div class="card demo" data-choice="yellow" onclick="toggleSelect(this)">
+    <canvas class="arena" data-fill="#ffe14d" data-glow="rgba(255,225,77,0.85)" data-style="solid"></canvas>
+    <div class="card-body"><h3><span class="swatch" style="background:#ffe14d"></span>C. Electric yellow</h3><p>The highest contrast on dark purple; reads instantly in peripheral vision.</p><div class="stats"></div></div>
+  </div>
+  <div class="card demo" data-choice="lime" onclick="toggleSelect(this)">
+    <canvas class="arena" data-fill="#9dff3a" data-glow="rgba(157,255,58,0.85)" data-style="solid"></canvas>
+    <div class="card-body"><h3><span class="swatch" style="background:#9dff3a"></span>D. Acid lime</h3><p>Very visible, but close to the green hit flash — the flash colour would need to change with it.</p><div class="stats"></div></div>
+  </div>
+  <div class="card demo" data-choice="ring" onclick="toggleSelect(this)">
+    <canvas class="arena" data-fill="#ffffff" data-glow="rgba(255,47,214,0.95)" data-style="ring" data-ring="#ff2fd6"></canvas>
+    <div class="card-body"><h3><span class="swatch" style="background:#fff;box-shadow:0 0 0 3px #ff2fd6 inset"></span>E. Neon ring</h3><p>A bright magenta ring with a white core dot and a dark centre — a "neon sign" target. Hit area is still the full circle.</p><div class="stats"></div></div>
+  </div>
+  <div class="card demo" data-choice="orb" onclick="toggleSelect(this)">
+    <canvas class="arena" data-fill="gradient" data-glow="rgba(255,47,214,0.8)" data-style="orb"></canvas>
+    <div class="card-body"><h3><span class="swatch" style="background:radial-gradient(#fff, #00e5ff 45%, #ff2fd6)"></span>F. Plasma orb</h3><p>A glowing orb that fades from a white-hot centre through cyan to magenta. Most "arcade", least plain.</p><div class="stats"></div></div>
+  </div>
+</div>
+<p class="subtitle" style="margin-top:1rem">If none is quite right, say what to mix ("A but pinker", "E with yellow"). A colour setting players can change is also possible — say if you want that.</p>
+
+<script>
+(() => {
+  const W = 1920, H = 984, R = 32, PAD = 16, HZ = 120, DT = 1 / HZ;
+  const MIN_X = R + PAD, MAX_X = W - R - PAD, MIN_Y = R + PAD, MAX_Y = H - R - PAD;
+  const lookSel = document.getElementById('look'), motionSel = document.getElementById('motion');
+  const rnd = (a, b) => a + Math.random() * (b - a);
+  let mouseByCanvas = new Map();
+
+  const demos = [...document.querySelectorAll('canvas.arena')].map((canvas) => {
+    const d = { canvas, ctx: canvas.getContext('2d'), stats: canvas.parentElement.querySelector('.stats'),
+      fill: canvas.dataset.fill, glow: canvas.dataset.glow, style: canvas.dataset.style, ringColor: canvas.dataset.ring,
+      hits: 0, misses: 0, t: null, gap: 0, flashes: [] };
+    spawn(d);
+    canvas.addEventListener('click', (e) => e.stopPropagation());
+    canvas.addEventListener('mousemove', (e) => { const r = canvas.getBoundingClientRect(); mouseByCanvas.set(canvas, { x: (e.clientX - r.left) / r.width * W, y: (e.clientY - r.top) / r.height * H }); });
+    canvas.addEventListener('mouseleave', () => mouseByCanvas.delete(canvas));
+    canvas.style.cursor = 'none';
+    canvas.addEventListener('mousedown', (e) => {
+      e.preventDefault();
+      const r = canvas.getBoundingClientRect();
+      const x = (e.clientX - r.left) / r.width * W, y = (e.clientY - r.top) / r.height * H;
+      const hit = d.t && Math.hypot(x - d.t.x, y - d.t.y) <= R;
+      d.flashes.push({ x, y, hit, age: 0 });
+      if (hit) { d.hits++; d.t = null; d.gap = 1; } else d.misses++;
+    });
+    return d;
+  });
+
+  function spawn(d) {
+    const a = Math.random() * Math.PI * 2;
+    d.t = { x: rnd(MIN_X, MAX_X), y: rnd(MIN_Y, MAX_Y), vx: 240 * Math.cos(a), vy: 240 * Math.sin(a), age: 0 };
+  }
+
+  function tick(d) {
+    if (!d.t) { if (--d.gap <= 0) spawn(d); return; }
+    const t = d.t;
+    if (motionSel.value === 'any') {
+      t.x += t.vx * DT; t.y += t.vy * DT;
+      if (t.x < MIN_X) { t.x = 2 * MIN_X - t.x; t.vx = -t.vx; } if (t.x > MAX_X) { t.x = 2 * MAX_X - t.x; t.vx = -t.vx; }
+      if (t.y < MIN_Y) { t.y = 2 * MIN_Y - t.y; t.vy = -t.vy; } if (t.y > MAX_Y) { t.y = 2 * MAX_Y - t.y; t.vy = -t.vy; }
+    }
+    if (++t.age >= 120) { d.t = null; d.gap = 1; }
+    d.flashes.forEach((f) => f.age++);
+    d.flashes = d.flashes.filter((f) => f.age < 36);
+  }
+
+  function drawBackground(c, w, h, s) {
+    const g = c.createRadialGradient(w / 2, h * 0.4, 0, w / 2, h * 0.4, w * 0.7);
+    g.addColorStop(0, '#12001f'); g.addColorStop(1, '#05000a');
+    c.fillStyle = g; c.fillRect(0, 0, w, h);
+    c.strokeStyle = 'rgba(0,229,255,0.07)'; c.lineWidth = 1;
+    const step = 77 * s;
+    for (let x = 0; x < w; x += step) { c.beginPath(); c.moveTo(x, 0); c.lineTo(x, h); c.stroke(); }
+    for (let y = 0; y < h; y += step) { c.beginPath(); c.moveTo(0, y); c.lineTo(w, y); c.stroke(); }
+  }
+
+  function drawTarget(c, d, x, y, s) {
+    c.save();
+    if (d.style === 'solid') {
+      c.shadowColor = d.glow; c.shadowBlur = 22 * s * 2;
+      c.beginPath(); c.arc(x, y, R, 0, Math.PI * 2); c.fillStyle = d.fill; c.fill();
+      c.shadowBlur = 0; c.lineWidth = Math.max(2, 2 / s); c.strokeStyle = '#fff'; c.stroke();
+    } else if (d.style === 'ring') {
+      c.shadowColor = d.glow; c.shadowBlur = 26 * s * 2;
+      c.beginPath(); c.arc(x, y, R, 0, Math.PI * 2); c.fillStyle = 'rgba(40,0,40,0.55)'; c.fill();
+      c.lineWidth = 9; c.strokeStyle = d.ringColor; c.beginPath(); c.arc(x, y, R - 4.5, 0, Math.PI * 2); c.stroke();
+      c.shadowBlur = 0; c.fillStyle = '#fff'; c.beginPath(); c.arc(x, y, 6, 0, Math.PI * 2); c.fill();
+    } else {
+      const g = c.createRadialGradient(x, y, 0, x, y, R);
+      g.addColorStop(0, '#ffffff'); g.addColorStop(0.35, '#7ff3ff'); g.addColorStop(0.7, '#00e5ff'); g.addColorStop(1, '#ff2fd6');
+      c.shadowColor = d.glow; c.shadowBlur = 30 * s * 2;
+      c.beginPath(); c.arc(x, y, R, 0, Math.PI * 2); c.fillStyle = g; c.fill();
+    }
+    c.restore();
+  }
+
+  function drawCursor(c, x, y, s) {
+    const r = 20;
+    c.save();
+    if (lookSel.value === 'accent') {
+      c.shadowColor = 'rgba(0,229,255,0.9)'; c.shadowBlur = 12;
+      c.lineWidth = 3 / s; c.strokeStyle = '#40e0ff'; c.beginPath(); c.arc(x, y, r, 0, Math.PI * 2); c.stroke();
+      c.shadowBlur = 0; c.fillStyle = '#40e0ff'; c.beginPath(); c.arc(x, y, 2.5 / s, 0, Math.PI * 2); c.fill();
+    } else {
+      c.lineWidth = 5 / s; c.strokeStyle = 'rgba(0,0,0,0.75)'; c.beginPath(); c.arc(x, y, r, 0, Math.PI * 2); c.stroke();
+      c.lineWidth = 3 / s; c.strokeStyle = '#fff'; c.beginPath(); c.arc(x, y, r, 0, Math.PI * 2); c.stroke();
+      c.fillStyle = '#fff'; c.beginPath(); c.arc(x, y, 2.5 / s, 0, Math.PI * 2); c.fill();
+    }
+    c.restore();
+  }
+
+  function draw(d) {
+    const { canvas, ctx } = d;
+    const dpr = window.devicePixelRatio || 1;
+    const w = Math.round(canvas.clientWidth * dpr), h = Math.round(canvas.clientHeight * dpr);
+    if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
+    const s = w / W;
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    drawBackground(ctx, w, h, s);
+    ctx.setTransform(s, 0, 0, s, 0, 0);
+    if (d.t) drawTarget(ctx, d, d.t.x, d.t.y, s);
+    for (const f of d.flashes) {
+      ctx.save(); ctx.globalAlpha = 1 - f.age / 36;
+      ctx.shadowColor = f.hit ? '#6dff9b' : '#ff4d6d'; ctx.shadowBlur = 14;
+      ctx.strokeStyle = f.hit ? '#6dff9b' : '#ff4d6d'; ctx.lineWidth = 3 / s;
+      ctx.beginPath(); ctx.arc(f.x, f.y, 10 + f.age * 0.8, 0, Math.PI * 2); ctx.stroke(); ctx.restore();
+    }
+    const m = mouseByCanvas.get(canvas);
+    drawCursor(ctx, m ? m.x : W * 0.42, m ? m.y : H * 0.6, s);
+    const shots = d.hits + d.misses;
+    d.stats.textContent = `Hits ${d.hits} · Misses ${d.misses}` + (shots ? ` · ${Math.round(100 * d.hits / shots)}%` : '');
+  }
+
+  let last = performance.now(), acc = 0;
+  function frame(now) {
+    acc += Math.min((now - last) / 1000, 0.1); last = now;
+    while (acc >= DT) { demos.forEach(tick); acc -= DT; }
+    demos.forEach(draw);
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+})();
+</script>

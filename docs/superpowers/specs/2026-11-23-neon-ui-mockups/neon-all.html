@@ -1,0 +1,195 @@
+<style>
+@import url('https://fonts.googleapis.com/css2?family=Orbitron:wght@500;700;900&family=Exo+2:wght@400;600;700&display=swap');
+.bar-top { display: flex; gap: .5rem; flex-wrap: wrap; align-items: center; margin: .25rem 0 1rem; }
+.bar-top button { font: inherit; padding: .35rem .9rem; border-radius: 999px; border: 1px solid var(--border); background: var(--bg-secondary); color: var(--text-primary); cursor: pointer; }
+.bar-top button.on { background: var(--accent); border-color: var(--accent); color: #fff; }
+.bar-top label { margin-left: auto; font-size: .9rem; }
+
+.screen { container-type: inline-size; aspect-ratio: 16 / 9; position: relative; overflow: hidden; max-width: 1100px; margin: 0 auto; border-radius: 8px;
+  --c: #00e5ff; --m: #ff2fd6; --dim: #a98fd0;
+  background: radial-gradient(ellipse at 50% 40%, #1d0533 0%, #07000d 70%); font-family: 'Exo 2', sans-serif; color: #f2e9ff; }
+.view { position: absolute; inset: 0; display: none; }
+.view.on { display: flex; }
+.col { flex-direction: column; align-items: center; justify-content: center; gap: 1.5cqw; }
+.guides { position: absolute; inset: 0; pointer-events: none; display: none; z-index: 5; }
+.guides.on { display: block; }
+.guides::before { content: ''; position: absolute; left: 50%; top: 0; bottom: 0; border-left: 1px dashed rgba(255,255,0,.85); }
+.guides::after { content: ''; position: absolute; top: 50%; left: 0; right: 0; border-top: 1px dashed rgba(255,255,0,.85); }
+
+.title { font-family: 'Orbitron', sans-serif; font-weight: 900; font-size: 5.4cqw; line-height: 1; background: linear-gradient(90deg, var(--c), var(--m)); -webkit-background-clip: text; background-clip: text; color: transparent; filter: drop-shadow(0 0 .8cqw rgba(255,47,214,.45)); }
+.h2 { font-family: 'Orbitron', sans-serif; font-weight: 700; font-size: 2.6cqw; color: var(--c); text-shadow: 0 0 .8cqw rgba(0,229,255,.6); }
+.row { display: flex; gap: .9cqw; justify-content: center; }
+.btn { font-size: 1.45cqw; padding: .9cqw 1.5cqw; white-space: nowrap; line-height: 1.1; text-align: center; background: rgba(255,255,255,.03); border: .12cqw solid rgba(0,229,255,.55); border-radius: .35cqw; color: #bdf6ff; font-weight: 600; box-shadow: 0 0 .7cqw rgba(0,229,255,.25) inset; }
+.btn.sel { border-color: var(--m); color: #fff; box-shadow: 0 0 1cqw rgba(255,47,214,.6), 0 0 .6cqw rgba(255,47,214,.4) inset; }
+.btn.primary { background: linear-gradient(90deg, var(--c), var(--m)); border: none; color: #12001f; font-family: 'Orbitron', sans-serif; font-weight: 700; font-size: 2cqw; padding: 1.1cqw 5cqw; box-shadow: 0 0 1.4cqw rgba(255,47,214,.55); }
+.note { font-size: 1.2cqw; color: var(--dim); }
+
+/* round */
+.v-round { flex-direction: column; }
+.arena-bg { position: absolute; inset: 8.9% 0 0 0; background: #06000b; background-image: linear-gradient(rgba(0,229,255,.06) .08cqw, transparent .08cqw), linear-gradient(90deg, rgba(0,229,255,.06) .08cqw, transparent .08cqw); background-size: 4cqw 4cqw; }
+.hud { position: absolute; left: 0; right: 0; top: 0; height: 8.9%; background: rgba(20,0,36,.92); border-bottom: .12cqw solid var(--m); box-shadow: 0 .3cqw 1.2cqw rgba(255,47,214,.35);
+  display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; padding: 0 2cqw; }
+.h-left { display: flex; flex-direction: column; }
+.h-mode { font-family: 'Orbitron', sans-serif; font-weight: 700; font-size: 1.25cqw; color: var(--c); }
+.h-sub { font-size: .9cqw; color: var(--dim); }
+.time { font-family: 'Orbitron', sans-serif; font-weight: 700; font-size: 2.9cqw; color: #fff; text-shadow: 0 0 1cqw var(--c); justify-self: center; }
+.h-right { display: flex; justify-content: flex-end; gap: 1.6cqw; }
+.stat { display: flex; flex-direction: column; align-items: center; }
+.stat b { font-family: 'Orbitron', sans-serif; font-weight: 500; font-size: 1.6cqw; color: #fff; text-shadow: 0 0 .6cqw var(--m); }
+.stat i { font-style: normal; font-size: .75cqw; letter-spacing: .08em; text-transform: uppercase; color: var(--dim); }
+.tbar { position: absolute; left: 0; bottom: 0; height: .3cqw; width: 70.6%; background: linear-gradient(90deg, var(--c), var(--m)); box-shadow: 0 0 .8cqw var(--m); }
+.target { position: absolute; left: 61%; top: 38%; width: 3.33cqw; height: 3.33cqw; border-radius: 50%; transform: translate(-50%,-50%); background: rgb(255,140,51); box-shadow: 0 0 0 .12cqw #fff, 0 0 1.4cqw rgba(255,140,51,.8); }
+.cursor { position: absolute; left: 47%; top: 55%; width: 2.1cqw; height: 2.1cqw; border-radius: 50%; transform: translate(-50%,-50%); border: .2cqw solid var(--c); box-shadow: 0 0 .9cqw var(--c); box-sizing: border-box; }
+.count { position: absolute; left: 50%; top: 50%; transform: translate(-50%,-50%); font-family: 'Orbitron', sans-serif; font-weight: 900; font-size: 13cqw; color: #fff; text-shadow: 0 0 2cqw var(--m), 0 0 4cqw var(--c); line-height: 1; }
+.count-sub { position: absolute; left: 50%; top: 64%; transform: translateX(-50%); font-family: 'Orbitron', sans-serif; font-size: 1.4cqw; color: var(--c); letter-spacing: .3em; }
+
+/* results */
+.panel { display: flex; flex-direction: column; align-items: center; gap: 1.1cqw; padding: 2.2cqw 4cqw; background: rgba(255,255,255,.035); border: .12cqw solid rgba(255,47,214,.6); border-radius: .6cqw; box-shadow: 0 0 2cqw rgba(255,47,214,.25); }
+.score { font-family: 'Orbitron', sans-serif; font-weight: 900; font-size: 6cqw; line-height: 1; color: #fff; text-shadow: 0 0 1.4cqw var(--m); }
+.cap { font-size: .95cqw; letter-spacing: .12em; text-transform: uppercase; color: var(--dim); }
+.grid3 { display: grid; grid-template-columns: repeat(3, 9cqw); gap: .9cqw 1.5cqw; justify-items: center; }
+.grid3 .stat b { font-size: 1.8cqw; }
+.badge { font-size: 1.1cqw; padding: .35cqw 1cqw; border: .12cqw solid var(--c); color: var(--c); border-radius: .3cqw; font-family: 'Orbitron', sans-serif; box-shadow: 0 0 .8cqw rgba(0,229,255,.5); }
+
+/* settings */
+.set { width: 62%; gap: 1cqw; }
+.sec { width: 100%; display: flex; flex-direction: column; align-items: center; gap: .55cqw; }
+.sec-t { font-family: 'Orbitron', sans-serif; font-size: 1cqw; letter-spacing: .25em; color: var(--m); text-shadow: 0 0 .6cqw rgba(255,47,214,.6); }
+.form { display: grid; grid-template-columns: 1fr 1fr; column-gap: 1.4cqw; row-gap: .45cqw; width: 100%; align-items: center; }
+.form .k { justify-self: end; font-size: 1.15cqw; color: #e6dcff; }
+.form .v { justify-self: start; display: flex; align-items: center; gap: .8cqw; font-size: 1.05cqw; color: var(--dim); }
+.slider { width: 13cqw; height: .3cqw; background: rgba(0,229,255,.25); border-radius: 1cqw; position: relative; }
+.slider::after { content: ''; position: absolute; left: var(--p, 40%); top: 50%; width: .9cqw; height: .9cqw; border-radius: 50%; transform: translate(-50%,-50%); background: var(--c); box-shadow: 0 0 .7cqw var(--c); }
+.box { border: .1cqw solid rgba(0,229,255,.55); border-radius: .25cqw; padding: .15cqw .6cqw; color: #fff; font-family: 'Orbitron', sans-serif; font-size: .95cqw; }
+.chk { width: 1.1cqw; height: 1.1cqw; border: .12cqw solid var(--c); border-radius: .2cqw; }
+.chk.on { background: var(--c); box-shadow: 0 0 .6cqw var(--c); }
+.prev { width: 13cqw; height: 4.5cqw; border: .1cqw solid rgba(255,47,214,.5); border-radius: .3cqw; position: relative; background: #0b0013; }
+.prev .t { position: absolute; left: 35%; top: 50%; width: 2cqw; height: 2cqw; border-radius: 50%; transform: translate(-50%,-50%); background: rgb(255,140,51); box-shadow: 0 0 0 .1cqw #fff; }
+.prev .cu { position: absolute; left: 68%; top: 50%; width: 1.6cqw; height: 1.6cqw; border-radius: 50%; transform: translate(-50%,-50%); border: .18cqw solid var(--c); box-shadow: 0 0 .7cqw var(--c); }
+.hint { font-size: .9cqw; color: var(--dim); text-align: center; }
+
+/* history */
+.hist { width: 72%; gap: 1.1cqw; }
+.bests { display: flex; gap: 1cqw; justify-content: center; }
+.best { border: .1cqw solid rgba(0,229,255,.45); border-radius: .4cqw; padding: .6cqw 1.2cqw; text-align: center; background: rgba(0,229,255,.05); }
+.best b { display: block; font-family: 'Orbitron', sans-serif; font-size: 1.7cqw; color: #fff; text-shadow: 0 0 .6cqw var(--m); }
+.best span { font-size: .85cqw; color: var(--dim); }
+.table { width: 100%; border: .1cqw solid rgba(255,47,214,.35); border-radius: .4cqw; overflow: hidden; }
+.tr { display: grid; grid-template-columns: 1.5fr 1.6fr 1.4fr 1fr 1fr 1fr; padding: .5cqw 1.2cqw; font-size: 1cqw; text-align: center; }
+.tr.h { font-family: 'Orbitron', sans-serif; font-size: .8cqw; letter-spacing: .12em; color: var(--m); background: rgba(255,47,214,.08); }
+.tr:nth-child(odd):not(.h) { background: rgba(255,255,255,.025); }
+.tr .ab { color: #ff7aa8; }
+.filter { border: .12cqw solid rgba(0,229,255,.55); border-radius: .3cqw; padding: .4cqw 1.2cqw; font-size: 1.15cqw; color: #bdf6ff; }
+</style>
+
+<h2>Neon Arcade on every screen</h2>
+<p class="subtitle">Check the look and the alignment. Tick "Show centre lines" to see the screen's centre — every screen's content should sit on it.</p>
+
+<div class="bar-top">
+  <button class="on" data-v="menu">Main menu</button>
+  <button data-v="count">Countdown</button>
+  <button data-v="round">In a round</button>
+  <button data-v="results">Results</button>
+  <button data-v="settings">Settings</button>
+  <button data-v="history">History</button>
+  <label><input type="checkbox" id="guides"> Show centre lines</label>
+</div>
+
+<div class="screen">
+  <div class="guides" id="g"></div>
+
+  <div class="view col on" data-view="menu">
+    <div class="title">Precision Arena</div>
+    <div class="row"><span class="btn sel">Static Click</span><span class="btn">Moving Click (side to side)</span><span class="btn">Moving: any direction</span><span class="btn">Chaos</span></div>
+    <div class="note">Custom practice: radius 40, lifetime 1.50 s</div>
+    <div class="btn primary">Start</div>
+    <div class="row"><span class="btn">History</span><span class="btn">Settings</span><span class="btn">Quit</span></div>
+  </div>
+
+  <div class="view" data-view="count">
+    <div class="arena-bg"></div>
+    <div class="hud"><div class="h-left"><span class="h-mode">PRACTICE</span><span class="h-sub">Chaos</span></div><span class="time">60.00</span><div class="h-right"><span class="stat"><b>0</b><i>Score</i></span><span class="stat"><b>0.00%</b><i>Accuracy</i></span><span class="stat"><b>0</b><i>Hits</i></span><span class="stat"><b>0</b><i>Misses</i></span></div><div class="tbar" style="width:100%"></div></div>
+    <div class="count">3</div>
+    <div class="count-sub">GET READY</div>
+  </div>
+
+  <div class="view" data-view="round">
+    <div class="arena-bg"></div>
+    <div class="hud"><div class="h-left"><span class="h-mode">PRACTICE</span><span class="h-sub">Static Click</span></div><span class="time">42.37</span><div class="h-right"><span class="stat"><b>1,200</b><i>Score</i></span><span class="stat"><b>86.36%</b><i>Accuracy</i></span><span class="stat"><b>12</b><i>Hits</i></span><span class="stat"><b>2</b><i>Misses</i></span></div><div class="tbar"></div></div>
+    <div class="target"></div><div class="cursor"></div>
+  </div>
+
+  <div class="view col" data-view="results">
+    <div class="panel">
+      <div class="h2">Round complete</div>
+      <div class="score">2,400</div>
+      <div class="cap">Score</div>
+      <div class="grid3">
+        <span class="stat"><b>24</b><i>Hits</i></span><span class="stat"><b>3</b><i>Misses</i></span><span class="stat"><b>33</b><i>Expired</i></span>
+        <span class="stat"><b>88.89%</b><i>Accuracy</i></span><span class="stat"><b>412 ms</b><i>Median</i></span><span class="stat"><b>455 ms</b><i>Mean</i></span>
+      </div>
+      <div class="badge">NEW PERSONAL BEST</div>
+      <div class="note" style="font-size:.95cqw">Local Practice — unverified</div>
+      <div class="row"><span class="btn primary" style="padding:.9cqw 3cqw;font-size:1.6cqw">Retry</span><span class="btn">Menu</span></div>
+    </div>
+  </div>
+
+  <div class="view col" data-view="settings">
+    <div class="h2" style="font-size:3cqw">Settings</div>
+    <div class="col set" style="display:flex">
+      <div class="sec"><div class="sec-t">PRACTICE</div><div class="form">
+        <span class="k">Default mode</span><span class="v"><span class="box" style="font-family:'Exo 2';font-size:1.05cqw">Static Click ▾</span></span>
+        <span class="k">Target radius</span><span class="v"><span class="slider" style="--p:33%"></span>32</span>
+        <span class="k">Target lifetime</span><span class="v"><span class="slider" style="--p:20%"></span>1.00 s</span>
+      </div></div>
+      <div class="sec"><div class="sec-t">MOUSE &amp; CURSOR</div><div class="form">
+        <span class="k">Sensitivity</span><span class="v"><span class="slider" style="--p:18%"></span><span class="box">1.00</span></span>
+        <span class="k">Cursor style</span><span class="v"><span class="box" style="font-family:'Exo 2';font-size:1.05cqw">Accent ring ▾</span></span>
+        <span class="k">Cursor size</span><span class="v"><span class="slider" style="--p:30%"></span>40</span>
+        <span class="k">Cursor trail</span><span class="v"><span class="chk"></span></span>
+        <span class="k">Preview</span><span class="v"><span class="prev"><span class="t"></span><span class="cu"></span></span></span>
+      </div></div>
+      <div class="sec"><div class="sec-t">DISPLAY &amp; SOUND</div><div class="form">
+        <span class="k">Fullscreen</span><span class="v"><span class="chk on"></span></span>
+        <span class="k">Volume</span><span class="v"><span class="slider" style="--p:80%"></span>80%</span>
+      </div></div>
+      <div class="sec"><div class="sec-t">DATA</div><div class="form">
+        <span class="k">Save replays (last 20)</span><span class="v"><span class="chk"></span></span>
+      </div></div>
+      <div class="hint">Changing radius or lifetime makes a custom configuration with its own personal bests.</div>
+      <span class="btn">Back</span>
+    </div>
+  </div>
+
+  <div class="view col" data-view="history">
+    <div class="h2" style="font-size:3cqw">History</div>
+    <div class="col hist" style="display:flex">
+      <span class="filter">All modes ▾</span>
+      <div class="sec-t">PERSONAL BESTS</div>
+      <div class="bests">
+        <div class="best"><b>2,400</b><span>Static Click</span></div>
+        <div class="best"><b>1,900</b><span>Moving Click</span></div>
+        <div class="best"><b>1,500</b><span>Any direction</span></div>
+        <div class="best"><b>1,100</b><span>Chaos</span></div>
+      </div>
+      <div class="table">
+        <div class="tr h"><span>WHEN</span><span>MODE</span><span>RESULT</span><span>SCORE</span><span>ACCURACY</span><span>HIT / MISS</span></div>
+        <div class="tr"><span>Today 14:02</span><span>Static Click</span><span>Completed</span><span>2,400</span><span>88.89%</span><span>24 / 3</span></div>
+        <div class="tr"><span>Today 13:55</span><span>Chaos</span><span>Completed</span><span>1,100</span><span>73.33%</span><span>11 / 4</span></div>
+        <div class="tr"><span>Today 13:49</span><span>Moving: any direction</span><span class="ab">Aborted: focus lost</span><span>600</span><span>85.71%</span><span>6 / 1</span></div>
+        <div class="tr"><span>Today 13:40</span><span>Moving Click</span><span>Completed</span><span>1,900</span><span>82.61%</span><span>19 / 4</span></div>
+      </div>
+      <span class="btn">Back</span>
+    </div>
+  </div>
+</div>
+
+<script>
+(() => {
+  document.querySelectorAll('.bar-top button').forEach((b) => b.addEventListener('click', () => {
+    document.querySelectorAll('.bar-top button').forEach((x) => x.classList.toggle('on', x === b));
+    document.querySelectorAll('.view').forEach((v) => v.classList.toggle('on', v.dataset.view === b.dataset.v));
+  }));
+  document.getElementById('guides').addEventListener('change', (e) => document.getElementById('g').classList.toggle('on', e.target.checked));
+})();
+</script>
