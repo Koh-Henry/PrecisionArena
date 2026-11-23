@@ -3,12 +3,11 @@ using PrecisionArena.ClientCore;
 
 namespace PrecisionArena.Client;
 
-/// <summary>The arena in logical units (1920 × 1080, HUD band on top). Holds the one target view and the feedback layer.</summary>
+/// <summary>The arena in logical units (1920 × 1080; the HUD strip covers the top band). Holds the one target view and the feedback layer.</summary>
 public partial class ArenaView : Node2D
 {
-    private static readonly Color Background = new(0.06f, 0.07f, 0.09f);
-    private static readonly Color HudBand = new(0.10f, 0.11f, 0.14f);
-    private static readonly Color Border = new(0.25f, 0.27f, 0.32f);
+    private const int GridStep = 77;
+    private static readonly Color GridLine = new(NeonPalette.Cyan, 0.06f);
 
     public TargetView Target { get; private set; } = null!;
 
@@ -22,10 +21,18 @@ public partial class ArenaView : Node2D
         AddChild(Feedback);
     }
 
+    /// <summary>Drawn once: the arena fill and the grid. Nothing here changes during a round, so it is never redrawn.</summary>
     public override void _Draw()
     {
-        DrawRect(new Rect2(0, 0, ArenaLayout.Width, ArenaLayout.Height), Background);
-        DrawRect(new Rect2(0, 0, ArenaLayout.Width, ArenaLayout.HudHeight), HudBand);
-        DrawRect(new Rect2(0, ArenaLayout.HudHeight, ArenaLayout.Width, ArenaLayout.Height - ArenaLayout.HudHeight), Border, false, 2);
+        DrawRect(new Rect2(0, 0, ArenaLayout.Width, ArenaLayout.Height), NeonPalette.Arena);
+        for (int x = 0; x <= ArenaLayout.Width; x += GridStep)
+        {
+            DrawLine(new Vector2(x, 0), new Vector2(x, ArenaLayout.Height), GridLine, 1);
+        }
+
+        for (int y = 0; y <= ArenaLayout.Height; y += GridStep)
+        {
+            DrawLine(new Vector2(0, y), new Vector2(ArenaLayout.Width, y), GridLine, 1);
+        }
     }
 }

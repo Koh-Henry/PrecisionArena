@@ -4,15 +4,16 @@ using PrecisionArena.ClientCore;
 
 namespace PrecisionArena.Client;
 
-/// <summary>A neutral ring at click time, recoloured when the outcome arrives. Bounded and short-lived; never affects scoring.</summary>
+/// <summary>A neutral ring at click time, recoloured when the outcome arrives; it grows (0.8 units per 60 Hz frame) while it fades. Bounded and short-lived; never affects scoring.</summary>
 public partial class FeedbackLayer : Node2D
 {
     private const int MaxMarkers = 32;
     private const double LifetimeSeconds = 0.35;
     private static readonly Color Pending = Colors.White;
-    private static readonly Color HitColor = new(0.30f, 0.90f, 0.45f);
-    private static readonly Color MissColor = new(0.95f, 0.30f, 0.30f);
-    private static readonly Color RejectedColor = new(0.55f, 0.55f, 0.55f);
+    private const float FramesPerSecond = 60f;
+    private static readonly Color HitColor = NeonPalette.Hit;
+    private static readonly Color MissColor = NeonPalette.Miss;
+    private static readonly Color RejectedColor = NeonPalette.Muted;
     private readonly List<Marker> _markers = new();
 
     public int Count => _markers.Count;
@@ -69,7 +70,8 @@ public partial class FeedbackLayer : Node2D
         foreach (Marker marker in _markers)
         {
             float alpha = 1f - (float)(marker.Age / LifetimeSeconds);
-            DrawArc(marker.Position, 10, 0, Mathf.Tau, 24, new Color(marker.Color, alpha), 2);
+            float radius = 10f + 0.8f * (float)(marker.Age * FramesPerSecond);
+            DrawArc(marker.Position, radius, 0, Mathf.Tau, 24, new Color(marker.Color, alpha), 2);
         }
     }
 

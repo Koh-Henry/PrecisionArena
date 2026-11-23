@@ -271,6 +271,92 @@ public partial class SmokeTest : Node
         Check(box.Size.X <= 900.5f, $"the long message is {box.Size.X} wide, over 900");
         Check(Mathf.Abs(box.GetCenter().X - 960f) <= 1f, $"the long message is centred on {box.GetCenter().X}, not 960");
         Check(Mathf.Abs(withMessage.Content.GetGlobalRect().GetCenter().X - 960f) <= 1f, "the menu column is off centre with a long message");
+
+        foreach (bool s in PracticeStripChecks())
+        {
+            yield return s;
+        }
+    }
+
+    /// <summary>S19 (practice screen): the countdown sits on (960, 540), the strip is 96 high with the timer on x = 960 and a time bar that follows the remaining time, long strip text and huge numbers stay clear of the timer, and the target look resolves and draws.</summary>
+    private IEnumerable<bool> PracticeStripChecks()
+    {
+        SessionStartRequest request = PracticeRequests.For(PracticeMode.MovingAny, 64, 360);
+        Router.ShowPractice(request);
+        foreach (bool s in WaitFor<PracticeScreen>())
+        {
+            yield return s;
+        }
+
+        yield return true;
+        PracticeScreen practice = Screen<PracticeScreen>();
+        Hud hud = practice.Hud;
+        Check(practice.LastSnapshot?.State == SessionStates.Countdown, "the practice screen is not counting down");
+        Vector2 countdown = Ui.Centre(hud.CountdownLabel);
+        Check(Mathf.Abs(countdown.X - 960f) <= 1f && Mathf.Abs(countdown.Y - 540f) <= 1f, $"the countdown is centred on {countdown}, not (960, 540)");
+        Label? ready = LabelWithText(hud, "GET READY");
+        Check(ready is not null && ready.IsVisibleInTree(), "GET READY is not visible during the countdown");
+        Check(LabelWithText(hud, "Moving: any direction · r=64, 3.00 s") is not null, "the strip does not show the configuration");
+
+        foreach (bool s in AdvanceUntil(() => practice.LastSnapshot?.State == SessionStates.Running && practice.LastSnapshot.Tick > 120, "the running strip"))
+        {
+            yield return s;
+        }
+
+        Check(hud.Timer.IsVisibleInTree() && !hud.CountdownLabel.IsVisibleInTree() && !ready!.IsVisibleInTree(), "the countdown is still shown while running");
+        Check(Mathf.Abs(Ui.Centre(hud.Timer).X - 960f) <= 1f, $"the timer is centred on {Ui.Centre(hud.Timer).X}, not 960");
+        Check(Mathf.Abs(hud.Strip.GetGlobalRect().Size.Y - ArenaLayout.HudHeight) <= 0.5f, $"the strip is {hud.Strip.GetGlobalRect().Size.Y} high, not {ArenaLayout.HudHeight}");
+        PublicRulesetDto rules = RulesetCatalog.Describe(request)!;
+        double fraction = HudStats.From(practice.LastSnapshot!, rules).RemainingFraction;
+        Check(Mathf.Abs(hud.TimeBar.Size.X - (float)(fraction * ArenaLayout.Width)) <= 2f, $"the time bar is {hud.TimeBar.Size.X} wide, not {fraction * ArenaLayout.Width}");
+        Check(hud.TimeBar.Size.X < ArenaLayout.Width - 10f, "the time bar did not shrink");
+
+        // Review Focus 1 and 4: the long configuration and the largest numbers must not touch the timer.
+        var layer = new CanvasLayer();
+        var probe = new Hud();
+        layer.AddChild(probe);
+        practice.AddSibling(layer);
+        probe.SetMode("Moving: any direction · r=64, 3.00 s");
+        var big = new SessionSnapshot
+        {
+            RoundId = 1,
+            State = SessionStates.Running,
+            Tick = 100,
+            SnapshotId = 1,
+            RulesHash = string.Empty,
+            Targets = Array.Empty<VisibleTargetDto>(),
+            Hits = 9_999,
+            Misses = 0,
+            Expired = 0,
+        };
+        probe.Apply(big, rules);
+        yield return true;
+        yield return true;
+        Check(probe.ScoreText == "999,900", $"the huge score reads '{probe.ScoreText}'");
+        Check(LabelWithText(probe, "100.00%") is not null && LabelWithText(probe, "9,999") is not null, "the huge numbers are not shown");
+        Rect2 timer = probe.Timer.GetGlobalRect();
+        Rect2 left = probe.Left.GetGlobalRect();
+        Rect2 stats = probe.Stats.GetGlobalRect();
+        Check(!left.Intersects(timer) && !stats.Intersects(timer), $"the strip groups overlap the timer: left {left}, stats {stats}, timer {timer}");
+        Check(Mathf.Abs(Ui.Centre(probe.Timer).X - 960f) <= 1f, $"the timer moved to {Ui.Centre(probe.Timer).X} with long strip text");
+        foreach (Rect2 box in new[] { left, stats, timer })
+        {
+            Check(box.Position.X >= -0.5f && box.End.X <= 1920.5f, $"a strip group leaves the screen: {box}");
+        }
+
+        layer.QueueFree();
+
+        // The target look registry and the view that draws through it.
+        Check(TargetLooks.Resolve("nope").Id == "orange" && TargetLooks.Resolve(TargetLooks.DefaultId).Id == "orange", "an unknown look does not fall back to orange");
+        foreach (bool s in AdvanceUntil(() => practice.LastSnapshot!.Targets.Count == 1, "a target"))
+        {
+            yield return s;
+        }
+
+        yield return true;
+        yield return true;
+        TargetView targetView = practice.Arena.Target;
+        Check(targetView.Look.Id == "orange" && targetView.DrawCount > 0, $"the target view did not draw through the orange look ({targetView.DrawCount} draws)");
     }
 
     /// <summary>S18: the practice pointer captures the mouse for the countdown and round, scales motion by the sensitivity, keeps a trail, and frees the mouse on every exit path.</summary>
@@ -872,7 +958,7 @@ public partial class SmokeTest : Node
         Click(new Vector2(960, 540));
         yield return true;
         Check(practice.LastOutcome?.Status == ShotStatuses.Hit, $"centre click was {practice.LastOutcome?.Status ?? "unresolved"}");
-        Check(practice.Hud.ScoreText == "Score 100", $"HUD shows '{practice.Hud.ScoreText}'");
+        Check(practice.Hud.ScoreText == "100", $"HUD shows '{practice.Hud.ScoreText}'");
         foreach (bool s in AdvanceUntil(() => Router.Current is ResultsScreen, "results"))
         {
             yield return s;

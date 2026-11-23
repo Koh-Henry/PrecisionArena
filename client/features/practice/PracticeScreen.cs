@@ -29,6 +29,8 @@ public partial class PracticeScreen : Node
 
     public Hud Hud { get; private set; } = null!;
 
+    public ArenaView Arena => _arena;
+
     public SessionSnapshot? LastSnapshot { get; private set; }
 
     public ShotOutcomeDto? LastOutcome { get; private set; }
@@ -55,6 +57,7 @@ public partial class PracticeScreen : Node
         AddChild(hudLayer);
         Hud = new Hud();
         hudLayer.AddChild(Hud);
+        Hud.SetMode(DisplayFormat.Configuration(_request));
         _audio = new FeedbackAudio();
         AddChild(_audio);
 
