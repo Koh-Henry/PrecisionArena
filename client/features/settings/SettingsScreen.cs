@@ -9,7 +9,8 @@ public partial class SettingsScreen : Control
 {
     private const int ColumnWidth = 440;
     private const int Gutter = 14;
-    private const int RowGap = 8;
+    private const int RowGap = 6;
+    private const int SectionGap = 18;
     private SceneRouter _router = null!;
     private AppServices _services = null!;
     private PracticeSettings _draft = null!;
@@ -75,7 +76,7 @@ public partial class SettingsScreen : Control
         center.SetAnchorsAndOffsetsPreset(LayoutPreset.FullRect);
         AddChild(center);
         var box = new VBoxContainer { CustomMinimumSize = new Vector2(2 * ColumnWidth, 0) };
-        box.AddThemeConstantOverride("separation", 6);
+        box.AddThemeConstantOverride("separation", 0);
         center.AddChild(box);
         Form = box;
         box.AddChild(Ui.Text("Settings", NeonTheme.HeadingLabel));
@@ -85,6 +86,7 @@ public partial class SettingsScreen : Control
         BuildDisplayAndSound(Section(box, "DISPLAY & SOUND"));
         BuildData(Section(box, "DATA"));
 
+        box.AddChild(new Control { CustomMinimumSize = new Vector2(0, SectionGap / 3) });
         BackButton = Ui.Button("Back", Leave);
         BackButton.SizeFlagsHorizontal = SizeFlags.ShrinkCenter;
         box.AddChild(BackButton);
@@ -117,6 +119,7 @@ public partial class SettingsScreen : Control
 
     private static VBoxContainer Section(VBoxContainer form, string title)
     {
+        form.AddChild(new Control { CustomMinimumSize = new Vector2(0, SectionGap) });
         var body = new VBoxContainer();
         body.AddThemeConstantOverride("separation", RowGap);
         body.AddChild(Ui.Text(title, NeonTheme.SectionLabel));

@@ -88,7 +88,7 @@ public partial class HistoryScreen : Control
         table.AddThemeConstantOverride("separation", 0);
         column.AddChild(table);
         PanelContainer header = new() { ThemeTypeVariation = NeonTheme.TableHeader };
-        header.AddChild(RowOf(i => Ui.Text(Headings[i], NeonTheme.SectionLabel)));
+        header.AddChild(RowOf(i => Ui.Text(Headings[i], NeonTheme.TableHeaderLabel)));
         var headerGutter = new MarginContainer();
         headerGutter.AddChild(header);
         table.AddChild(headerGutter);
