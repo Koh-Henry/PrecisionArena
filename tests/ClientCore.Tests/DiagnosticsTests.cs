@@ -79,7 +79,7 @@ public class ShotTimingTrackerTests
 
 public class RoundDiagnosticsTests
 {
-    private static readonly DiagnosticsEnvironment Env = new("debug", "4.7.2.stable.mono", "10.0.14", "Windows 10.0.26200", "cpu", "adapter", "vendor", "opengl3", "Enabled", 0, 240, "Windowed", "1280x720", 1, "samples", "default", 1_234);
+    private static readonly DiagnosticsEnvironment Env = new("debug", "4.7.2.stable.mono", "10.0.14", "Windows 10.0.26200", "cpu", "adapter", "vendor", "opengl3", "Enabled", 0, 240, "Windowed", "1280x720", 1, "samples", "default", 100, "ring", false, 1_234);
 
     private static SessionSnapshot Snap(long round, string state, int tick) => new()
     {
@@ -204,7 +204,7 @@ public class DiagnosticsSerializationTests
 {
     private static DiagnosticsReport Report(int samples)
     {
-        var d = new RoundDiagnostics(DiagnosticsLevel.Samples, () => new DiagnosticsEnvironment("release", "4.7.2", "10.0.14", "Windows", "cpu", "gpu", "vendor", "opengl3", "Enabled", 0, 240, "Fullscreen", "2560x1600", 1.5, "samples", "default", null), () => MemorySnapshot.Capture(1));
+        var d = new RoundDiagnostics(DiagnosticsLevel.Samples, () => new DiagnosticsEnvironment("release", "4.7.2", "10.0.14", "Windows", "cpu", "gpu", "vendor", "opengl3", "Enabled", 0, 240, "Fullscreen", "2560x1600", 1.5, "samples", "default", 150, "ring", true, null), () => MemorySnapshot.Capture(1));
         d.OnSnapshot(new SessionSnapshot { RoundId = 9, State = SessionStates.Running, Tick = 0, SnapshotId = 1, RulesHash = new string('b', 64), Targets = Array.Empty<VisibleTargetDto>(), Hits = 0, Misses = 0, Expired = 0 });
         for (int i = 0; i < samples; i++)
         {
@@ -228,7 +228,9 @@ public class DiagnosticsSerializationTests
         DiagnosticsReport back = DiagnosticsSerializer.Parse(bytes);
 
         Assert.DoesNotContain((byte)'\r', bytes);
+        Assert.Equal(2, report.SchemaVersion);
         Assert.Equal(report.Environment, back.Environment);
+        Assert.Equal((150, "ring", true), (back.Environment.SensitivityHundredths, back.Environment.CursorLook, back.Environment.CursorTrail));
         Assert.Equal(report.Frames.IntervalUs.P99, back.Frames.IntervalUs.P99);
         Assert.Equal(report.Samples!.Count, back.Samples!.Count);
         Assert.Equal(report.Samples[42], back.Samples[42]);
@@ -244,7 +246,7 @@ public class DiagnosticsSerializationTests
     }
 
     [Theory]
-    [InlineData("{\"schemaVersion\": 1, \"surprise\": 1}")]
+    [InlineData("{\"schemaVersion\": 2, \"surprise\": 1}")]
     [InlineData("[1,2]")]
     [InlineData("null")]
     [InlineData("{")]
@@ -254,8 +256,8 @@ public class DiagnosticsSerializationTests
     [Fact]
     public void Rejects_other_schema_versions_and_oversized_input()
     {
-        string v2 = Encoding.UTF8.GetString(DiagnosticsSerializer.Serialize(Report(1))).Replace("\"schemaVersion\": 1", "\"schemaVersion\": 2", StringComparison.Ordinal);
-        Assert.Contains("schemaVersion 2", Assert.Throws<InvalidDataException>(() => DiagnosticsSerializer.Parse(Encoding.UTF8.GetBytes(v2))).Message, StringComparison.Ordinal);
+        string v1 = Encoding.UTF8.GetString(DiagnosticsSerializer.Serialize(Report(1))).Replace("\"schemaVersion\": 2", "\"schemaVersion\": 1", StringComparison.Ordinal);
+        Assert.Contains("schemaVersion 1 is not supported", Assert.Throws<InvalidDataException>(() => DiagnosticsSerializer.Parse(Encoding.UTF8.GetBytes(v1))).Message, StringComparison.Ordinal);
         Assert.Contains("8 MiB", Assert.Throws<InvalidDataException>(() => DiagnosticsSerializer.Parse(new byte[DiagnosticsSerializer.MaxBytes + 1])).Message, StringComparison.Ordinal);
     }
 

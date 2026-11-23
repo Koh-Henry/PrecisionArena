@@ -36,7 +36,7 @@ public sealed class AppServices
         _diagnosticsArchive = new DiagnosticsArchive(files, dataDirectory);
         Diagnostics = options.Diagnostics == DiagnosticsLevel.Off
             ? null
-            : new RoundDiagnostics(options.Diagnostics, () => DiagnosticsProbe.Environment(Options, StartupMs), DiagnosticsProbe.Memory);
+            : new RoundDiagnostics(options.Diagnostics, () => DiagnosticsProbe.Environment(Options, Settings, StartupMs), DiagnosticsProbe.Memory);
     }
 
     public ISessionClock Clock { get; }

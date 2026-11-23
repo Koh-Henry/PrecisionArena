@@ -15,7 +15,7 @@ public class BenchTests
     [InlineData(240)]
     public void Bench_rulesets_are_valid_sixty_second_rounds(int rate)
     {
-        foreach (TargetMode mode in new[] { TargetMode.Static, TargetMode.Moving })
+        foreach (TargetMode mode in new[] { TargetMode.Static, TargetMode.Moving, TargetMode.MovingAny })
         {
             Ruleset rules = SimulationBench.RulesFor(rate, mode);
             Assert.Empty(RulesetValidator.Validate(rules));
@@ -27,11 +27,25 @@ public class BenchTests
     }
 
     [Fact]
+    public void Moving_any_runs_at_240_units_per_second_and_chaos_only_at_120_hz()
+    {
+        Ruleset any = SimulationBench.RulesFor(120, TargetMode.MovingAny);
+        Assert.Empty(RulesetValidator.Validate(any));
+        Assert.Equal(240, any.MoveSpeed);
+        Assert.Equal(new Ruleset(1, TargetMode.MovingAny, 120, 7200, 32, 120, 240), any);
+        Assert.Equal(Ruleset.ChaosClickV1, SimulationBench.RulesFor(120, TargetMode.Chaos));
+        Assert.Throws<ArgumentOutOfRangeException>(() => SimulationBench.RulesFor(60, TargetMode.Chaos));
+        Assert.Throws<ArgumentOutOfRangeException>(() => SimulationBench.RulesFor(240, TargetMode.Chaos));
+    }
+
+    [Fact]
     public void A_tiny_run_measures_every_configuration_with_the_right_counts()
     {
         BenchReport report = SimulationBench.Run(rounds: 1, warmup: 0, buildId: "test");
 
-        Assert.Equal(6, report.Simulation.Count);
+        Assert.Equal(10, report.Simulation.Count);
+        Assert.Equal(new[] { 60, 120, 240 }, report.Simulation.Where(c => c.Mode == "movingany").Select(c => c.TickRate).ToArray());
+        Assert.Equal(new[] { 120 }, report.Simulation.Where(c => c.Mode == "chaos").Select(c => c.TickRate).ToArray());
         foreach (SimulationCase c in report.Simulation)
         {
             Assert.Equal((60 * c.TickRate) - 1, c.PerTick.Samples);
@@ -119,14 +133,14 @@ public class BaselineReportTests
         var memory = new MemorySnapshot(1, 0, 0, 1_000, 2_000, 300 * 1024 * 1024, 4_000);
         var kind = new InputKindSection(10, 0, Hist(1_000, 1_000));
         return new DiagnosticsReport(
-            1,
+            DiagnosticsSerializer.SchemaVersion,
             round,
             ruleset,
             new string('c', 64),
             "completed",
             null,
             "2026-11-22T00:00:00.0000000Z",
-            new DiagnosticsEnvironment("release", "4.7.2", "10.0.14", "Windows", "cpu", "RTX", "NVIDIA", "opengl3", vsync, 0, 240, "Fullscreen", "2560x1600", 1.5, diagnostics, "default", 900),
+            new DiagnosticsEnvironment("release", "4.7.2", "10.0.14", "Windows", "cpu", "RTX", "NVIDIA", "opengl3", vsync, 0, 240, "Fullscreen", "2560x1600", 1.5, diagnostics, "default", 150, "ring", true, 900),
             new FrameSection(Hist(frames), Hist(500, 600), 0, 0),
             new PumpSection(Hist(20, 30), PumpTicks(pumpLength), 2),
             new ShotSection(3, 3, 0, 0, 0, 0, Hist(4_000, 5_000), Hist(100), Hist(9_000), Hist(0, 1)),
@@ -155,6 +169,7 @@ public class BaselineReportTests
         Assert.Contains("2 rounds; release, diagnostics timing, accumulation default, vsync Enabled", md, StringComparison.Ordinal);
         Assert.Contains("| static_click_v1 | 1 | 4200 | 4200 | 4200 | 4200 | yes |", md, StringComparison.Ordinal);
         Assert.Contains("| moving_click_v1 | 1 | 4200 | 9000 | 9000 | 9000 | no |", md, StringComparison.Ordinal);
+        Assert.Contains("sensitivity 1.50, cursor ring, trail on", md, StringComparison.Ordinal);
         Assert.Contains("| Input consistency | not measured (timing level) |", md, StringComparison.Ordinal);
         Assert.Contains("| Input consistency | holds in all 1 rounds |", md, StringComparison.Ordinal);
         Assert.Contains("| Motion events / dropped | 10 / 0 |", md, StringComparison.Ordinal);

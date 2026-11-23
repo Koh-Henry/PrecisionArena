@@ -60,17 +60,26 @@ public static class SimulationBench
     private const int EmptyLeft = 2_560;
     private const int EmptyRight = 488_960;
 
-    /// <summary><c>(1, mode, r, 60r, 32, r, moving ? 240 : 0)</c>: 60 s, one-second lifetime, valid because 240 × 256 is divisible by r.</summary>
-    public static Ruleset RulesFor(int tickRate, TargetMode mode) =>
-        new(1, mode, tickRate, 60 * tickRate, 32, tickRate, mode == TargetMode.Moving ? 240 : 0);
+    /// <summary><c>(1, mode, r, 60r, 32, r, moving ? 240 : 0)</c>: 60 s, one-second lifetime, valid because 240 × 256 is divisible by r. Chaos is the shipped preset, 120 Hz only.</summary>
+    public static Ruleset RulesFor(int tickRate, TargetMode mode) => mode switch
+    {
+        TargetMode.Chaos => tickRate == 120 ? Ruleset.ChaosClickV1 : throw new ArgumentOutOfRangeException(nameof(tickRate), tickRate, "Chaos is defined only at 120 Hz."),
+        TargetMode.Moving or TargetMode.MovingAny => new(1, mode, tickRate, 60 * tickRate, 32, tickRate, 240),
+        _ => new(1, mode, tickRate, 60 * tickRate, 32, tickRate, 0),
+    };
 
     public static BenchReport Run(int rounds, int warmup, string buildId)
     {
         var simulation = new List<SimulationCase>();
         foreach (int rate in TickRates)
         {
-            foreach (TargetMode mode in new[] { TargetMode.Static, TargetMode.Moving })
+            foreach (TargetMode mode in new[] { TargetMode.Static, TargetMode.Moving, TargetMode.MovingAny, TargetMode.Chaos })
             {
+                if (mode == TargetMode.Chaos && rate != 120)
+                {
+                    continue;
+                }
+
                 Ruleset rules = RulesFor(rate, mode);
                 if (RulesetValidator.Validate(rules) is { Count: > 0 } errors)
                 {
@@ -135,10 +144,10 @@ public static class SimulationBench
             sim.AdvanceTo(t);
             if (t % every == 0)
             {
-                TargetSpawn? active = sim.ActiveTarget;
+                LogicalPoint? active = sim.ActiveCenter;
                 bool aim = sequence % 2 == 0 && active.HasValue;
-                int x = aim ? sim.CenterXOf(active!.Value, t) : (active is { Cx: > 245_760 } ? EmptyLeft : EmptyRight);
-                int y = active?.Cy ?? 140_000;
+                int x = aim ? active!.Value.X : (active is { X: > 245_760 } ? EmptyLeft : EmptyRight);
+                int y = active?.Y ?? 140_000;
                 sim.Submit(new AcceptedShot(sequence++, t, x, y));
             }
 

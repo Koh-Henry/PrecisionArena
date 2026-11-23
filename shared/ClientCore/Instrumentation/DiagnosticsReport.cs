@@ -25,6 +25,9 @@ public sealed record DiagnosticsEnvironment(
     double ScreenScale,
     string Diagnostics,
     string InputAccumulation,
+    int SensitivityHundredths,
+    string CursorLook,
+    bool CursorTrail,
     long? StartupMs);
 
 public sealed record MemorySnapshot(int Gen0Collections, int Gen1Collections, int Gen2Collections, long AllocatedBytesThisThread, long ManagedHeapBytes, long WorkingSetBytes, long EngineStaticBytes)
@@ -94,7 +97,7 @@ public sealed record DiagnosticsReport(
 /// <summary>Strict JSON for diagnostics reports, read back as untrusted input (size limit first).</summary>
 public static class DiagnosticsSerializer
 {
-    public const int SchemaVersion = 1;
+    public const int SchemaVersion = 2;
     public const int MaxBytes = 8 * 1024 * 1024;
 
     private static readonly JsonSerializerOptions Options = new()
@@ -112,7 +115,7 @@ public static class DiagnosticsSerializer
 
     public static byte[] Serialize(DiagnosticsReport report) => JsonSerializer.SerializeToUtf8Bytes(report, Options);
 
-    /// <summary>Throws <see cref="InvalidDataException"/> for anything that is not a v1 report within the size limit.</summary>
+    /// <summary>Throws <see cref="InvalidDataException"/> for anything that is not a current-schema report within the size limit.</summary>
     public static DiagnosticsReport Parse(byte[] utf8)
     {
         ArgumentNullException.ThrowIfNull(utf8);

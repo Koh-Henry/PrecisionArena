@@ -7,7 +7,7 @@ namespace PrecisionArena.Client;
 /// <summary>Engine and display facts for diagnostics reports, read at round start (never in the input path).</summary>
 public static class DiagnosticsProbe
 {
-    public static DiagnosticsEnvironment Environment(LaunchOptions options, long? startupMs)
+    public static DiagnosticsEnvironment Environment(LaunchOptions options, PracticeSettings settings, long? startupMs)
     {
         Vector2I size = DisplayServer.WindowGetSize();
         return new DiagnosticsEnvironment(
@@ -27,6 +27,9 @@ public static class DiagnosticsProbe
             DisplayServer.ScreenGetScale(),
             options.Diagnostics.ToString().ToLowerInvariant(),
             options.Accumulation == InputAccumulation.OffDuringRounds ? "off-during-rounds" : "default",
+            settings.SensitivityHundredths,
+            settings.CursorLook,
+            settings.CursorTrail,
             startupMs);
     }
 

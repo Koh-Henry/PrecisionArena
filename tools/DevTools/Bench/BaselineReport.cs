@@ -67,7 +67,7 @@ public static class BaselineReport
             return;
         }
 
-        var options = reports.Select(r => $"{r.Environment.BuildKind}, diagnostics {r.Environment.Diagnostics}, accumulation {r.Environment.InputAccumulation}, vsync {r.Environment.Vsync}, max fps {r.Environment.MaxFps}, {r.Environment.WindowMode} {r.Environment.WindowSize}").Distinct(StringComparer.Ordinal).ToList();
+        var options = reports.Select(r => $"{r.Environment.BuildKind}, diagnostics {r.Environment.Diagnostics}, accumulation {r.Environment.InputAccumulation}, vsync {r.Environment.Vsync}, max fps {r.Environment.MaxFps}, {r.Environment.WindowMode} {r.Environment.WindowSize}, sensitivity {(r.Environment.SensitivityHundredths / 100.0).ToString("0.00", CultureInfo.InvariantCulture)}, cursor {r.Environment.CursorLook}, trail {(r.Environment.CursorTrail ? "on" : "off")}").Distinct(StringComparer.Ordinal).ToList();
         md.Append(CultureInfo.InvariantCulture, $"{reports.Count} rounds; {string.Join(" | ", options)}{(options.Count > 1 ? " — WARNING: mixed options in one configuration" : string.Empty)}\n");
         DiagnosticsEnvironment env = reports[0].Environment;
         md.Append(CultureInfo.InvariantCulture, $"Adapter {env.Adapter} ({env.AdapterVendor}), driver {env.RenderingDriver}, refresh {env.RefreshHz:0.##} Hz, Godot {env.GodotVersion}, .NET {env.Runtime}, startup {Join(reports.Select(r => r.Environment.StartupMs))} ms\n\n");
