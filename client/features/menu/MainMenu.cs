@@ -17,6 +17,12 @@ public partial class MainMenu : Control
     /// <summary>One toggle per mode, in <see cref="PracticeModes.All"/> order.</summary>
     public IReadOnlyList<Button> ModeButtons { get; private set; } = Array.Empty<Button>();
 
+    /// <summary>The centred column holding every control; the layout checks measure it.</summary>
+    public Control Content { get; private set; } = null!;
+
+    /// <summary>The wrapped startup message, or null when there is none.</summary>
+    public Label? MessageLabel { get; private set; }
+
     public Button StartButton { get; private set; } = null!;
 
     public Button HistoryButton { get; private set; } = null!;
@@ -34,17 +40,18 @@ public partial class MainMenu : Control
     {
         PracticeSettings settings = _services.Settings;
         _mode = settings.DefaultMode;
-        SetAnchorsPreset(LayoutPreset.FullRect);
+        SetAnchorsAndOffsetsPreset(LayoutPreset.FullRect);
         var center = new CenterContainer();
-        center.SetAnchorsPreset(LayoutPreset.FullRect);
+        center.SetAnchorsAndOffsetsPreset(LayoutPreset.FullRect);
         AddChild(center);
         var box = new VBoxContainer();
-        box.AddThemeConstantOverride("separation", 20);
+        box.AddThemeConstantOverride("separation", 29);
         center.AddChild(box);
+        Content = box;
 
-        box.AddChild(Ui.Label("Precision Arena", 64));
-        var modes = new HBoxContainer();
-        modes.AddThemeConstantOverride("separation", 12);
+        box.AddChild(TitleGradient.Create("Precision Arena"));
+        var modes = new HBoxContainer { Alignment = BoxContainer.AlignmentMode.Center };
+        modes.AddThemeConstantOverride("separation", 17);
         box.AddChild(modes);
         var group = new ButtonGroup();
         var buttons = new List<Button>();
@@ -62,14 +69,15 @@ public partial class MainMenu : Control
         }
 
         ModeButtons = buttons;
-        _rulesLabel = Ui.Label(string.Empty, 22);
+        _rulesLabel = Ui.Text(string.Empty, NeonTheme.MutedLabel);
         box.AddChild(_rulesLabel);
         RefreshRulesLabel();
 
-        StartButton = Ui.Button("Start", () => _router.ShowPractice(_services.Settings.ToStartRequest(_mode)));
+        StartButton = Ui.Primary("Start", () => _router.ShowPractice(_services.Settings.ToStartRequest(_mode)));
         box.AddChild(StartButton);
-        var more = new HBoxContainer();
-        more.AddThemeConstantOverride("separation", 12);
+        StartButton.SizeFlagsHorizontal = SizeFlags.ShrinkCenter;
+        var more = new HBoxContainer { Alignment = BoxContainer.AlignmentMode.Center };
+        more.AddThemeConstantOverride("separation", 17);
         box.AddChild(more);
         HistoryButton = Ui.Button("History", () => _router.ShowHistory());
         SettingsButton = Ui.Button("Settings", () => _router.ShowSettings());
@@ -78,9 +86,11 @@ public partial class MainMenu : Control
         more.AddChild(Ui.Button("Quit", () => GetTree().Quit()));
         if (Message is not null)
         {
-            Label message = Ui.Label(Message, 22);
+            Label message = Ui.Text(Message, NeonTheme.MutedLabel);
             message.AutowrapMode = TextServer.AutowrapMode.WordSmart;
             message.CustomMinimumSize = new Vector2(900, 0);
+            message.SizeFlagsHorizontal = SizeFlags.ShrinkCenter;
+            MessageLabel = message;
             box.AddChild(message);
         }
     }

@@ -243,6 +243,30 @@ public partial class SmokeTest : Node
 
         Node backdrop = _main.GetChild(0);
         Check(backdrop is Backdrop { MouseFilter: Control.MouseFilterEnum.Ignore }, "the backdrop is not Main's first child with MouseFilter Ignore");
+
+        // The main menu: gradient title, primary Start, a centred column, and a long startup message that wraps inside 900 units.
+        yield return true;
+        MainMenu menu = Screen<MainMenu>();
+        Label? title = Labels(menu).FirstOrDefault(l => l.Text == "Precision Arena" && l.ThemeTypeVariation == NeonTheme.TitleLabel);
+        Check(title is not null, "the menu title does not use the TitleLabel variation");
+        Check(ReferenceEquals(title!.Material, TitleGradient.Material()), "the menu title does not carry the TitleGradient material");
+        Check(menu.StartButton.ThemeTypeVariation == NeonTheme.PrimaryButton, "the Start button is not the PrimaryButton variation");
+        Check(Mathf.Abs(menu.Content.GetGlobalRect().GetCenter().X - 960f) <= 1f, $"the menu column is centred on {menu.Content.GetGlobalRect().GetCenter().X}, not 960");
+
+        string longMessage = new('m', 300);
+        Router.ShowMenu(longMessage);
+        for (int i = 0; i < 4; i++)
+        {
+            yield return true;
+        }
+
+        MainMenu withMessage = Screen<MainMenu>();
+        Check(withMessage.Message == longMessage && withMessage.MessageLabel is not null, "the long message menu did not appear");
+        Rect2 box = withMessage.MessageLabel!.GetGlobalRect();
+        Check(box.Position.X >= 0 && box.Position.Y >= 0 && box.End.X <= 1920 && box.End.Y <= 1080, $"the long message is off screen: {box}");
+        Check(box.Size.X <= 900.5f, $"the long message is {box.Size.X} wide, over 900");
+        Check(Mathf.Abs(box.GetCenter().X - 960f) <= 1f, $"the long message is centred on {box.GetCenter().X}, not 960");
+        Check(Mathf.Abs(withMessage.Content.GetGlobalRect().GetCenter().X - 960f) <= 1f, "the menu column is off centre with a long message");
     }
 
     /// <summary>S18: the practice pointer captures the mouse for the countdown and round, scales motion by the sensitivity, keeps a trail, and frees the mouse on every exit path.</summary>
