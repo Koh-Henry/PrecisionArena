@@ -43,7 +43,7 @@ public partial class SmokeTest : Node
     }
 
     /// <summary>A fresh Main on the same clock, entropy and data directory, like relaunching the game.</summary>
-    private void Launch()
+    private void Launch(LaunchOptions? options = null, IProtectionSession? protection = null)
     {
         if (_main is not null)
         {
@@ -55,6 +55,8 @@ public partial class SmokeTest : Node
         _main.ClockOverride = _clock;
         _main.EntropyOverride = _entropy;
         _main.DataDirectoryOverride = _dataDirectory;
+        _main.LaunchOptionsOverride = options ?? LaunchOptions.Default;
+        _main.ProtectionOverride = protection;
         AddChild(_main);
     }
 
@@ -92,6 +94,160 @@ public partial class SmokeTest : Node
         foreach (bool step in Scenarios())
         {
             yield return step;
+        }
+
+        // S9 may end Scenarios() early on a headless build that ignores window size; these always run.
+        foreach (bool step in DiagnosticsReport())
+        {
+            yield return step;
+        }
+
+        foreach (bool step in ProtectionLifecycle())
+        {
+            yield return step;
+        }
+
+        foreach (bool step in AccumulationRestore())
+        {
+            yield return step;
+        }
+    }
+
+    /// <summary>S11: at the samples level one round writes exactly one report whose counts match what happened; with diagnostics off nothing is written.</summary>
+    private IEnumerable<bool> DiagnosticsReport()
+    {
+        _scenario = "S11";
+        string folder = Path.Combine(_dataDirectory, DiagnosticsArchive.DirectoryName);
+        Check(!Directory.Exists(folder), "diagnostics were written while they were off");
+        Launch(new LaunchOptions(DiagnosticsLevel.Samples, InputAccumulation.Default, false, Array.Empty<string>()));
+        foreach (bool s in StartRound())
+        {
+            yield return s;
+        }
+
+        PracticeScreen practice = Screen<PracticeScreen>();
+        VisibleTargetDto target = practice.LastSnapshot!.Targets.Single();
+        Click(new Vector2(target.Cx / ArenaLayout.SubunitsPerUnit, target.Cy / ArenaLayout.SubunitsPerUnit));
+        yield return true;
+        foreach (bool s in AdvanceUntil(() => practice.LastSnapshot!.Targets.Count == 1, "the next target"))
+        {
+            yield return s;
+        }
+
+        VisibleTargetDto next = practice.LastSnapshot!.Targets.Single();
+        Click(new Vector2(500, 40));
+        Click(new Vector2(next.Cx > 245_760 ? 20 : 1_900, next.Cy > 145_920 ? 120 : 1_060));
+        yield return true;
+        foreach (bool s in AdvanceUntil(() => Router.Current is ResultsScreen, "results"))
+        {
+            yield return s;
+        }
+
+        yield return true;
+        string[] files = Directory.Exists(folder) ? Directory.GetFiles(folder, "*.json") : Array.Empty<string>();
+        Check(files.Length == 1, $"expected one diagnostics report, found {files.Length} ({_main.Services.LastDiagnosticsSave?.Error})");
+        ClientCore.DiagnosticsReport report = DiagnosticsSerializer.Parse(File.ReadAllBytes(files[0]));
+        SessionResultDto result = Screen<ResultsScreen>().Model.Result;
+        Check(report.RoundId == result.RoundId && report.Terminal == SessionStates.Completed, $"report is for {report.RoundId}/{report.Terminal}");
+        Check(report.Shots is { Submitted: 2, Resolved: 2, Unresolved: 0 }, $"shots {report.Shots.Submitted}/{report.Shots.Resolved}/{report.Shots.Unresolved}");
+        Check(report.Shots.Submitted == result.Hits + result.Misses + result.Rejected, "shot counts differ from the result");
+        Check(report.Input is { TapPresses: 3, RouterSubmitted: 2, RouterIgnoredOutsideArena: 1, Consistent: true }, $"input {report.Input.TapPresses}/{report.Input.RouterSubmitted}/{report.Input.RouterIgnoredOutsideArena}");
+        Check(report.Samples is { Count: 6 } && report.Input.Press!.Total == 3 && report.Input.Release!.Total == 3, $"samples {report.Samples?.Count}");
+        Check(report.Frames.IntervalUs.Count > 0 && report.Pumps.DurationUs.Count > 0, "no frame or pump timing");
+        Check(report.Environment.Diagnostics == "samples", $"environment says {report.Environment.Diagnostics}");
+        Click(Ui.Centre(Screen<ResultsScreen>().MenuButton));
+        foreach (bool s in WaitFor<MainMenu>())
+        {
+            yield return s;
+        }
+    }
+
+    /// <summary>S12: Initialize once; BeginRound and EndRound once per round that reached Running; none for a countdown abort; a throwing session leaves practice working.</summary>
+    private IEnumerable<bool> ProtectionLifecycle()
+    {
+        _scenario = "S12";
+        var spy = new SpyProtection();
+        Launch(protection: spy);
+        foreach (bool s in StartRound())
+        {
+            yield return s;
+        }
+
+        long round = Screen<PracticeScreen>().RoundId;
+        Key(Godot.Key.Escape);
+        foreach (bool s in WaitFor<MainMenu>())
+        {
+            yield return s;
+        }
+
+        yield return true;
+        Click(Ui.Centre(Screen<MainMenu>().StartButton));
+        foreach (bool s in WaitFor<PracticeScreen>())
+        {
+            yield return s;
+        }
+
+        yield return true;
+        Key(Godot.Key.Escape);
+        foreach (bool s in WaitFor<MainMenu>())
+        {
+            yield return s;
+        }
+
+        yield return true;
+        Check(string.Join(",", spy.Calls) == $"init,begin {round},end {round}", $"calls were {string.Join(",", spy.Calls)}");
+
+        Launch(protection: new SpyProtection { ThrowOnBegin = true });
+        foreach (bool s in StartRound())
+        {
+            yield return s;
+        }
+
+        foreach (bool s in AdvanceUntil(() => Router.Current is ResultsScreen, "results with a failed protection session"))
+        {
+            yield return s;
+        }
+
+        Check(Screen<ResultsScreen>().Model.Result.Terminal == SessionStates.Completed, "the round did not complete");
+        Check(_main.Services.Protection.Status.State == ProtectionState.Failed, $"status is {_main.Services.Protection.Status}");
+        Click(Ui.Centre(Screen<ResultsScreen>().MenuButton));
+        foreach (bool s in WaitFor<MainMenu>())
+        {
+            yield return s;
+        }
+    }
+
+    /// <summary>S13: off-during-rounds turns accumulation off only while Running, and restores it at round end and when the screen leaves.</summary>
+    private IEnumerable<bool> AccumulationRestore()
+    {
+        _scenario = "S13";
+        bool original = Input.UseAccumulatedInput;
+        Launch(new LaunchOptions(DiagnosticsLevel.Off, InputAccumulation.OffDuringRounds, false, Array.Empty<string>()));
+        foreach (bool s in StartRound())
+        {
+            yield return s;
+        }
+
+        Check(!Input.UseAccumulatedInput, "accumulation stayed on during the round");
+        Key(Godot.Key.Escape);
+        foreach (bool s in WaitFor<MainMenu>())
+        {
+            yield return s;
+        }
+
+        Check(Input.UseAccumulatedInput == original, "accumulation was not restored after the round");
+        foreach (bool s in StartRound())
+        {
+            yield return s;
+        }
+
+        Check(!Input.UseAccumulatedInput, "accumulation stayed on during the second round");
+        Launch();
+        yield return true;
+        Check(Input.UseAccumulatedInput == original, "accumulation was not restored when the screen left the tree");
+        foreach (bool s in WaitFor<MainMenu>())
+        {
+            yield return s;
         }
     }
 
@@ -487,4 +643,29 @@ public partial class SmokeTest : Node
     }
 
     private sealed class SmokeFailure(string message) : Exception(message);
+
+    /// <summary>Records the seam calls; can throw from BeginRound.</summary>
+    private sealed class SpyProtection : IProtectionSession
+    {
+        public bool ThrowOnBegin { get; init; }
+
+        public List<string> Calls { get; } = new();
+
+        public ProtectionStatus Status { get; } = new(ProtectionState.Active, "spy", null);
+
+        public void Initialize() => Calls.Add("init");
+
+        public void BeginRound(long roundId)
+        {
+            Calls.Add($"begin {roundId}");
+            if (ThrowOnBegin)
+            {
+                throw new InvalidOperationException("spy");
+            }
+        }
+
+        public void EndRound(long roundId) => Calls.Add($"end {roundId}");
+
+        public void Dispose() => Calls.Add("dispose");
+    }
 }
