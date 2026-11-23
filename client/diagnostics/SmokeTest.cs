@@ -276,6 +276,64 @@ public partial class SmokeTest : Node
         {
             yield return s;
         }
+
+        foreach (bool s in AbortedResultsChecks())
+        {
+            yield return s;
+        }
+    }
+
+    private static void ResultsPanelChecks(ResultsScreen results)
+    {
+        Rect2 panel = results.Panel.GetGlobalRect();
+        Check(Mathf.Abs(panel.GetCenter().X - 960f) <= 1f, $"the results panel is centred on {panel.GetCenter().X}, not 960");
+        Check(panel.Position.X >= 0 && panel.Position.Y >= 0 && panel.End.X <= 1920 && panel.End.Y <= 1080, $"the results panel leaves the screen: {panel}");
+        Label? score = Labels(results).FirstOrDefault(l => l.ThemeTypeVariation == NeonTheme.ScoreLabel);
+        Check(score is not null && score.Text == DisplayFormat.Score(results.Model.Result.Score), $"the score label reads '{score?.Text}'");
+        Label? badge = Labels(results).FirstOrDefault(l => l.ThemeTypeVariation == NeonTheme.BadgeLabel);
+        Check(badge is not null && badge.Visible == (results.Model.Record?.NewPersonalBest == true), "the badge is not visible exactly for a new personal best");
+        Check(Labels(results).All(l => !l.HasThemeFontSizeOverride("font_size") && !l.HasThemeColorOverride("font_color")), "a results label carries a raw style override");
+    }
+
+    /// <summary>S19 (results screen): the longest abort title wraps inside the panel and the panel stays on screen. Built from a constructed result (with big numbers), since the harness cannot stall the game clock.</summary>
+    private IEnumerable<bool> AbortedResultsChecks()
+    {
+        SessionStartRequest request = PracticeRequests.For(PracticeMode.MovingAny, 64, 360);
+        PublicRulesetDto rules = RulesetCatalog.Describe(request)!;
+        var aborted = new SessionResultDto
+        {
+            RoundId = 1,
+            Origin = "local",
+            Terminal = SessionStates.Aborted,
+            AbortReason = "timingDiscontinuity",
+            RulesHash = string.Empty,
+            RulesetVersion = 1,
+            SimulationVersion = 1,
+            ProtocolVersion = 1,
+            Hits = 9_999,
+            Misses = 12,
+            Expired = 3,
+            Rejected = 0,
+            Score = 720_000,
+            AccuracyBasisPoints = 10_000,
+            MedianAcquisitionTicks = 25,
+            MeanAcquisitionTicksX1000 = 27_500,
+        };
+        Router.ShowResults(new ResultsModel(aborted, request, rules, null));
+        foreach (bool s in WaitFor<ResultsScreen>())
+        {
+            yield return s;
+        }
+
+        yield return true;
+        ResultsScreen results = Screen<ResultsScreen>();
+        const string title = "Round aborted: the game stalled for more than 250 ms";
+        Label? heading = Labels(results).FirstOrDefault(l => l.Text == title);
+        Check(heading is not null && heading.ThemeTypeVariation == NeonTheme.HeadingLabel, "the aborted heading is missing");
+        Rect2 panel = results.Panel.GetGlobalRect();
+        Rect2 text = heading!.GetGlobalRect();
+        Check(panel.Encloses(text), $"the aborted heading {text} leaves the panel {panel}");
+        ResultsPanelChecks(results);
     }
 
     /// <summary>S19 (practice screen): the countdown sits on (960, 540), the strip is 96 high with the timer on x = 960 and a time bar that follows the remaining time, long strip text and huge numbers stay clear of the timer, and the target look resolves and draws.</summary>
@@ -970,6 +1028,8 @@ public partial class SmokeTest : Node
         Check(results.Model.Result.Terminal == SessionStates.Completed && results.Model.Result.Score == 100, "unexpected static result");
         Check(round.SelfCheck.Passed, "replay self-check failed");
         Check(results.Model.Record is { Saved: true, NewPersonalBest: true }, $"first round not saved as a best: {results.RecordText}");
+        yield return true;
+        ResultsPanelChecks(results);
 
         // S2: moving round completes.
         _scenario = "S2";
