@@ -18,6 +18,7 @@ public partial class SmokeTest : Node
 {
     private const int MaxFrames = 40_000;
     private const long FrameStepUs = 200_000;
+    private const string CaptureArgument = "--ui-capture=";
     private readonly ManualSessionClock _clock = new();
     private readonly FixedSessionEntropy _entropy = new();
     private readonly string _dataDirectory = Path.Combine(Path.GetTempPath(), "precision-arena-smoke-" + Guid.NewGuid().ToString("N"));
@@ -25,14 +26,19 @@ public partial class SmokeTest : Node
     private Main _main = null!;
     private string _scenario = "setup";
     private int _frames;
+    private string? _captureDirectory;
 
     private SceneRouter Router => _main.Router;
 
     public override void _Ready()
     {
         ProcessPriority = -100;
+        _captureDirectory = OS.GetCmdlineUserArgs()
+            .Where(a => a.StartsWith(CaptureArgument, StringComparison.Ordinal))
+            .Select(a => a[CaptureArgument.Length..])
+            .FirstOrDefault();
         Launch();
-        _script = Script().GetEnumerator();
+        _script = (_captureDirectory is null ? Script() : CaptureScript(_captureDirectory)).GetEnumerator();
     }
 
     public override void _ExitTree()
@@ -78,7 +84,7 @@ public partial class SmokeTest : Node
             if (!_script.MoveNext())
             {
                 _script = null;
-                GD.Print("SMOKE PASS");
+                GD.Print(_captureDirectory is null ? "SMOKE PASS" : "UI CAPTURE PASS");
                 GetTree().Quit(0);
             }
         }
@@ -147,6 +153,193 @@ public partial class SmokeTest : Node
         {
             yield return step;
         }
+
+        foreach (bool step in CentringSweep())
+        {
+            yield return step;
+        }
+    }
+
+    /// <summary>S21: on each of the six screens the content is centred on x = 960 (the timer on 960, the countdown on (960, 540), the Settings seam on 960), every visible control lies inside 0-1920 x 0-1080, and the Settings option buttons fit their longest item.</summary>
+    private IEnumerable<bool> CentringSweep()
+    {
+        _scenario = "S21";
+        foreach (bool s in ScreenTour(CheckScreen))
+        {
+            yield return s;
+        }
+    }
+
+    private void CheckScreen(string name)
+    {
+        switch (name)
+        {
+            case "menu":
+                MainMenu menu = Screen<MainMenu>();
+                CheckCentred("Menu", menu.Content);
+                CheckOnScreen("Menu", menu);
+                break;
+            case "countdown":
+                PracticeScreen countdown = Screen<PracticeScreen>();
+                CheckCentred("Countdown", countdown.Hud.CountdownLabel, 960f, 540f);
+                CheckOnScreen("Countdown", countdown);
+                break;
+            case "round":
+                PracticeScreen round = Screen<PracticeScreen>();
+                CheckCentred("Round", round.Hud.Timer);
+                CheckOnScreen("Round", round);
+                break;
+            case "results":
+                ResultsScreen results = Screen<ResultsScreen>();
+                CheckCentred("Results", results.Panel);
+                CheckOnScreen("Results", results);
+                break;
+            case "settings":
+                SettingsScreen settings = Screen<SettingsScreen>();
+                CheckSettingsLayout(settings);
+                CheckOptionItemsFit("Settings", settings.Mode);
+                CheckOptionItemsFit("Settings", settings.CursorLook);
+                break;
+            default:
+                HistoryScreen history = Screen<HistoryScreen>();
+                CheckCentred("History", history.Column);
+                CheckOnScreen("History", history);
+                break;
+        }
+    }
+
+    /// <summary>Capture mode (--ui-capture=dir): visits the six screens, saves each as dir/name.png and skips every other scenario. Run it windowed so the renderer draws.</summary>
+    private IEnumerable<bool> CaptureScript(string directory)
+    {
+        _scenario = "capture";
+        Directory.CreateDirectory(directory);
+        foreach (bool s in ScreenTour(name =>
+        {
+            Image image = GetViewport().GetTexture().GetImage();
+            Error saved = image.SavePng(Path.Combine(directory, name + ".png"));
+            Check(saved == Error.Ok, $"could not save {name}.png ({saved})");
+        }))
+        {
+            yield return s;
+        }
+    }
+
+    /// <summary>Visits menu, countdown, a running round (with a target), results, settings and a full History, in that order, and calls visit(name) three frames after each appears.</summary>
+    private IEnumerable<bool> ScreenTour(Action<string> visit)
+    {
+        Launch();
+        foreach (bool s in WaitFor<MainMenu>())
+        {
+            yield return s;
+        }
+
+        if (_main.Services.Recorder.History.Entries.Count == 0)
+        {
+            SeedFullHistory();
+        }
+
+        foreach (bool s in Frames(3))
+        {
+            yield return s;
+        }
+
+        visit("menu");
+
+        SessionStartRequest request = PracticeRequests.For(PracticeMode.MovingAny, 64, 360);
+        Router.ShowPractice(request);
+        foreach (bool s in WaitFor<PracticeScreen>())
+        {
+            yield return s;
+        }
+
+        PracticeScreen practice = Screen<PracticeScreen>();
+        foreach (bool s in Frames(3))
+        {
+            yield return s;
+        }
+
+        Check(practice.LastSnapshot?.State == SessionStates.Countdown, "the tour's practice screen is not counting down");
+        visit("countdown");
+
+        foreach (bool s in AdvanceUntil(() => practice.LastSnapshot?.State == SessionStates.Running && practice.LastSnapshot.Tick > 120 && practice.LastSnapshot.Targets.Count == 1, "a running round with a target"))
+        {
+            yield return s;
+        }
+
+        foreach (bool s in Frames(3))
+        {
+            yield return s;
+        }
+
+        visit("round");
+
+        PublicRulesetDto rules = RulesetCatalog.Describe(request)!;
+        var result = new SessionResultDto
+        {
+            RoundId = 3,
+            Origin = "local",
+            Terminal = SessionStates.Completed,
+            AbortReason = null,
+            RulesHash = string.Empty,
+            RulesetVersion = 1,
+            SimulationVersion = 1,
+            ProtocolVersion = 1,
+            Hits = 24,
+            Misses = 3,
+            Expired = 33,
+            Rejected = 0,
+            Score = 2400,
+            AccuracyBasisPoints = 8889,
+            MedianAcquisitionTicks = 25,
+            MeanAcquisitionTicksX1000 = 27_500,
+        };
+        var summary = new PracticeSummary(3, "2026-11-23T00:00:00Z", "local", PracticeSummary.Completed, null, null, "custom", "Moving", string.Empty, 1, 1, "mouse", 64, 360, 24, 3, 33, 0, 2400, 8889, 25, 27_500);
+        Router.ShowResults(new ResultsModel(result, request, rules, new RecordOutcome(true, null, true, null, summary)));
+        foreach (bool s in WaitFor<ResultsScreen>())
+        {
+            yield return s;
+        }
+
+        foreach (bool s in Frames(3))
+        {
+            yield return s;
+        }
+
+        visit("results");
+
+        Router.ShowSettings();
+        foreach (bool s in WaitFor<SettingsScreen>())
+        {
+            yield return s;
+        }
+
+        foreach (bool s in Frames(3))
+        {
+            yield return s;
+        }
+
+        visit("settings");
+
+        Router.ShowHistory();
+        foreach (bool s in WaitFor<HistoryScreen>())
+        {
+            yield return s;
+        }
+
+        foreach (bool s in Frames(3))
+        {
+            yield return s;
+        }
+
+        visit("history");
+    }
+
+    private static IEnumerable<bool> Frames(int count)
+    {
+        for (int i = 0; i < count; i++)
+        {
+            yield return true;
+        }
     }
 
     /// <summary>S20: a full History (40 entries, 12 personal bests including custom configurations) is centred, wraps its cards, scrolls its table and keeps Back on screen; aborted rows use the AbortedText look and the filter narrows the table.</summary>
@@ -161,8 +354,48 @@ public partial class SmokeTest : Node
             yield return s;
         }
 
+        PracticeHistory history = SeedFullHistory();
+        Router.ShowHistory();
+        foreach (bool s in WaitFor<HistoryScreen>())
+        {
+            yield return s;
+        }
+
+        yield return true;
+        yield return true;
+        HistoryScreen screen = Screen<HistoryScreen>();
+        Check(screen.RowCount == 40, $"the full history lists {screen.RowCount} rows, not 40");
+        Check(screen.BestCards.GetChildCount() == 12, $"the full history shows {screen.BestCards.GetChildCount()} cards, not 12");
+        CheckCentred("History", screen.Column);
+        Check(screen.Column.GetGlobalRect().Size.X <= 1380.5f, $"the history column is {screen.Column.GetGlobalRect().Size.X} wide");
+        CheckOnScreen("History", screen);
+        Rect2 back = screen.BackButton.GetGlobalRect();
+        ScrollContainer? scroll = Controls(screen).OfType<ScrollContainer>().SingleOrDefault();
+        Check(scroll is not null, "the history table has no ScrollContainer");
+        Rect2 table = scroll!.GetGlobalRect();
+        Check(table.End.Y <= back.Position.Y + 0.5f, "the table scroller overlaps Back");
+        Check(Labels(screen).Count(l => l.ThemeTypeVariation == NeonTheme.AbortedText) == 5, "the aborted rows do not use AbortedText");
+        CheckHistoryColumnsAligned(screen, scroll, "a scrolling table");
+        Label abortedLabel = Labels(screen).First(l => l.ThemeTypeVariation == NeonTheme.AbortedText);
+        Check(abortedLabel.Text == "Aborted: focus lost" && abortedLabel.GetThemeColor("font_color") == NeonPalette.Miss, "an aborted row is not worded or coloured as a miss");
+        Check(Labels(screen).All(l => !l.HasThemeFontSizeOverride("font_size") && !l.HasThemeColorOverride("font_color")), "a history label carries a raw style override");
+
+        screen.Filter.Select(4);
+        screen.Filter.EmitSignal(OptionButton.SignalName.ItemSelected, 4);
+        int chaos = history.Entries.Count(e => e.Mode == PracticeSummary.ChaosMode);
+        Check(screen.RowCount == chaos && screen.RowCount < 40, $"the chaos filter lists {screen.RowCount}, expected {chaos}");
+        Check(screen.BestCards.GetChildCount() == history.Bests().Count(b => b.Mode == PracticeSummary.ChaosMode), "the chaos filter leaves the wrong cards");
+        yield return true;
+        yield return true;
+        Check(screen.RowCount <= 10, $"the chaos filter still lists {screen.RowCount} rows, too many to be a short table");
+        CheckHistoryColumnsAligned(screen, scroll, "a short table");
+    }
+
+    /// <summary>Fills the empty history with 40 entries (12 personal bests across custom configurations, some aborted) and saves it.</summary>
+    private PracticeHistory SeedFullHistory()
+    {
         PracticeHistory history = _main.Services.Recorder.History;
-        Check(history.Entries.Count == 0, $"the S20 history started with {history.Entries.Count} entries");
+        Check(history.Entries.Count == 0, $"the seeded history started with {history.Entries.Count} entries");
         string[] modes = { PracticeSummary.StaticMode, PracticeSummary.MovingMode, PracticeSummary.MovingAnyMode, PracticeSummary.ChaosMode };
         for (int i = 0; i < 40; i++)
         {
@@ -194,49 +427,10 @@ public partial class SmokeTest : Node
                 null));
         }
 
-        Check(_main.Services.HistoryStore.Save(history).Saved, "could not save the S20 history");
-        Check(history.Bests().Count == 12, $"the S20 history has {history.Bests().Count} bests, expected 12");
-        Router.ShowHistory();
-        foreach (bool s in WaitFor<HistoryScreen>())
-        {
-            yield return s;
-        }
+        Check(_main.Services.HistoryStore.Save(history).Saved, "could not save the seeded history");
+        Check(history.Bests().Count == 12, $"the seeded history has {history.Bests().Count} bests, expected 12");
 
-        yield return true;
-        yield return true;
-        HistoryScreen screen = Screen<HistoryScreen>();
-        Check(screen.RowCount == 40, $"the full history lists {screen.RowCount} rows, not 40");
-        Check(screen.BestCards.GetChildCount() == 12, $"the full history shows {screen.BestCards.GetChildCount()} cards, not 12");
-        Check(Mathf.Abs(screen.Column.GetGlobalRect().GetCenter().X - 960f) <= 1f, $"the history column is centred on {screen.Column.GetGlobalRect().GetCenter().X}, not 960");
-        Check(screen.Column.GetGlobalRect().Size.X <= 1380.5f, $"the history column is {screen.Column.GetGlobalRect().Size.X} wide");
-        Rect2 back = screen.BackButton.GetGlobalRect();
-        Check(back.Position.X >= 0f && back.End.X <= 1920f && back.Position.Y >= 0f && back.End.Y <= 1080f, $"Back is off screen: {back}");
-        ScrollContainer? scroll = Controls(screen).OfType<ScrollContainer>().SingleOrDefault();
-        Check(scroll is not null, "the history table has no ScrollContainer");
-        Rect2 table = scroll!.GetGlobalRect();
-        Check(table.Position.X >= 0f && table.End.X <= 1920f && table.Position.Y >= 0f && table.End.Y <= 1080f, $"the table scroller is off screen: {table}");
-        Check(table.End.Y <= back.Position.Y + 0.5f, "the table scroller overlaps Back");
-        foreach (Node card in screen.BestCards.GetChildren())
-        {
-            Rect2 rect = ((Control)card).GetGlobalRect();
-            Check(rect.Position.X >= 0f && rect.End.X <= 1920f && rect.Position.Y >= 0f && rect.End.Y <= 1080f, $"a best card is off screen: {rect}");
-        }
-
-        Check(Labels(screen).Count(l => l.ThemeTypeVariation == NeonTheme.AbortedText) == 5, "the aborted rows do not use AbortedText");
-        CheckHistoryColumnsAligned(screen, scroll, "a scrolling table");
-        Label abortedLabel = Labels(screen).First(l => l.ThemeTypeVariation == NeonTheme.AbortedText);
-        Check(abortedLabel.Text == "Aborted: focus lost" && abortedLabel.GetThemeColor("font_color") == NeonPalette.Miss, "an aborted row is not worded or coloured as a miss");
-        Check(Labels(screen).All(l => !l.HasThemeFontSizeOverride("font_size") && !l.HasThemeColorOverride("font_color")), "a history label carries a raw style override");
-
-        screen.Filter.Select(4);
-        screen.Filter.EmitSignal(OptionButton.SignalName.ItemSelected, 4);
-        int chaos = history.Entries.Count(e => e.Mode == PracticeSummary.ChaosMode);
-        Check(screen.RowCount == chaos && screen.RowCount < 40, $"the chaos filter lists {screen.RowCount}, expected {chaos}");
-        Check(screen.BestCards.GetChildCount() == history.Bests().Count(b => b.Mode == PracticeSummary.ChaosMode), "the chaos filter leaves the wrong cards");
-        yield return true;
-        yield return true;
-        Check(screen.RowCount <= 10, $"the chaos filter still lists {screen.RowCount} rows, too many to be a short table");
-        CheckHistoryColumnsAligned(screen, scroll, "a short table");
+        return history;
     }
 
     /// <summary>Every header caption is centred over the matching cell of the first row, whether or not the rows scroll.</summary>
@@ -280,18 +474,56 @@ public partial class SmokeTest : Node
     /// <summary>Settings layout: the label/control seam and the form sit on x = 960, nothing visible leaves 0-1080 vertically, and the section headings read in order.</summary>
     private void CheckSettingsLayout(SettingsScreen settings)
     {
-        Check(Mathf.Abs(settings.Seam - 960f) <= 1f, $"the settings seam is at x = {settings.Seam}, not 960");
-        float formCentre = settings.Form.GetGlobalRect().GetCenter().X;
-        Check(Mathf.Abs(formCentre - 960f) <= 1f, $"the settings form is centred on x = {formCentre}, not 960");
-        foreach (Control control in Controls(settings).Where(c => c.IsVisibleInTree()))
-        {
-            Rect2 rect = control.GetGlobalRect();
-            Check(rect.Position.Y >= -0.5f && rect.End.Y <= 1080.5f, $"settings control {control.GetType().Name} spans y {rect.Position.Y}-{rect.End.Y}, outside 0-1080");
-        }
+        Check(Mathf.Abs(settings.Seam - 960f) <= 1f, $"Settings: the seam is at x = {settings.Seam}, not 960");
+        CheckCentred("Settings", settings.Form);
+        CheckOnScreen("Settings", settings);
 
         string[] headings = Labels(settings).Where(l => l.ThemeTypeVariation == NeonTheme.SectionLabel).Select(l => l.Text).ToArray();
         Check(headings.SequenceEqual(new[] { "PRACTICE", "MOUSE & CURSOR", "DISPLAY & SOUND", "DATA" }), $"settings headings are [{string.Join(", ", headings)}]");
         Check(Labels(settings).All(l => !l.HasThemeFontSizeOverride("font_size") && !l.HasThemeColorOverride("font_color")), "a settings label carries a raw style override");
+    }
+
+    /// <summary>The control's centre X (and Y when given) is on the target within 1 logical unit; the failure names the screen, the control path and its rect.</summary>
+    private static void CheckCentred(string screen, Control control, float x = 960f, float? y = null)
+    {
+        Vector2 centre = control.GetGlobalRect().GetCenter();
+        Check(Mathf.Abs(centre.X - x) <= 1f && (y is null || Mathf.Abs(centre.Y - y.Value) <= 1f),
+            $"{screen}: {control.GetPath()} is centred on {centre}, not ({x}, {(y?.ToString(CultureInfo.InvariantCulture) ?? "any")}); rect {control.GetGlobalRect()}");
+    }
+
+    /// <summary>Every visible Control under root lies inside 0-1920 x 0-1080. Descendants of a ScrollContainer are exempt; the container itself is checked.</summary>
+    private static void CheckOnScreen(string screen, Node root)
+    {
+        foreach (Control control in Controls(root).Where(c => c.IsVisibleInTree()))
+        {
+            bool scrolled = false;
+            for (Node? parent = control.GetParent(); parent is not null && parent != root.GetParent(); parent = parent.GetParent())
+            {
+                if (parent is ScrollContainer)
+                {
+                    scrolled = true;
+                    break;
+                }
+            }
+
+            Rect2 rect = control.GetGlobalRect();
+            Check(scrolled || (rect.Position.X >= -0.5f && rect.End.X <= 1920.5f && rect.Position.Y >= -0.5f && rect.End.Y <= 1080.5f),
+                $"{screen}: {control.GetPath()} is off screen; rect {rect}");
+        }
+    }
+
+    /// <summary>Every item of the option button fits unclipped: its unwrapped width in the button's font, plus the content margins and the arrow, is at most the button width.</summary>
+    private static void CheckOptionItemsFit(string screen, OptionButton button)
+    {
+        Font font = button.GetThemeFont("font");
+        int size = button.GetThemeFontSize("font_size");
+        StyleBox box = button.GetThemeStylebox("normal");
+        float chrome = box.GetContentMargin(Side.Left) + box.GetContentMargin(Side.Right) + button.GetThemeIcon("arrow").GetWidth();
+        for (int i = 0; i < button.ItemCount; i++)
+        {
+            float need = font.GetStringSize(button.GetItemText(i), HorizontalAlignment.Left, -1, size).X + chrome;
+            Check(need <= button.Size.X + 0.5f, $"{screen}: {button.GetPath()} item '{button.GetItemText(i)}' needs {need}, the button is {button.Size.X} wide");
+        }
     }
 
     private static IEnumerable<Control> Controls(Node node)
@@ -397,7 +629,7 @@ public partial class SmokeTest : Node
         Check(!title.HasThemeColorOverride("font_color") && !glowTitle!.HasThemeColorOverride("font_color"), "a title label carries a font colour override");
         Check(title.GetThemeConstant("shadow_outline_size") == 0 && title.GetThemeColor("font_shadow_color").A == 0f, "the gradient title label has a shadow or outline of its own");
         Check(menu.StartButton.ThemeTypeVariation == NeonTheme.PrimaryButton, "the Start button is not the PrimaryButton variation");
-        Check(Mathf.Abs(menu.Content.GetGlobalRect().GetCenter().X - 960f) <= 1f, $"the menu column is centred on {menu.Content.GetGlobalRect().GetCenter().X}, not 960");
+        CheckCentred("Menu", menu.Content);
 
         string longMessage = new('m', 300);
         Router.ShowMenu(longMessage);
@@ -409,10 +641,10 @@ public partial class SmokeTest : Node
         MainMenu withMessage = Screen<MainMenu>();
         Check(withMessage.Message == longMessage && withMessage.MessageLabel is not null, "the long message menu did not appear");
         Rect2 box = withMessage.MessageLabel!.GetGlobalRect();
-        Check(box.Position.X >= 0 && box.Position.Y >= 0 && box.End.X <= 1920 && box.End.Y <= 1080, $"the long message is off screen: {box}");
+        CheckOnScreen("Menu", withMessage);
         Check(box.Size.X <= 900.5f, $"the long message is {box.Size.X} wide, over 900");
-        Check(Mathf.Abs(box.GetCenter().X - 960f) <= 1f, $"the long message is centred on {box.GetCenter().X}, not 960");
-        Check(Mathf.Abs(withMessage.Content.GetGlobalRect().GetCenter().X - 960f) <= 1f, "the menu column is off centre with a long message");
+        CheckCentred("Menu", withMessage.MessageLabel);
+        CheckCentred("Menu", withMessage.Content);
 
         foreach (bool s in PracticeStripChecks())
         {
@@ -477,9 +709,8 @@ public partial class SmokeTest : Node
 
     private static void ResultsPanelChecks(ResultsScreen results)
     {
-        Rect2 panel = results.Panel.GetGlobalRect();
-        Check(Mathf.Abs(panel.GetCenter().X - 960f) <= 1f, $"the results panel is centred on {panel.GetCenter().X}, not 960");
-        Check(panel.Position.X >= 0 && panel.Position.Y >= 0 && panel.End.X <= 1920 && panel.End.Y <= 1080, $"the results panel leaves the screen: {panel}");
+        CheckCentred("Results", results.Panel);
+        CheckOnScreen("Results", results);
         Label? score = Labels(results).FirstOrDefault(l => l.ThemeTypeVariation == NeonTheme.ScoreLabel);
         Check(score is not null && score.Text == DisplayFormat.Score(results.Model.Result.Score), $"the score label reads '{score?.Text}'");
         Label? badge = Labels(results).FirstOrDefault(l => l.ThemeTypeVariation == NeonTheme.BadgeLabel);
@@ -556,8 +787,7 @@ public partial class SmokeTest : Node
         PracticeScreen practice = Screen<PracticeScreen>();
         Hud hud = practice.Hud;
         Check(practice.LastSnapshot?.State == SessionStates.Countdown, "the practice screen is not counting down");
-        Vector2 countdown = Ui.Centre(hud.CountdownLabel);
-        Check(Mathf.Abs(countdown.X - 960f) <= 1f && Mathf.Abs(countdown.Y - 540f) <= 1f, $"the countdown is centred on {countdown}, not (960, 540)");
+        CheckCentred("Countdown", hud.CountdownLabel, 960f, 540f);
         Label? ready = LabelWithText(hud, "GET READY");
         Check(ready is not null && ready.IsVisibleInTree(), "GET READY is not visible during the countdown");
         Check(LabelWithText(hud, "Moving: any direction · r=64, 3.00 s") is not null, "the strip does not show the configuration");
@@ -568,7 +798,7 @@ public partial class SmokeTest : Node
         }
 
         Check(hud.Timer.IsVisibleInTree() && !hud.CountdownLabel.IsVisibleInTree() && !ready!.IsVisibleInTree(), "the countdown is still shown while running");
-        Check(Mathf.Abs(Ui.Centre(hud.Timer).X - 960f) <= 1f, $"the timer is centred on {Ui.Centre(hud.Timer).X}, not 960");
+        CheckCentred("Round", hud.Timer);
         Check(Mathf.Abs(hud.Strip.GetGlobalRect().Size.Y - ArenaLayout.HudHeight) <= 0.5f, $"the strip is {hud.Strip.GetGlobalRect().Size.Y} high, not {ArenaLayout.HudHeight}");
         PublicRulesetDto rules = RulesetCatalog.Describe(request)!;
         double fraction = HudStats.From(practice.LastSnapshot!, rules).RemainingFraction;
@@ -602,11 +832,8 @@ public partial class SmokeTest : Node
         Rect2 left = probe.Left.GetGlobalRect();
         Rect2 stats = probe.Stats.GetGlobalRect();
         Check(!left.Intersects(timer) && !stats.Intersects(timer), $"the strip groups overlap the timer: left {left}, stats {stats}, timer {timer}");
-        Check(Mathf.Abs(Ui.Centre(probe.Timer).X - 960f) <= 1f, $"the timer moved to {Ui.Centre(probe.Timer).X} with long strip text");
-        foreach (Rect2 box in new[] { left, stats, timer })
-        {
-            Check(box.Position.X >= -0.5f && box.End.X <= 1920.5f, $"a strip group leaves the screen: {box}");
-        }
+        CheckCentred("Round (long strip text)", probe.Timer);
+        CheckOnScreen("Round (long strip text)", probe);
 
         layer.QueueFree();
 
