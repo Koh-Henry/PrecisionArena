@@ -23,7 +23,7 @@ Record the hardware for every run. A row the available hardware can't exercise i
 | P1 | Play Static Click from menu to results | Countdown 3-2-1 with ticks and a "go" tone; target visible; hit and miss feedback and sounds; results show score, accuracy and acquisition | pass |
 | P2 | Play Moving Click from menu to results | Target moves smoothly and reflects at the walls; it never leaves the arena | pass |
 | P3 | Hold the left button down | One shot per press; holding does not autofire | pass |
-| P4 | Click the HUD band and outside the arena | No shot, no feedback ring | pass |
+| P4 | Move the cursor into the HUD band and click | No shot, no feedback ring | pass |
 | P5 | Press R during countdown and during a round | A new countdown starts; no results screen | pass |
 | P6 | Press Escape during a round | Back to the menu; History lists the round as aborted (left for the menu) | pass |
 | P7 | Retry from results, and Menu → Start | The initiating click is never a shot | pass |

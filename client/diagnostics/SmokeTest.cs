@@ -131,6 +131,11 @@ public partial class SmokeTest : Node
         {
             yield return step;
         }
+
+        foreach (bool step in PracticePointerScenario())
+        {
+            yield return step;
+        }
     }
 
     private IEnumerable<bool> OpenSettings()
@@ -159,6 +164,104 @@ public partial class SmokeTest : Node
     }
 
     private static Label? LabelWithText(Node node, string text) => Labels(node).FirstOrDefault(l => l.Text == text);
+
+    /// <summary>S18: the practice pointer captures the mouse for the countdown and round, scales motion by the sensitivity, keeps a trail, and frees the mouse on every exit path.</summary>
+    private IEnumerable<bool> PracticePointerScenario()
+    {
+        _scenario = "S18";
+        Launch();
+        foreach (bool s in WaitFor<MainMenu>())
+        {
+            yield return s;
+        }
+
+        Check(_main.Services.UpdateSettings(_main.Services.Settings with { SensitivityHundredths = 150, CursorTrail = true }) is null, "could not save the S18 settings");
+        foreach (string exit in new[] { "results", "escape", "restart", "focus", "resize" })
+        {
+            Click(Ui.Centre(Screen<MainMenu>().StartButton));
+            foreach (bool s in WaitFor<PracticeScreen>())
+            {
+                yield return s;
+            }
+
+            yield return true;
+            PracticeScreen practice = Screen<PracticeScreen>();
+            PracticePointer pointer = practice.Pointer;
+            Check(pointer.Captured && pointer.RequestedMode == Input.MouseModeEnum.Captured, $"{exit}: the countdown did not capture the mouse");
+            foreach (bool s in AdvanceUntil(() => practice.LastSnapshot?.State == SessionStates.Running, "running"))
+            {
+                yield return s;
+            }
+
+            Check(pointer.Captured && pointer.RequestedMode == Input.MouseModeEnum.Captured, $"{exit}: the mouse is not captured while running");
+            pointer.Place(new Vector2(500, 500));
+            Motion(20, 0);
+            Check(Mathf.IsEqualApprox(pointer.Position.X, 530f) && Mathf.IsEqualApprox(pointer.Position.Y, 500f), $"{exit}: sensitivity 150 moved (20, 0) to {pointer.Position}");
+            Check(pointer.TrailCount > 0, $"{exit}: no trail after motion");
+
+            // Headless Godot may not report the mode it was given, so release is asserted on the pointer's own state,
+            // recorded at the moment it leaves the tree (not just on Input.MouseMode).
+            bool? freed = null;
+            Input.MouseModeEnum? modeAtExit = null;
+            pointer.TreeExited += () =>
+            {
+                freed = !pointer.Captured;
+                modeAtExit = pointer.RequestedMode;
+            };
+            switch (exit)
+            {
+                case "results":
+                    foreach (bool s in AdvanceUntil(() => Router.Current is ResultsScreen, "results"))
+                    {
+                        yield return s;
+                    }
+
+                    break;
+                case "escape":
+                    Key(Godot.Key.Escape);
+                    break;
+                case "restart":
+                    Key(Godot.Key.R);
+                    yield return true;
+                    Check(pointer.Captured, "restart released the mouse");
+                    foreach (bool s in AdvanceUntil(() => practice.LastSnapshot?.State == SessionStates.Running, "running after restart"))
+                    {
+                        yield return s;
+                    }
+
+                    Key(Godot.Key.Escape);
+                    break;
+                case "focus":
+                    practice.OnFocusLost();
+                    Check(!pointer.Captured && pointer.RequestedMode == Input.MouseModeEnum.Visible, "focus loss did not free the mouse");
+                    break;
+                default:
+                    GetTree().Root.EmitSignal(Window.SignalName.SizeChanged);
+                    Check(!pointer.Captured && pointer.RequestedMode == Input.MouseModeEnum.Visible, "a resize did not free the mouse");
+                    break;
+            }
+
+            for (int i = 0; i < 10 && IsInstanceValid(practice) && practice.IsInsideTree(); i++)
+            {
+                yield return true;
+            }
+
+            yield return true;
+            Check(freed == true && modeAtExit == Input.MouseModeEnum.Visible, $"leaving by {exit}: freed={freed?.ToString() ?? "never left"}, mode at exit={modeAtExit?.ToString() ?? "never left"}");
+            Check(Input.MouseMode == Input.MouseModeEnum.Visible, $"after leaving by {exit} the mouse mode is {Input.MouseMode}");
+            if (Router.Current is ResultsScreen results)
+            {
+                Click(Ui.Centre(results.MenuButton));
+            }
+
+            foreach (bool s in WaitFor<MainMenu>())
+            {
+                yield return s;
+            }
+        }
+
+        Check(_main.Services.UpdateSettings(_main.Services.Settings with { SensitivityHundredths = 100, CursorTrail = false }) is null, "could not restore the settings");
+    }
 
     /// <summary>S17: the regrouped Settings screen: section order, sensitivity box, cursor options applied on leaving, the Chaos note, mouse restored on every exit path, image import messages, and a hand-edited settings.cfg.</summary>
     private IEnumerable<bool> SettingsScreenScenario()
@@ -484,7 +587,8 @@ public partial class SmokeTest : Node
 
         PracticeScreen practice = Screen<PracticeScreen>();
         VisibleTargetDto target = practice.LastSnapshot!.Targets.Single();
-        Click(new Vector2(target.Cx / ArenaLayout.SubunitsPerUnit, target.Cy / ArenaLayout.SubunitsPerUnit));
+        Aim(practice, target.Cx / ArenaLayout.SubunitsPerUnit, target.Cy / ArenaLayout.SubunitsPerUnit);
+        Click(new Vector2(960, 540));
         yield return true;
         foreach (bool s in AdvanceUntil(() => practice.LastSnapshot!.Targets.Count == 1, "the next target"))
         {
@@ -492,8 +596,10 @@ public partial class SmokeTest : Node
         }
 
         VisibleTargetDto next = practice.LastSnapshot!.Targets.Single();
-        Click(new Vector2(500, 40));
-        Click(new Vector2(next.Cx > 245_760 ? 20 : 1_900, next.Cy > 145_920 ? 120 : 1_060));
+        Aim(practice, 500, 40);
+        Click(new Vector2(960, 540));
+        Aim(practice, next.Cx > 245_760 ? 20 : 1_900, next.Cy > 145_920 ? 120 : 1_060);
+        Click(new Vector2(960, 540));
         yield return true;
         foreach (bool s in AdvanceUntil(() => Router.Current is ResultsScreen, "results"))
         {
@@ -635,7 +741,8 @@ public partial class SmokeTest : Node
 
         _scenario = "S1";
         VisibleTargetDto target = practice.LastSnapshot!.Targets.Single();
-        Click(new Vector2(target.Cx / ArenaLayout.SubunitsPerUnit, target.Cy / ArenaLayout.SubunitsPerUnit));
+        Aim(practice, target.Cx / ArenaLayout.SubunitsPerUnit, target.Cy / ArenaLayout.SubunitsPerUnit);
+        Click(new Vector2(960, 540));
         yield return true;
         Check(practice.LastOutcome?.Status == ShotStatuses.Hit, $"centre click was {practice.LastOutcome?.Status ?? "unresolved"}");
         Check(practice.Hud.ScoreText == "Score 100", $"HUD shows '{practice.Hud.ScoreText}'");
@@ -831,26 +938,39 @@ public partial class SmokeTest : Node
                 yield return s;
             }
 
-            InputRouter input = Screen<PracticeScreen>().Router;
+            PracticeScreen screen = Screen<PracticeScreen>();
+            InputRouter input = screen.Router;
+            PracticePointer pointer = screen.Pointer;
             float scale = Math.Min(size.X / 1920f, size.Y / 1080f);
             var offset = new Vector2((size.X - (1920 * scale)) / 2, (size.Y - (1080 * scale)) / 2);
             foreach (Vector2 logical in new[] { new Vector2(0.5f, 96.5f), new Vector2(1919.5f, 1079.5f), new Vector2(960.25f, 540.75f) })
             {
+                // What the OS pointer reads as in viewport coordinates: the stretch maps window pixels back to the logical canvas.
+                pointer.StartFromViewport(root.GetFinalTransform().AffineInverse() * (offset + (logical * scale)));
+                Check(Math.Abs(pointer.Position.X - logical.X) <= 1 / 256f && Math.Abs(pointer.Position.Y - logical.Y) <= 1 / 256f, $"{size}: viewport point for {logical} started the cursor at {pointer.Position}");
+            }
+
+            // The same device motion moves the cursor the same distance whatever the window size (sensitivity 1.00).
+            var from = new Vector2(960.25f, 540.75f);
+            pointer.Place(from);
+            Motion(100, 50);
+            Check(pointer.Position.IsEqualApprox(from + new Vector2(100, 50)), $"{size}: motion (100, 50) moved the cursor to {pointer.Position}");
+            foreach (Vector2 logical in new[] { new Vector2(0.5f, 96.5f), new Vector2(1919.5f, 1079.5f), from })
+            {
                 int before = input.Submitted;
-                ClickWindow(offset + (logical * scale));
-                Check(input.Submitted == before + 1, $"{size}: click at logical {logical} was not submitted");
+                pointer.Place(logical);
+                Click(new Vector2(960, 540));
+                Check(input.Submitted == before + 1, $"{size}: a shot with the cursor at {logical} was not submitted");
                 ShotRequest request = input.LastRequest!;
                 Check(Math.Abs(request.X - (logical.X * 256)) <= 1 && Math.Abs(request.Y - (logical.Y * 256)) <= 1, $"{size}: logical {logical} became ({request.X}, {request.Y})");
             }
 
             int ignored = input.IgnoredOutsideArena;
-            ClickWindow(offset + (new Vector2(500, 40) * scale));
-            Check(input.IgnoredOutsideArena == ignored + 1, $"{size}: a HUD-band click was not ignored");
-            if (offset.X >= 2)
-            {
-                ClickWindow(new Vector2(offset.X / 2, size.Y / 2f));
-                Check(input.IgnoredOutsideArena == ignored + 2, $"{size}: a letterbox click was not ignored");
-            }
+            pointer.Place(new Vector2(500, 40));
+            Click(new Vector2(960, 540));
+            Check(input.IgnoredOutsideArena == ignored + 1, $"{size}: a HUD-band placement was not ignored");
+            Motion(-1_000_000, 0);
+            Check(pointer.Position.X == 0, $"{size}: moving far left left X at {pointer.Position.X}, so the letterbox is reachable");
 
             Key(Godot.Key.Escape);
             foreach (bool s in WaitFor<MainMenu>())
@@ -972,6 +1092,12 @@ public partial class SmokeTest : Node
         GetViewport().PushInput(new InputEventMouseButton { ButtonIndex = MouseButton.Left, Pressed = true, Position = viewportPosition, GlobalPosition = viewportPosition }, true);
         GetViewport().PushInput(new InputEventMouseButton { ButtonIndex = MouseButton.Left, Pressed = false, Position = viewportPosition, GlobalPosition = viewportPosition }, true);
     }
+
+    /// <summary>Puts the drawn cursor at a point in arena units; the click that follows only pulls the trigger.</summary>
+    private static void Aim(PracticeScreen practice, float x, float y) => practice.Pointer.Place(new Vector2(x, y));
+
+    private void Motion(float dx, float dy) =>
+        GetViewport().PushInput(new InputEventMouseMotion { ScreenRelative = new Vector2(dx, dy), Relative = new Vector2(dx, dy) }, true);
 
     private void Key(Key key)
     {

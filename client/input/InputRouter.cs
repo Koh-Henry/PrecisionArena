@@ -5,13 +5,14 @@ using PrecisionArena.Protocol;
 
 namespace PrecisionArena.Client;
 
-/// <summary>Turns left-button presses during Running into shot requests. Reads the session clock first; does no I/O.</summary>
+/// <summary>Turns left-button presses during Running into shot requests at the drawn cursor. Reads the session clock first; does no I/O.</summary>
 public partial class InputRouter : Node
 {
     private readonly ShotRequestFactory _factory = new();
     private ISessionClient _session = null!;
     private ISessionClock _clock = null!;
     private ArenaView _arena = null!;
+    private PracticePointer _pointer = null!;
     private Func<SessionSnapshot?> _presented = null!;
     private RoundDiagnostics? _diagnostics;
 
@@ -21,11 +22,12 @@ public partial class InputRouter : Node
 
     public ShotRequest? LastRequest { get; private set; }
 
-    public void Init(ISessionClient session, ISessionClock clock, ArenaView arena, Func<SessionSnapshot?> presented, RoundDiagnostics? diagnostics = null)
+    public void Init(ISessionClient session, ISessionClock clock, ArenaView arena, PracticePointer pointer, Func<SessionSnapshot?> presented, RoundDiagnostics? diagnostics = null)
     {
         _session = session;
         _clock = clock;
         _arena = arena;
+        _pointer = pointer;
         _presented = presented;
         _diagnostics = diagnostics;
     }
@@ -55,7 +57,7 @@ public partial class InputRouter : Node
             _factory.Reset(presented.RoundId);
         }
 
-        if (!CoordinateMapper.TryMap(_arena, button, out int x, out int y))
+        if (!ArenaQuantizer.TryQuantize(_pointer.Position.X, _pointer.Position.Y, out int x, out int y))
         {
             IgnoredOutsideArena++;
             _diagnostics?.OnRouted(insideArena: false);

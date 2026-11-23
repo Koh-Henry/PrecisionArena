@@ -25,6 +25,8 @@ public partial class PracticeScreen : Node
 
     public InputRouter Router { get; private set; } = null!;
 
+    public PracticePointer Pointer { get; private set; } = null!;
+
     public Hud Hud { get; private set; } = null!;
 
     public SessionSnapshot? LastSnapshot { get; private set; }
@@ -65,20 +67,20 @@ public partial class PracticeScreen : Node
         var controller = new SessionController();
         controller.Init(Session, _diagnostics);
         AddChild(controller);
+        InputEvidenceTap? tap = _diagnostics is { Level: DiagnosticsLevel.Samples } samples ? new InputEvidenceTap(samples, () => LastSnapshot) : null;
+        var pointerLayer = new CanvasLayer { Layer = 2 };
+        AddChild(pointerLayer);
+        Pointer = new PracticePointer();
+        Pointer.Init(_services.Settings, _services.Clock, _arena, tap);
+        pointerLayer.AddChild(Pointer);
         Router = new InputRouter();
-        Router.Init(Session, _services.Clock, _arena, () => LastSnapshot, _diagnostics);
+        Router.Init(Session, _services.Clock, _arena, Pointer, () => LastSnapshot, _diagnostics);
         AddChild(Router);
         if (_diagnostics is not null)
         {
             var frames = new FrameProbe();
             frames.Init(_diagnostics, _services.Clock);
             AddChild(frames);
-            if (_diagnostics.Level == DiagnosticsLevel.Samples)
-            {
-                var tap = new InputEvidenceTap();
-                tap.Init(_diagnostics, _services.Clock, _arena, () => LastSnapshot);
-                AddChild(tap);
-            }
         }
 
         GetTree().Root.SizeChanged += OnSizeChanged;
@@ -88,11 +90,16 @@ public partial class PracticeScreen : Node
     public override void _ExitTree()
     {
         GetTree().Root.SizeChanged -= OnSizeChanged;
+        Pointer.Release();
         RestoreAccumulation();
     }
 
     /// <summary>Called by Main on application or window focus loss.</summary>
-    public void OnFocusLost() => Interrupt(StopReason.FocusLoss);
+    public void OnFocusLost()
+    {
+        Pointer.Release();
+        Interrupt(StopReason.FocusLoss);
+    }
 
     public override void _UnhandledInput(InputEvent @event)
     {
@@ -126,7 +133,11 @@ public partial class PracticeScreen : Node
         Session.Start(_request);
     }
 
-    private void OnSizeChanged() => Interrupt(StopReason.DisplayChange);
+    private void OnSizeChanged()
+    {
+        Pointer.Release();
+        Interrupt(StopReason.DisplayChange);
+    }
 
     /// <summary>Focus loss or a display change: a running round goes to results; a countdown has no result, so return to the menu.</summary>
     private void Interrupt(StopReason reason)

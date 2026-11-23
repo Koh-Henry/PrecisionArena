@@ -109,8 +109,13 @@ public partial class Main : Node
         {
             (Router?.Current as PracticeScreen)?.OnFocusLost();
         }
+        else if (what == NotificationWMCloseRequest)
+        {
+            Input.MouseMode = Input.MouseModeEnum.Visible;
+        }
         else if (what == NotificationPredelete)
         {
+            Input.MouseMode = Input.MouseModeEnum.Visible;
             Services?.Protection.Dispose();
         }
     }
