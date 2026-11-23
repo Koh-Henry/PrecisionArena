@@ -370,7 +370,7 @@ public partial class SmokeTest : Node
         Check(screen.Column.GetGlobalRect().Size.X <= 1380.5f, $"the history column is {screen.Column.GetGlobalRect().Size.X} wide");
         CheckOnScreen("History", screen);
         Rect2 back = screen.BackButton.GetGlobalRect();
-        ScrollContainer? scroll = Controls(screen).OfType<ScrollContainer>().SingleOrDefault();
+        ScrollContainer? scroll = Controls(screen).OfType<ScrollContainer>().SingleOrDefault(c => c != screen.BestScroll);
         Check(scroll is not null, "the history table has no ScrollContainer");
         Rect2 table = scroll!.GetGlobalRect();
         Check(table.End.Y <= back.Position.Y + 0.5f, "the table scroller overlaps Back");
@@ -389,6 +389,67 @@ public partial class SmokeTest : Node
         yield return true;
         Check(screen.RowCount <= 10, $"the chaos filter still lists {screen.RowCount} rows, too many to be a short table");
         CheckHistoryColumnsAligned(screen, scroll, "a short table");
+
+        // 30 personal bests: the cards scroll in a capped box, so the column still fits and Back stays on screen.
+        AddMoreBests(history, 12, 30);
+        Router.ShowMenu();
+        foreach (bool s in WaitFor<MainMenu>())
+        {
+            yield return s;
+        }
+
+        Router.ShowHistory();
+        foreach (bool s in WaitFor<HistoryScreen>())
+        {
+            yield return s;
+        }
+
+        yield return true;
+        yield return true;
+        HistoryScreen many = Screen<HistoryScreen>();
+        Check(many.BestCards.GetChildCount() == 30, $"the history shows {many.BestCards.GetChildCount()} cards, not 30");
+        CheckCentred("History (30 bests)", many.Column);
+        CheckOnScreen("History (30 bests)", many);
+        Rect2 manyBack = many.BackButton.GetGlobalRect();
+        Check(manyBack.Position.Y >= 0f && manyBack.End.Y <= 1080f, $"with 30 personal bests Back is at {manyBack}, off the 1080 high screen");
+        ScrollContainer? cardScroll = many.BestScroll;
+        Check(cardScroll is not null, "the personal-best cards are not inside a ScrollContainer");
+        Rect2 cardBox = cardScroll!.GetGlobalRect();
+        Check(cardBox.Position.Y >= 0f && cardBox.End.Y <= 1080f && cardBox.Size.Y <= 280f, $"the cards' scroller is {cardBox}, not a capped box on screen");
+        CheckCentred("History (card scroller)", cardScroll);
+    }
+
+    /// <summary>Adds one entry for each configuration from <paramref name="first"/> up to (not including) <paramref name="last"/>, so the history holds that many personal bests.</summary>
+    private void AddMoreBests(PracticeHistory history, int first, int last)
+    {
+        for (int i = first; i < last; i++)
+        {
+            history.Add(new PracticeSummary(
+                2000 + i,
+                new DateTimeOffset(2026, 11, 21, 9, 0, 0, TimeSpan.Zero).AddMinutes(i).UtcDateTime.ToString("O", CultureInfo.InvariantCulture),
+                "LocalPractice",
+                PracticeSummary.Completed,
+                null,
+                null,
+                PayloadLimits.CustomPracticeRulesetId,
+                PracticeSummary.StaticMode,
+                "custom-" + i,
+                1,
+                1,
+                "mouse",
+                20 + i,
+                60 + (20 * i),
+                10 + i,
+                1,
+                0,
+                0,
+                (10 + i) * 100,
+                8000,
+                null,
+                null));
+        }
+
+        Check(history.Bests().Count == last, $"the history has {history.Bests().Count} bests, expected {last}");
     }
 
     /// <summary>Fills the empty history with 40 entries (12 personal bests across custom configurations, some aborted) and saves it.</summary>

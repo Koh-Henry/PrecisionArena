@@ -11,6 +11,7 @@ public partial class HistoryScreen : Control
     private const int ColumnWidth = 1380;
     private const int TableHeight = 300;
     private const int RowInset = 24;
+    private const int CardsMaxHeight = 200;
     private static readonly string[] Headings = { "WHEN", "MODE", "RESULT", "SCORE", "ACCURACY", "HIT / MISS" };
     private static readonly float[] Ratios = { 1.5f, 1.6f, 1.4f, 1f, 1f, 1f };
 
@@ -23,6 +24,9 @@ public partial class HistoryScreen : Control
 
     /// <summary>The personal-best cards; they wrap onto further lines when there are many.</summary>
     public Container BestCards { get; private set; } = null!;
+
+    /// <summary>The box that holds <see cref="BestCards"/>; it grows with the cards up to a cap, then scrolls.</summary>
+    public ScrollContainer BestScroll { get; private set; } = null!;
 
     /// <summary>How many rounds the table lists under the current filter.</summary>
     public int RowCount { get; private set; }
@@ -72,8 +76,13 @@ public partial class HistoryScreen : Control
         var cards = new HFlowContainer { Alignment = FlowContainer.AlignmentMode.Center };
         cards.AddThemeConstantOverride("h_separation", 14);
         cards.AddThemeConstantOverride("v_separation", 10);
-        column.AddChild(cards);
+        var cardScroll = new ScrollContainer { HorizontalScrollMode = ScrollContainer.ScrollMode.Disabled };
+        cardScroll.AddChild(cards);
+        cards.SizeFlagsHorizontal = SizeFlags.ExpandFill;
+        cards.MinimumSizeChanged += () => cardScroll.CustomMinimumSize = new Vector2(0, Mathf.Min(cards.GetCombinedMinimumSize().Y, CardsMaxHeight));
+        column.AddChild(cardScroll);
         BestCards = cards;
+        BestScroll = cardScroll;
 
         var table = new VBoxContainer();
         table.AddThemeConstantOverride("separation", 0);
