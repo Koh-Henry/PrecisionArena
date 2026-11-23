@@ -7,8 +7,9 @@ namespace PrecisionArena.Client;
 public partial class CursorPreview : Control
 {
     private const float DrawScale = 0.75f;
-    private static readonly Color Background = new(0.10f, 0.11f, 0.14f);
-    private static readonly Color TargetFill = new(0.95f, 0.55f, 0.20f);
+    private static readonly Color Background = new("0B0013");
+    private static readonly Color BorderColour = new(NeonPalette.Magenta, 0.5f);
+    private static readonly Color TargetFill = NeonPalette.Target;
     private readonly CursorTrail _trail = new();
     private ICursorLook _look = CursorLooks.Resolve(CursorLooks.DefaultId);
     private int _size = PracticeSettings.DefaultCursorSize;
@@ -17,7 +18,7 @@ public partial class CursorPreview : Control
 
     public CursorPreview()
     {
-        CustomMinimumSize = new Vector2(260, 90);
+        CustomMinimumSize = new Vector2(250, 64);
         MouseFilter = MouseFilterEnum.Stop;
         _position = CustomMinimumSize / 2f;
     }
@@ -94,6 +95,7 @@ public partial class CursorPreview : Control
     public override void _Draw()
     {
         DrawRect(new Rect2(Vector2.Zero, Size), Background);
+        DrawRect(new Rect2(Vector2.One, Size - (Vector2.One * 2f)), BorderColour, filled: false, width: 2f);
         Vector2 centre = Size / 2f;
         DrawCircle(centre, 22f, TargetFill);
         DrawArc(centre, 22f, 0f, Mathf.Tau, 48, Colors.White, 2f);

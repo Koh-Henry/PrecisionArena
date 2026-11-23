@@ -168,6 +168,39 @@ public partial class SmokeTest : Node
         }
     }
 
+    /// <summary>Settings layout: the label/control seam and the form sit on x = 960, nothing visible leaves 0-1080 vertically, and the section headings read in order.</summary>
+    private void CheckSettingsLayout(SettingsScreen settings)
+    {
+        Check(Mathf.Abs(settings.Seam - 960f) <= 1f, $"the settings seam is at x = {settings.Seam}, not 960");
+        float formCentre = settings.Form.GetGlobalRect().GetCenter().X;
+        Check(Mathf.Abs(formCentre - 960f) <= 1f, $"the settings form is centred on x = {formCentre}, not 960");
+        foreach (Control control in Controls(settings).Where(c => c.IsVisibleInTree()))
+        {
+            Rect2 rect = control.GetGlobalRect();
+            Check(rect.Position.Y >= -0.5f && rect.End.Y <= 1080.5f, $"settings control {control.GetType().Name} spans y {rect.Position.Y}-{rect.End.Y}, outside 0-1080");
+        }
+
+        string[] headings = Labels(settings).Where(l => l.ThemeTypeVariation == NeonTheme.SectionLabel).Select(l => l.Text).ToArray();
+        Check(headings.SequenceEqual(new[] { "PRACTICE", "MOUSE & CURSOR", "DISPLAY & SOUND", "DATA" }), $"settings headings are [{string.Join(", ", headings)}]");
+        Check(Labels(settings).All(l => !l.HasThemeFontSizeOverride("font_size") && !l.HasThemeColorOverride("font_color")), "a settings label carries a raw style override");
+    }
+
+    private static IEnumerable<Control> Controls(Node node)
+    {
+        foreach (Node child in node.GetChildren())
+        {
+            if (child is Control control)
+            {
+                yield return control;
+            }
+
+            foreach (Control nested in Controls(child))
+            {
+                yield return nested;
+            }
+        }
+    }
+
     private static Label? LabelWithText(Node node, string text) => Labels(node).FirstOrDefault(l => l.Text == text);
 
     /// <summary>S19: the Neon theme is applied at the root, resolves the cyan buttons and Exo 2, defines every variation on its documented base, keeps every themed font size at 18 or above, and the backdrop sits first and ignores the mouse.</summary>
@@ -597,6 +630,7 @@ public partial class SmokeTest : Node
         SettingsScreen settings = Screen<SettingsScreen>();
         string[] sections = Labels(settings).Select(l => l.Text).Where(t => t is "PRACTICE" or "MOUSE & CURSOR" or "DISPLAY & SOUND" or "DATA").ToArray();
         Check(sections.SequenceEqual(new[] { "PRACTICE", "MOUSE & CURSOR", "DISPLAY & SOUND", "DATA" }), $"section labels are [{string.Join(", ", sections)}]");
+        CheckSettingsLayout(settings);
         Check(settings.Mode.ItemCount == 4, "the mode dropdown does not list four modes");
         Check(settings.CursorLook.ItemCount == CursorLooks.All.Count, "the look dropdown does not list every look");
         Check(!settings.ChooseImageButton.Visible, "Choose image is visible for a built-in look");
@@ -698,6 +732,13 @@ public partial class SmokeTest : Node
             settings.CursorLook.EmitSignal(OptionButton.SignalName.ItemSelected, (long)custom);
             Check(settings.ChooseImageButton.Visible, "Choose image is hidden for the custom look");
             Check(LabelWithText(settings, "Custom images may look blurry or off at some sizes.") is { Visible: true }, "the custom image note is not shown");
+
+            // Worst case for height: every optional note is showing at once (Chaos note, custom note, import message).
+            settings.Mode.Select((int)PracticeMode.Chaos);
+            settings.Mode.EmitSignal(OptionButton.SignalName.ItemSelected, (long)PracticeMode.Chaos);
+            Check(LabelWithText(settings, "Chaos targets stay until hit") is { Visible: true }, "the Chaos note is hidden for Chaos");
+            yield return true;
+            CheckSettingsLayout(settings);
 
             // A hand-edited settings.cfg: out-of-range or unknown values fall back to defaults and are named.
             string bad = Path.Combine(temp, "bad");
