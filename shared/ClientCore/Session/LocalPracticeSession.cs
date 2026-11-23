@@ -56,7 +56,7 @@ public sealed class LocalPracticeSession : ISessionClient
         _clock = clock;
         _entropy = entropy;
         _limits = limits ?? SessionLimits.Default;
-        _lastSnapshotKey = new SnapshotKey(SessionPhase.Idle, NoRound, 0, 0, 0, 0, -1, 0);
+        _lastSnapshotKey = new SnapshotKey(SessionPhase.Idle, NoRound, 0, 0, 0, 0, -1, 0, 0);
     }
 
     public event Action<SessionSnapshot>? StateChanged;
@@ -428,13 +428,13 @@ public sealed class LocalPracticeSession : ISessionClient
             hits = _hits;
             misses = _misses;
             expired = sim.TargetEvents.Count - _hits - (sim.ActiveTarget is null ? 0 : 1);
-            if (sim.ActiveTarget is { } active)
+            if (sim.ActiveTarget is { } active && sim.ActiveCenter is { } center)
             {
                 target = new VisibleTargetDto
                 {
                     Id = active.Id,
-                    Cx = sim.CenterXOf(active, sim.CurrentTick),
-                    Cy = active.Cy,
+                    Cx = center.X,
+                    Cy = center.Y,
                     Radius = _rules!.TargetRadius * ArenaConstants.SubunitsPerUnit,
                 };
             }
@@ -448,7 +448,7 @@ public sealed class LocalPracticeSession : ISessionClient
             expired = result.Expired;
         }
 
-        var key = new SnapshotKey(Phase, RoundId, tick, hits, misses, expired, target?.Id ?? -1, target?.Cx ?? 0);
+        var key = new SnapshotKey(Phase, RoundId, tick, hits, misses, expired, target?.Id ?? -1, target?.Cx ?? 0, target?.Cy ?? 0);
         if (_lastSnapshotKey == key)
         {
             return;
@@ -563,5 +563,5 @@ public sealed class LocalPracticeSession : ISessionClient
         }
     }
 
-    private readonly record struct SnapshotKey(SessionPhase Phase, long RoundId, int Tick, int Hits, int Misses, int Expired, int TargetId, int TargetCx);
+    private readonly record struct SnapshotKey(SessionPhase Phase, long RoundId, int Tick, int Hits, int Misses, int Expired, int TargetId, int TargetCx, int TargetCy);
 }

@@ -36,6 +36,8 @@ public sealed record PracticeSummary(
     public const string Aborted = "aborted";
     public const string StaticMode = "static";
     public const string MovingMode = "moving";
+    public const string MovingAnyMode = "moving_any";
+    public const string ChaosMode = "chaos";
 
     public static PracticeSummary From(CompletedRound round, DateTimeOffset recordedAt)
     {
@@ -49,7 +51,7 @@ public sealed record PracticeSummary(
             r.AbortReason,
             round.AbortDetail,
             round.RulesetId,
-            round.Rules.Mode == TargetMode.Moving ? MovingMode : StaticMode,
+            PracticeModes.HistoryName(PracticeModes.FromTargetMode(round.Rules.Mode)),
             r.RulesHash,
             r.RulesetVersion,
             r.SimulationVersion,

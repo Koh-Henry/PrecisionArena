@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using PrecisionArena.Protocol;
 using PrecisionArena.Simulation;
 using Xunit;
@@ -36,6 +37,8 @@ public class RulesetCatalogTests
     [Theory]
     [InlineData(PracticeMode.Static, "static_click_v1")]
     [InlineData(PracticeMode.Moving, "moving_click_v1")]
+    [InlineData(PracticeMode.MovingAny, "moving_any_click_v1")]
+    [InlineData(PracticeMode.Chaos, "chaos_click_v1")]
     public void Default_settings_use_the_preset(PracticeMode mode, string id)
     {
         SessionStartRequest request = PracticeRequests.For(mode);
@@ -44,6 +47,67 @@ public class RulesetCatalogTests
         Assert.Null(request.CustomRules);
         Assert.True(RulesetCatalog.TryResolve(request, out Ruleset? rules, out _));
         Assert.Equal(RulesetCatalog.PresetFor(mode), rules);
+    }
+
+    [Fact]
+    public void Preset_ids_and_rules_cover_all_four_modes()
+    {
+        Assert.Equal(Ruleset.MovingAnyClickV1, RulesetCatalog.PresetFor(PracticeMode.MovingAny));
+        Assert.Equal(Ruleset.ChaosClickV1, RulesetCatalog.PresetFor(PracticeMode.Chaos));
+        Assert.Equal("moving_any_click_v1", RulesetCatalog.MovingAnyClickV1Id);
+        Assert.Equal("chaos_click_v1", RulesetCatalog.ChaosClickV1Id);
+        Assert.All(PracticeModes.All, m => Assert.Equal(120, RulesetCatalog.TickRateFor(m)));
+    }
+
+    [Fact]
+    public void Chaos_requests_ignore_lifetime_and_custom_radius_keeps_the_round_length()
+    {
+        Assert.Equal("chaos_click_v1", PracticeRequests.For(PracticeMode.Chaos).RulesetId);
+        Assert.Equal("chaos_click_v1", PracticeRequests.For(PracticeMode.Chaos, 32, 300).RulesetId);
+
+        SessionStartRequest custom = PracticeRequests.For(PracticeMode.Chaos, 40, 300);
+
+        Assert.Equal("custom_practice", custom.RulesetId);
+        Assert.Equal((40, 7200), (custom.CustomRules!.TargetRadius, custom.CustomRules.LifetimeTicks));
+        Assert.True(RulesetCatalog.TryResolve(custom, out Ruleset? rules, out _));
+        Assert.Equal(Ruleset.ChaosClickV1 with { TargetRadius = 40 }, rules);
+    }
+
+    [Fact]
+    public void Custom_chaos_may_not_change_the_lifetime()
+    {
+        SessionStartRequest request = PracticeRequests.For(PracticeMode.Chaos, 40, 300);
+        request = request with { CustomRules = request.CustomRules! with { LifetimeTicks = 120 } };
+
+        Assert.False(RulesetCatalog.TryResolve(request, out _, out SessionError? error));
+        Assert.Equal("invalidRules", error.Code);
+        Assert.Equal("custom chaos practice may change only targetRadius", error.Message);
+    }
+
+    [Fact]
+    public void Custom_moving_any_may_change_the_lifetime()
+    {
+        SessionStartRequest request = PracticeRequests.For(PracticeMode.MovingAny, 32, 300);
+
+        Assert.True(RulesetCatalog.TryResolve(request, out Ruleset? rules, out _));
+        Assert.Equal(Ruleset.MovingAnyClickV1 with { LifetimeTicks = 300 }, rules);
+    }
+
+    [Fact]
+    public void Practice_mode_names_match_the_catalog()
+    {
+        Assert.Equal(new[] { PracticeMode.Static, PracticeMode.Moving, PracticeMode.MovingAny, PracticeMode.Chaos }, PracticeModes.All);
+        Assert.Equal(new[] { "Static Click", "Moving Click (side to side)", "Moving: any direction", "Chaos" }, PracticeModes.All.Select(PracticeModes.MenuName));
+        Assert.Equal(new[] { "Static", "Moving", "Moving: any direction", "Chaos" }, PracticeModes.All.Select(PracticeModes.ShortName));
+        Assert.Equal(new[] { "static", "moving", "moving_any", "chaos" }, PracticeModes.All.Select(PracticeModes.HistoryName));
+        foreach (PracticeMode mode in PracticeModes.All)
+        {
+            Assert.True(PracticeModes.TryParseHistoryName(PracticeModes.HistoryName(mode), out PracticeMode parsed));
+            Assert.Equal(mode, parsed);
+            Assert.Equal(mode, PracticeModes.FromTargetMode((TargetMode)(int)mode));
+        }
+
+        Assert.False(PracticeModes.TryParseHistoryName("zigzag", out _));
     }
 
     [Fact]

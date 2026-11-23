@@ -49,16 +49,21 @@ public static class DisplayFormat
         _ => "an internal error",
     };
 
-    /// <summary>"Static", or "Moving · r=40, 1.50 s" for custom practice.</summary>
+    /// <summary>The mode name, or "Moving · r=40, 1.50 s" (Chaos: "Chaos · r=40, until hit") for custom practice.</summary>
     public static string Configuration(PracticeSummary summary)
     {
         ArgumentNullException.ThrowIfNull(summary);
-        bool moving = summary.Mode == PracticeSummary.MovingMode;
-        string mode = moving ? "Moving" : "Static";
-        int tickRate = RulesetCatalog.TickRateFor(moving ? PracticeMode.Moving : PracticeMode.Static);
-        return summary.RulesetId == PayloadLimits.CustomPracticeRulesetId
-            ? string.Create(CultureInfo.InvariantCulture, $"{mode} · r={summary.TargetRadius}, {Seconds(summary.LifetimeTicks, tickRate)} s")
-            : mode;
+        PracticeModes.TryParseHistoryName(summary.Mode, out PracticeMode practice);
+        string mode = PracticeModes.ShortName(practice);
+        if (summary.RulesetId != PayloadLimits.CustomPracticeRulesetId)
+        {
+            return mode;
+        }
+
+        string lifetime = practice == PracticeMode.Chaos
+            ? "until hit"
+            : string.Create(CultureInfo.InvariantCulture, $"{Seconds(summary.LifetimeTicks, RulesetCatalog.TickRateFor(practice))} s");
+        return string.Create(CultureInfo.InvariantCulture, $"{mode} · r={summary.TargetRadius}, {lifetime}");
     }
 
     /// <summary>One history row, with the recording time shown in <paramref name="zone"/>.</summary>

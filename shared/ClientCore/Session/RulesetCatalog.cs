@@ -4,27 +4,39 @@ using PrecisionArena.Simulation;
 
 namespace PrecisionArena.ClientCore;
 
-public enum PracticeMode { Static = 0, Moving = 1 }
+public enum PracticeMode { Static = 0, Moving = 1, MovingAny = 2, Chaos = 3 }
 
 /// <summary>Maps start requests to rules: the two presets, or custom practice that changes only radius and lifetime.</summary>
 public static class RulesetCatalog
 {
     public const string StaticClickV1Id = "static_click_v1";
     public const string MovingClickV1Id = "moving_click_v1";
+    public const string MovingAnyClickV1Id = "moving_any_click_v1";
+    public const string ChaosClickV1Id = "chaos_click_v1";
     public const string MouseInputCategory = "mouse";
     public const int MinCustomRadius = 16;
     public const int MaxCustomRadius = 64;
     public const int MinCustomLifetimeTicks = 60;
     public const int MaxCustomLifetimeTicks = 360;
 
-    public static Ruleset PresetFor(PracticeMode mode) =>
-        mode == PracticeMode.Moving ? Ruleset.MovingClickV1 : Ruleset.StaticClickV1;
+    public static Ruleset PresetFor(PracticeMode mode) => mode switch
+    {
+        PracticeMode.Moving => Ruleset.MovingClickV1,
+        PracticeMode.MovingAny => Ruleset.MovingAnyClickV1,
+        PracticeMode.Chaos => Ruleset.ChaosClickV1,
+        _ => Ruleset.StaticClickV1,
+    };
 
     /// <summary>Custom practice keeps its preset's tick rate, so this is the rate for every configuration of the mode.</summary>
     public static int TickRateFor(PracticeMode mode) => PresetFor(mode).TickRate;
 
-    public static string PresetIdFor(PracticeMode mode) =>
-        mode == PracticeMode.Moving ? MovingClickV1Id : StaticClickV1Id;
+    public static string PresetIdFor(PracticeMode mode) => mode switch
+    {
+        PracticeMode.Moving => MovingClickV1Id,
+        PracticeMode.MovingAny => MovingAnyClickV1Id,
+        PracticeMode.Chaos => ChaosClickV1Id,
+        _ => StaticClickV1Id,
+    };
 
     public static bool TryResolve(
         SessionStartRequest request,
@@ -55,6 +67,14 @@ public static class RulesetCatalog
                 rules = Ruleset.MovingClickV1;
                 error = null;
                 return true;
+            case MovingAnyClickV1Id:
+                rules = Ruleset.MovingAnyClickV1;
+                error = null;
+                return true;
+            case ChaosClickV1Id:
+                rules = Ruleset.ChaosClickV1;
+                error = null;
+                return true;
             default:
                 return TryCustom(request.CustomRules!, out rules, out error);
         }
@@ -81,9 +101,14 @@ public static class RulesetCatalog
         var mode = (PracticeMode)dto.Mode;
         Ruleset preset = PresetFor(mode);
         var candidate = new Ruleset(dto.RulesetVersion, (TargetMode)dto.Mode, dto.TickRate, dto.DurationTicks, dto.TargetRadius, dto.LifetimeTicks, dto.MoveSpeed);
-        if (candidate with { TargetRadius = preset.TargetRadius, LifetimeTicks = preset.LifetimeTicks } != preset)
+        bool chaos = mode == PracticeMode.Chaos;
+        if (chaos
+            ? candidate with { TargetRadius = preset.TargetRadius } != preset
+            : candidate with { TargetRadius = preset.TargetRadius, LifetimeTicks = preset.LifetimeTicks } != preset)
         {
-            error = Error(SessionErrorCodes.InvalidRules, "custom practice may change only targetRadius and lifetimeTicks");
+            error = Error(
+                SessionErrorCodes.InvalidRules,
+                chaos ? "custom chaos practice may change only targetRadius" : "custom practice may change only targetRadius and lifetimeTicks");
             return false;
         }
 
@@ -93,7 +118,7 @@ public static class RulesetCatalog
             return false;
         }
 
-        if (candidate.LifetimeTicks is < MinCustomLifetimeTicks or > MaxCustomLifetimeTicks)
+        if (!chaos && candidate.LifetimeTicks is < MinCustomLifetimeTicks or > MaxCustomLifetimeTicks)
         {
             error = Error(SessionErrorCodes.InvalidRules, "lifetimeTicks must be 60-360");
             return false;
@@ -117,14 +142,16 @@ public static class PracticeRequests
 
     public static SessionStartRequest For(PracticeMode mode, int targetRadius = DefaultRadius, int lifetimeTicks = DefaultLifetimeTicks)
     {
-        bool preset = targetRadius == DefaultRadius && lifetimeTicks == DefaultLifetimeTicks;
         Ruleset basis = RulesetCatalog.PresetFor(mode);
+        // Chaos lasts the whole round, so its lifetime is not a setting.
+        bool chaos = mode == PracticeMode.Chaos;
+        bool preset = targetRadius == DefaultRadius && (chaos || lifetimeTicks == DefaultLifetimeTicks);
         return new SessionStartRequest
         {
             SchemaVersion = ProtocolVersion.Current,
             RulesetId = preset ? RulesetCatalog.PresetIdFor(mode) : PayloadLimits.CustomPracticeRulesetId,
             InputCategory = RulesetCatalog.MouseInputCategory,
-            CustomRules = preset ? null : RulesetCatalog.ToDto(basis with { TargetRadius = targetRadius, LifetimeTicks = lifetimeTicks }),
+            CustomRules = preset ? null : RulesetCatalog.ToDto(chaos ? basis with { TargetRadius = targetRadius } : basis with { TargetRadius = targetRadius, LifetimeTicks = lifetimeTicks }),
         };
     }
 }

@@ -137,6 +137,25 @@ public class HistoryTests
     }
 
     [Fact]
+    public void Configuration_labels_cover_the_new_modes()
+    {
+        PracticeSummary chaos = Summaries.Make(1, hits: 2, mode: "chaos") with { RulesetId = "custom_practice", TargetRadius = 40, LifetimeTicks = 7200 };
+        PracticeSummary any = Summaries.Make(2, hits: 2, mode: "moving_any");
+
+        Assert.Equal("Chaos · r=40, until hit", DisplayFormat.Configuration(chaos));
+        Assert.Equal("Moving: any direction", DisplayFormat.Configuration(any));
+        Assert.Equal("Static", DisplayFormat.Configuration(Summaries.Make(3)));
+    }
+
+    [Fact]
+    public void Summaries_from_a_chaos_round_record_the_mode_and_lifetime()
+    {
+        PracticeSummary summary = PracticeSummary.From(Driver.Play(7, PracticeMode.Chaos, hits: 1), DateTimeOffset.UnixEpoch);
+
+        Assert.Equal(("chaos", 7200, "chaos_click_v1"), (summary.Mode, summary.LifetimeTicks, summary.RulesetId));
+    }
+
+    [Fact]
     public void History_lines_and_configuration_labels_are_readable()
     {
         PracticeSummary custom = Summaries.Make(1, hits: 2, misses: 1, mode: "moving") with { RulesetId = "custom_practice", TargetRadius = 40, LifetimeTicks = 180 };
