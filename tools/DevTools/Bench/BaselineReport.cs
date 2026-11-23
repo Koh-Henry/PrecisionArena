@@ -72,12 +72,12 @@ public static class BaselineReport
         DiagnosticsEnvironment env = reports[0].Environment;
         md.Append(CultureInfo.InvariantCulture, $"Adapter {env.Adapter} ({env.AdapterVendor}), driver {env.RenderingDriver}, refresh {env.RefreshHz:0.##} Hz, Godot {env.GodotVersion}, .NET {env.Runtime}, startup {Join(reports.Select(r => r.Environment.StartupMs))} ms\n\n");
 
-        md.Append("| Mode | Rounds | Frame P50 µs | P95 | P99 | Max | Within 6.94 ms at P99 | Stalls >50 ms | >250 ms | Process P99 µs |\n|---|---|---|---|---|---|---|---|---|---|\n");
+        md.Append("| Mode | Rounds | Frame P50 µs | P95 | P99 | Max | Within 6.94 ms at P99 | Stalls >50 ms | >250 ms | Process P50 µs | P95 | P99 | Max |\n|---|---|---|---|---|---|---|---|---|---|---|---|\n");
         foreach (IGrouping<string, DiagnosticsReport> mode in reports.GroupBy(r => r.RulesetId).OrderBy(g => g.Key, StringComparer.Ordinal))
         {
             Merged frames = Merged.Of(mode.Select(r => r.Frames.IntervalUs));
             Merged process = Merged.Of(mode.Select(r => r.Frames.ProcessUs));
-            md.Append(CultureInfo.InvariantCulture, $"| {mode.Key} | {mode.Count()} | {frames.P(0.50)} | {frames.P(0.95)} | {frames.P(0.99)} | {frames.Max} | {(frames.P(0.99) is { } p99 && p99 <= FrameBudgetUs ? "yes" : "no")} | {mode.Sum(r => r.Frames.StallsOver50Ms)} | {mode.Sum(r => r.Frames.StallsOver250Ms)} | {process.P(0.99)} |\n");
+            md.Append(CultureInfo.InvariantCulture, $"| {mode.Key} | {mode.Count()} | {frames.P(0.50)} | {frames.P(0.95)} | {frames.P(0.99)} | {frames.Max} | {(frames.P(0.99) is { } p99 && p99 <= FrameBudgetUs ? "yes" : "no")} | {mode.Sum(r => r.Frames.StallsOver50Ms)} | {mode.Sum(r => r.Frames.StallsOver250Ms)} | {process.P(0.50)} | {process.P(0.95)} | {process.P(0.99)} | {process.Max} |\n");
         }
 
         Merged pump = Merged.Of(reports.Select(r => r.Pumps.DurationUs));
@@ -86,6 +86,7 @@ public static class BaselineReport
         Merged lag = Merged.Of(reports.Select(r => r.Shots.PresentedLagTicks));
         md.Append("\n| Measure | Value |\n|---|---|\n");
         md.Append(CultureInfo.InvariantCulture, $"| Pump P50 / P99 / max µs | {pump.P(0.50)} / {pump.P(0.99)} / {pump.Max} |\n");
+        md.Append(CultureInfo.InvariantCulture, $"| Pumps by ticks advanced | {TicksPerPump(reports)} |\n");
         md.Append(CultureInfo.InvariantCulture, $"| Max ticks in one pump | {reports.Max(r => r.Pumps.MaxTicks)} |\n");
         md.Append(CultureInfo.InvariantCulture, $"| Shots submitted / resolved / unresolved / overflow | {reports.Sum(r => r.Shots.Submitted)} / {reports.Sum(r => r.Shots.Resolved)} / {reports.Sum(r => r.Shots.Unresolved)} / {reports.Sum(r => r.Shots.PendingOverflow)} |\n");
         md.Append(CultureInfo.InvariantCulture, $"| Callback → decision P50 / P99 µs | {decision.P(0.50)} / {decision.P(0.99)} |\n");
@@ -109,6 +110,29 @@ public static class BaselineReport
     {
         List<bool> checks = reports.Where(r => r.Input.Consistent is not null).Select(r => r.Input.Consistent!.Value).ToList();
         return checks.Count == 0 ? "not measured (timing level)" : checks.All(c => c) ? $"holds in all {checks.Count} rounds" : $"FAILED in {checks.Count(c => !c)} of {checks.Count} rounds";
+    }
+
+    /// <summary>Element-wise sum of the per-round arrays (index = ticks in a pump, last index = overflow), non-zero buckets only.</summary>
+    private static string TicksPerPump(List<DiagnosticsReport> reports)
+    {
+        const int expected = PumpStats.MaxTrackedTicks + 2;
+        var total = new long[expected];
+        foreach (DiagnosticsReport r in reports)
+        {
+            if (r.Pumps.TicksPerPump.Count != expected || r.Pumps.TicksPerPump.Any(c => c < 0))
+            {
+                throw new InvalidDataException($"ticksPerPump must have {expected} non-negative entries");
+            }
+
+            for (int i = 0; i < expected; i++)
+            {
+                total[i] += r.Pumps.TicksPerPump[i];
+            }
+        }
+
+        string[] parts = Enumerable.Range(0, expected).Where(i => total[i] > 0)
+            .Select(i => string.Create(CultureInfo.InvariantCulture, $"{i}{(i == expected - 1 ? "+" : string.Empty)}:{total[i]}")).ToArray();
+        return parts.Length == 0 ? "none" : string.Join(" ", parts);
     }
 
     private static string Join(IEnumerable<long?> values) => string.Join("/", values.Where(v => v is not null).Distinct().Select(v => v!.Value.ToString(CultureInfo.InvariantCulture)));

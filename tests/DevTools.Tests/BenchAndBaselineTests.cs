@@ -43,14 +43,22 @@ public class BenchTests
         Assert.Equal(7_199, report.Adapter.Single(c => c.LagTicks == 1 && c.QueuedShots == 0).Pumps);
         Assert.Equal(7_199 / 30, report.Adapter.Single(c => c.LagTicks == 30 && c.QueuedShots == 4).Pumps);
         Assert.True(report.Lag31Aborts);
+        #if DEBUG
         Assert.Equal("Debug", report.BuildConfiguration);
+#else
+        Assert.Equal("Release", report.BuildConfiguration);
+#endif
     }
 
     [Fact]
     public void Markdown_has_both_tables_and_the_budget_lines()
     {
         string md = SimulationBench.ToMarkdown(SimulationBench.Run(1, 0, "b"));
+#if DEBUG
         Assert.Contains("WARNING: built in Debug", md, StringComparison.Ordinal);
+#else
+        Assert.DoesNotContain("WARNING", md, StringComparison.Ordinal);
+#endif
         Assert.Contains("| 240 Hz | moving |", md, StringComparison.Ordinal);
         Assert.Contains("| 30 | 4 |", md, StringComparison.Ordinal);
         Assert.Contains("BUDGET simulation 120 Hz P99 per tick", md, StringComparison.Ordinal);
@@ -97,7 +105,15 @@ public class BaselineReportTests
         return h.Summarize();
     }
 
-    private static DiagnosticsReport Report(long round, string ruleset, string diagnostics, bool? consistent, long[] frames, string vsync = "Enabled")
+    private static long[] PumpTicks(int length = 34)
+    {
+        var ticks = new long[length];
+        ticks[1] = 5;
+        ticks[^1] = 2;
+        return ticks;
+    }
+
+    private static DiagnosticsReport Report(long round, string ruleset, string diagnostics, bool? consistent, long[] frames, string vsync = "Enabled", int pumpLength = 34)
     {
         var memory = new MemorySnapshot(1, 0, 0, 1_000, 2_000, 300 * 1024 * 1024, 4_000);
         var kind = new InputKindSection(10, 0, Hist(1_000, 1_000));
@@ -111,7 +127,7 @@ public class BaselineReportTests
             "2026-11-22T00:00:00.0000000Z",
             new DiagnosticsEnvironment("release", "4.7.2", "10.0.14", "Windows", "cpu", "RTX", "NVIDIA", "opengl3", vsync, 0, 240, "Fullscreen", "2560x1600", 1.5, diagnostics, "default", 900),
             new FrameSection(Hist(frames), Hist(500, 600), 0, 0),
-            new PumpSection(Hist(20, 30), new long[34], 2),
+            new PumpSection(Hist(20, 30), PumpTicks(pumpLength), 2),
             new ShotSection(3, 3, 0, 0, 0, 0, Hist(4_000, 5_000), Hist(100), Hist(9_000), Hist(0, 1)),
             new InputSection(consistent is null ? null : 3, 3, 0, consistent, 6, consistent is null ? null : kind, consistent is null ? null : kind, consistent is null ? null : kind),
             new MemorySection(memory, memory with { Gen0Collections = 3, AllocatedBytesThisThread = 5_000 }),
@@ -142,6 +158,9 @@ public class BaselineReportTests
         Assert.Contains("| Motion events / dropped | 10 / 0 |", md, StringComparison.Ordinal);
         Assert.Contains("| Gen0 / Gen2 collections per round (max) | 2 / 0 |", md, StringComparison.Ordinal);
         Assert.Contains("| Render CPU / GPU P99 µs | unavailable |", md, StringComparison.Ordinal);
+        Assert.Contains("| Pumps by ticks advanced | 1:10 33+:4 |", md, StringComparison.Ordinal);
+        Assert.Contains("| Process P50 µs | P95 | P99 | Max |", md, StringComparison.Ordinal);
+        Assert.Contains("| 0 | 0 | 510 | 600 | 600 | 600 |", md, StringComparison.Ordinal);
         Assert.DoesNotContain("WARNING", md, StringComparison.Ordinal);
     }
 
@@ -160,6 +179,7 @@ public class BaselineReportTests
         Assert.Contains("## B9\n\nNo reports.", md, StringComparison.Ordinal);
     }
 
+[Fact]    public void A_ticks_per_pump_array_of_the_wrong_length_is_rejected()    {        using var dir = new TempDir();        Save(dir, "B1", Report(1, "static_click_v1", "timing", null, new long[] { 4_000 }, pumpLength: 33));        Assert.Contains("ticksPerPump", Assert.Throws<InvalidDataException>(() => BaselineReport.Build(dir.Path)).Message, StringComparison.Ordinal);    }
     [Fact]
     public void Bad_input_is_rejected()
     {
