@@ -23,6 +23,10 @@ public static class NeonTheme
     public const string PrimaryButton = "PrimaryButton";
     public const string GlowPanel = "GlowPanel";
     public const string StripPanel = "StripPanel";
+    public const string AbortedText = "AbortedText";
+    public const string BestCard = "BestCard";
+    public const string TableHeader = "TableHeader";
+    public const string RowStripe = "RowStripe";
 
     /// <summary>Every type variation with its base type; the smoke test checks each one, so later additions are covered by listing them here.</summary>
     public static IReadOnlyList<(string Name, string Base)> Variations { get; } = new[]
@@ -44,6 +48,10 @@ public static class NeonTheme
         (PrimaryButton, "Button"),
         (GlowPanel, "PanelContainer"),
         (StripPanel, "PanelContainer"),
+        (AbortedText, "MutedLabel"),
+        (BestCard, "PanelContainer"),
+        (TableHeader, "PanelContainer"),
+        (RowStripe, "PanelContainer"),
     };
 
     private static bool _applied;
@@ -135,6 +143,9 @@ public static class NeonTheme
 
         theme.SetTypeVariation(MutedLabel, "Label");
         LabelStyle(theme, MutedLabel, NeonFonts.Body(400), 22, NeonPalette.Muted);
+
+        theme.SetTypeVariation(AbortedText, MutedLabel);
+        LabelStyle(theme, AbortedText, NeonFonts.Body(400), 24, NeonPalette.Miss);
 
         theme.SetTypeVariation(StatValue, "Label");
         LabelStyle(theme, StatValue, NeonFonts.Display(500), 32, Colors.White, With(NeonPalette.Magenta, 0.6f), 6);
@@ -280,6 +291,21 @@ public static class NeonTheme
         strip.ShadowOffset = new Vector2(0, 4);  // the glow reaches 8 + 4 = 12 units below the strip
         Margins(strip, 38, 0);
         theme.SetStylebox("panel", StripPanel, strip);
+
+        theme.SetTypeVariation(BestCard, "PanelContainer");
+        StyleBoxFlat card = Box(With(NeonPalette.Cyan, 0.05f), With(NeonPalette.Cyan, 0.45f), 2, 8);
+        Margins(card, 24, 10);
+        theme.SetStylebox("panel", BestCard, card);
+
+        theme.SetTypeVariation(TableHeader, "PanelContainer");
+        StyleBoxFlat header = Box(With(NeonPalette.Magenta, 0.08f), Colors.Transparent, 0, 0);
+        Margins(header, 24, 6);
+        theme.SetStylebox("panel", TableHeader, header);
+
+        theme.SetTypeVariation(RowStripe, "PanelContainer");
+        StyleBoxFlat stripe = Box(With(Colors.White, 0.025f), Colors.Transparent, 0, 0);
+        Margins(stripe, 24, 6);
+        theme.SetStylebox("panel", RowStripe, stripe);
     }
 
     private static StyleBoxFlat Field(Color border)

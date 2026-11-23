@@ -8,11 +8,24 @@ namespace PrecisionArena.Client;
 /// <summary>Read-only history, newest first, with one personal best per configuration. All of it is editable local practice data.</summary>
 public partial class HistoryScreen : Control
 {
+    private const int ColumnWidth = 1380;
+    private const int TableHeight = 300;
+    private const int RowInset = 24;
+    private static readonly string[] Headings = { "WHEN", "MODE", "RESULT", "SCORE", "ACCURACY", "HIT / MISS" };
+    private static readonly float[] Ratios = { 1.5f, 1.6f, 1.4f, 1f, 1f, 1f };
+
     private SceneRouter _router = null!;
     private AppServices _services = null!;
-    private VBoxContainer _bests = null!;
+    private VBoxContainer _rows = null!;
 
-    public ItemList Entries { get; private set; } = null!;
+    /// <summary>The centred column that holds the heading, filter, personal bests, table and Back.</summary>
+    public Control Column { get; private set; } = null!;
+
+    /// <summary>The personal-best cards; they wrap onto further lines when there are many.</summary>
+    public Container BestCards { get; private set; } = null!;
+
+    /// <summary>How many rounds the table lists under the current filter.</summary>
+    public int RowCount { get; private set; }
 
     public OptionButton Filter { get; private set; } = null!;
 
@@ -26,21 +39,27 @@ public partial class HistoryScreen : Control
 
     public override void _Ready()
     {
-        SetAnchorsPreset(LayoutPreset.FullRect);
+        SetAnchorsAndOffsetsPreset(LayoutPreset.FullRect);
         var margin = new MarginContainer();
-        margin.SetAnchorsPreset(LayoutPreset.FullRect);
+        margin.SetAnchorsAndOffsetsPreset(LayoutPreset.FullRect);
         foreach (string side in new[] { "left", "right", "top", "bottom" })
         {
-            margin.AddThemeConstantOverride("margin_" + side, 48);
+            margin.AddThemeConstantOverride("margin_" + side, 40);
         }
 
         AddChild(margin);
-        var box = new VBoxContainer();
-        box.AddThemeConstantOverride("separation", 14);
-        margin.AddChild(box);
-        box.AddChild(Ui.Label("History — Local Practice", 48));
+        var column = new VBoxContainer
+        {
+            CustomMinimumSize = new Vector2(ColumnWidth, 0),
+            SizeFlagsHorizontal = SizeFlags.ShrinkCenter,
+            Alignment = BoxContainer.AlignmentMode.Center,
+        };
+        column.AddThemeConstantOverride("separation", 14);
+        margin.AddChild(column);
+        Column = column;
+        column.AddChild(Ui.Text("History", NeonTheme.HeadingLabel));
 
-        Filter = new OptionButton();
+        Filter = new OptionButton { SizeFlagsHorizontal = SizeFlags.ShrinkCenter };
         Filter.AddItem("All modes");
         foreach (PracticeMode mode in PracticeModes.All)
         {
@@ -48,15 +67,29 @@ public partial class HistoryScreen : Control
         }
 
         Filter.ItemSelected += _ => Populate();
-        box.AddChild(Filter);
-        box.AddChild(Ui.Label("Personal bests", 30));
-        _bests = new VBoxContainer();
-        box.AddChild(_bests);
-        Entries = new ItemList { SizeFlagsVertical = SizeFlags.ExpandFill };
-        Entries.AddThemeFontSizeOverride("font_size", 22);
-        box.AddChild(Entries);
+        column.AddChild(Filter);
+        column.AddChild(Ui.Text("PERSONAL BESTS", NeonTheme.SectionLabel));
+        var cards = new HFlowContainer { Alignment = FlowContainer.AlignmentMode.Center };
+        cards.AddThemeConstantOverride("h_separation", 14);
+        cards.AddThemeConstantOverride("v_separation", 10);
+        column.AddChild(cards);
+        BestCards = cards;
+
+        var table = new VBoxContainer();
+        table.AddThemeConstantOverride("separation", 0);
+        column.AddChild(table);
+        PanelContainer header = new() { ThemeTypeVariation = NeonTheme.TableHeader };
+        header.AddChild(RowOf(i => Ui.Text(Headings[i], NeonTheme.SectionLabel)));
+        table.AddChild(header);
+        var scroll = new ScrollContainer { CustomMinimumSize = new Vector2(0, TableHeight), HorizontalScrollMode = ScrollContainer.ScrollMode.Disabled };
+        table.AddChild(scroll);
+        _rows = new VBoxContainer { SizeFlagsHorizontal = SizeFlags.ExpandFill };
+        _rows.AddThemeConstantOverride("separation", 0);
+        scroll.AddChild(_rows);
+
         BackButton = Ui.Button("Back", () => _router.ShowMenu());
-        box.AddChild(BackButton);
+        BackButton.SizeFlagsHorizontal = SizeFlags.ShrinkCenter;
+        column.AddChild(BackButton);
         Populate();
     }
 
@@ -69,25 +102,77 @@ public partial class HistoryScreen : Control
         }
     }
 
+    private static HBoxContainer RowOf(Func<int, Label> make)
+    {
+        var row = new HBoxContainer();
+        row.AddThemeConstantOverride("separation", 0);
+        for (int i = 0; i < Ratios.Length; i++)
+        {
+            Label label = make(i);
+            label.SizeFlagsHorizontal = SizeFlags.ExpandFill;
+            label.SizeFlagsStretchRatio = Ratios[i];
+            label.AutowrapMode = TextServer.AutowrapMode.WordSmart;
+            row.AddChild(label);
+        }
+
+        return row;
+    }
+
+    private static void Clear(Node parent)
+    {
+        foreach (Node child in parent.GetChildren())
+        {
+            parent.RemoveChild(child);
+            child.QueueFree();
+        }
+    }
+
     private void Populate()
     {
         string? mode = Filter.Selected >= 1 ? PracticeModes.HistoryName(PracticeModes.All[Filter.Selected - 1]) : null;
         PracticeHistory history = _services.Recorder.History;
 
-        foreach (Node child in _bests.GetChildren())
-        {
-            child.QueueFree();
-        }
-
+        Clear(BestCards);
         foreach (PracticeSummary best in history.Bests().Where(b => mode is null || b.Mode == mode))
         {
-            _bests.AddChild(Ui.Label($"{DisplayFormat.Configuration(best)}: {best.Score} ({best.Misses} misses)", 22));
+            var card = new PanelContainer { ThemeTypeVariation = NeonTheme.BestCard };
+            var text = new VBoxContainer();
+            text.AddThemeConstantOverride("separation", 0);
+            text.AddChild(Ui.Text(DisplayFormat.Score(best.Score), NeonTheme.StatValue));
+            text.AddChild(Ui.Text(DisplayFormat.Configuration(best), NeonTheme.StatCaption));
+            card.AddChild(text);
+            BestCards.AddChild(card);
         }
 
-        Entries.Clear();
+        Clear(_rows);
+        RowCount = 0;
+        TimeZoneInfo zone = TimeZoneInfo.Local;
         foreach (PracticeSummary entry in history.Entries.Reverse().Where(e => mode is null || e.Mode == mode))
         {
-            Entries.AddItem(DisplayFormat.HistoryLine(entry, TimeZoneInfo.Local));
+            HistoryRowText row = DisplayFormat.HistoryRow(entry, zone);
+            string[] cells = { row.When, row.Mode, row.Result, row.Score, row.Accuracy, row.HitsMisses };
+            HBoxContainer line = RowOf(i => Ui.Text(cells[i], i == 2 && row.Aborted ? NeonTheme.AbortedText : string.Empty));
+            _rows.AddChild(Inset(line, RowCount % 2 == 0));
+            RowCount++;
         }
+    }
+
+    /// <summary>The row with the table's side padding, on a faint stripe for every other row.</summary>
+    private static Container Inset(Control line, bool striped)
+    {
+        if (striped)
+        {
+            var stripe = new PanelContainer { ThemeTypeVariation = NeonTheme.RowStripe };
+            stripe.AddChild(line);
+            return stripe;
+        }
+
+        var plain = new MarginContainer();
+        plain.AddThemeConstantOverride("margin_left", RowInset);
+        plain.AddThemeConstantOverride("margin_right", RowInset);
+        plain.AddThemeConstantOverride("margin_top", 6);
+        plain.AddThemeConstantOverride("margin_bottom", 6);
+        plain.AddChild(line);
+        return plain;
     }
 }

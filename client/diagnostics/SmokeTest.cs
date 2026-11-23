@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using Godot;
@@ -141,6 +142,96 @@ public partial class SmokeTest : Node
         {
             yield return step;
         }
+
+        foreach (bool step in HistoryLayoutScenario())
+        {
+            yield return step;
+        }
+    }
+
+    /// <summary>S20: a full History (40 entries, 12 personal bests including custom configurations) is centred, wraps its cards, scrolls its table and keeps Back on screen; aborted rows use the AbortedText look and the filter narrows the table.</summary>
+    private IEnumerable<bool> HistoryLayoutScenario()
+    {
+        _scenario = "S20";
+        File.Delete(_main.Services.HistoryStore.MainPath);
+        File.Delete(_main.Services.HistoryStore.BackupPath);
+        Launch();
+        foreach (bool s in WaitFor<MainMenu>())
+        {
+            yield return s;
+        }
+
+        PracticeHistory history = _main.Services.Recorder.History;
+        Check(history.Entries.Count == 0, $"the S20 history started with {history.Entries.Count} entries");
+        string[] modes = { PracticeSummary.StaticMode, PracticeSummary.MovingMode, PracticeSummary.MovingAnyMode, PracticeSummary.ChaosMode };
+        for (int i = 0; i < 40; i++)
+        {
+            string mode = modes[i % modes.Length];
+            bool aborted = i >= 12 && i % 5 == 0;
+            string rulesHash = "custom-" + (i % 12);
+            history.Add(new PracticeSummary(
+                1000 + i,
+                new DateTimeOffset(2026, 11, 20, 9, 0, 0, TimeSpan.Zero).AddMinutes(i).UtcDateTime.ToString("O", CultureInfo.InvariantCulture),
+                "LocalPractice",
+                aborted ? PracticeSummary.Aborted : PracticeSummary.Completed,
+                aborted ? "focusLoss" : null,
+                null,
+                PayloadLimits.CustomPracticeRulesetId,
+                mode,
+                rulesHash,
+                1,
+                1,
+                "mouse",
+                20 + (3 * (i % 12)),
+                60 + (20 * (i % 12)),
+                10 + i,
+                i % 7,
+                0,
+                0,
+                (10 + i) * 100,
+                8000,
+                null,
+                null));
+        }
+
+        Check(_main.Services.HistoryStore.Save(history).Saved, "could not save the S20 history");
+        Check(history.Bests().Count == 12, $"the S20 history has {history.Bests().Count} bests, expected 12");
+        Router.ShowHistory();
+        foreach (bool s in WaitFor<HistoryScreen>())
+        {
+            yield return s;
+        }
+
+        yield return true;
+        yield return true;
+        HistoryScreen screen = Screen<HistoryScreen>();
+        Check(screen.RowCount == 40, $"the full history lists {screen.RowCount} rows, not 40");
+        Check(screen.BestCards.GetChildCount() == 12, $"the full history shows {screen.BestCards.GetChildCount()} cards, not 12");
+        Check(Mathf.Abs(screen.Column.GetGlobalRect().GetCenter().X - 960f) <= 1f, $"the history column is centred on {screen.Column.GetGlobalRect().GetCenter().X}, not 960");
+        Check(screen.Column.GetGlobalRect().Size.X <= 1380.5f, $"the history column is {screen.Column.GetGlobalRect().Size.X} wide");
+        Rect2 back = screen.BackButton.GetGlobalRect();
+        Check(back.Position.X >= 0f && back.End.X <= 1920f && back.Position.Y >= 0f && back.End.Y <= 1080f, $"Back is off screen: {back}");
+        ScrollContainer? scroll = Controls(screen).OfType<ScrollContainer>().SingleOrDefault();
+        Check(scroll is not null, "the history table has no ScrollContainer");
+        Rect2 table = scroll!.GetGlobalRect();
+        Check(table.Position.X >= 0f && table.End.X <= 1920f && table.Position.Y >= 0f && table.End.Y <= 1080f, $"the table scroller is off screen: {table}");
+        Check(table.End.Y <= back.Position.Y + 0.5f, "the table scroller overlaps Back");
+        foreach (Node card in screen.BestCards.GetChildren())
+        {
+            Rect2 rect = ((Control)card).GetGlobalRect();
+            Check(rect.Position.X >= 0f && rect.End.X <= 1920f && rect.Position.Y >= 0f && rect.End.Y <= 1080f, $"a best card is off screen: {rect}");
+        }
+
+        Check(Labels(screen).Count(l => l.ThemeTypeVariation == NeonTheme.AbortedText) == 5, "the aborted rows do not use AbortedText");
+        Label abortedLabel = Labels(screen).First(l => l.ThemeTypeVariation == NeonTheme.AbortedText);
+        Check(abortedLabel.Text == "Aborted: focus lost" && abortedLabel.GetThemeColor("font_color") == NeonPalette.Miss, "an aborted row is not worded or coloured as a miss");
+        Check(Labels(screen).All(l => !l.HasThemeFontSizeOverride("font_size") && !l.HasThemeColorOverride("font_color")), "a history label carries a raw style override");
+
+        screen.Filter.Select(4);
+        screen.Filter.EmitSignal(OptionButton.SignalName.ItemSelected, 4);
+        int chaos = history.Entries.Count(e => e.Mode == PracticeSummary.ChaosMode);
+        Check(screen.RowCount == chaos && screen.RowCount < 40, $"the chaos filter lists {screen.RowCount}, expected {chaos}");
+        Check(screen.BestCards.GetChildCount() == history.Bests().Count(b => b.Mode == PracticeSummary.ChaosMode), "the chaos filter leaves the wrong cards");
     }
 
     private IEnumerable<bool> OpenSettings()
@@ -1286,7 +1377,7 @@ public partial class SmokeTest : Node
             yield return s;
         }
 
-        Check(Screen<HistoryScreen>().Entries.ItemCount == saved, $"history lists {Screen<HistoryScreen>().Entries.ItemCount} of {saved}");
+        Check(Screen<HistoryScreen>().RowCount == saved, $"history lists {Screen<HistoryScreen>().RowCount} of {saved}");
         File.WriteAllText(_main.Services.HistoryStore.MainPath, "{ corrupted");
         Launch();
         foreach (bool s in WaitFor<MainMenu>())

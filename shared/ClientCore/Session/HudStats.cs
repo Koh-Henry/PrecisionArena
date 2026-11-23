@@ -24,6 +24,9 @@ public readonly record struct HudStats(int Score, int AccuracyBasisPoints, int? 
     }
 }
 
+/// <summary>The six column texts of one history row; <see cref="Aborted"/> lets the screen style the result.</summary>
+public readonly record struct HistoryRowText(string When, string Mode, string Result, string Score, string Accuracy, string HitsMisses, bool Aborted);
+
 public static class DisplayFormat
 {
     public static string Accuracy(int basisPoints) =>
@@ -95,6 +98,23 @@ public static class DisplayFormat
         return string.Create(
             CultureInfo.InvariantCulture,
             $"{at:yyyy-MM-dd HH:mm}  {Configuration(summary)}  {outcome}  Score {summary.Score}  {Accuracy(summary.AccuracyBasisPoints)}  {summary.Hits}/{summary.Misses}");
+    }
+
+    /// <summary>One history table row as six column texts, with the recording time shown in <paramref name="zone"/>.</summary>
+    public static HistoryRowText HistoryRow(PracticeSummary summary, TimeZoneInfo zone)
+    {
+        ArgumentNullException.ThrowIfNull(summary);
+        ArgumentNullException.ThrowIfNull(zone);
+        DateTimeOffset at = TimeZoneInfo.ConvertTime(DateTimeOffset.Parse(summary.RecordedAtUtc, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind), zone);
+        bool aborted = summary.Terminal != PracticeSummary.Completed;
+        return new HistoryRowText(
+            at.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture),
+            Configuration(summary),
+            aborted ? "Aborted: " + AbortReason(summary.AbortReason, summary.AbortDetail) : "Completed",
+            Score(summary.Score),
+            Accuracy(summary.AccuracyBasisPoints),
+            string.Create(CultureInfo.InvariantCulture, $"{summary.Hits} / {summary.Misses}"),
+            aborted);
     }
 
     /// <summary>Results-screen line: saved state, personal best and any save message.</summary>
