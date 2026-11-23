@@ -25,6 +25,7 @@ public class ArchitectureTests
     [Theory]
     [InlineData("client/features")]
     [InlineData("client/input")]
+    [InlineData("client/instrumentation")]
     public void Views_do_not_use_Simulation_types(string folder)
     {
         string dir = Path.Combine(RepoRoot(), folder);
