@@ -3,7 +3,7 @@ using Godot;
 
 namespace PrecisionArena.Client;
 
-/// <summary>Builds the one Neon theme in code. It is applied once, at the root window; screens pick roles with <c>ThemeTypeVariation</c>.</summary>
+/// <summary>Builds the one Neon theme in code and merges it into the engine default theme once at startup (<see cref="Apply"/>), so every Control inherits it wherever it sits (even under a CanvasLayer or plain Node); screens pick roles with <c>ThemeTypeVariation</c>.</summary>
 public static class NeonTheme
 {
     public const string TitleLabel = "TitleLabel";
@@ -42,6 +42,23 @@ public static class NeonTheme
         (StripPanel, "PanelContainer"),
     };
 
+    private static bool _applied;
+
+    /// <summary>Merges the Neon theme into <see cref="ThemeDB.GetDefaultTheme"/> and sets the fallback font, once per process; later calls do nothing.</summary>
+    public static void Apply()
+    {
+        if (_applied)
+        {
+            return;
+        }
+
+        _applied = true;
+        Theme neon = Build();
+        ThemeDB.GetDefaultTheme().MergeWith(neon);
+        ThemeDB.FallbackFont = neon.DefaultFont;
+        ThemeDB.FallbackFontSize = neon.DefaultFontSize;
+    }
+
     public static Theme Build()
     {
         var theme = new Theme { DefaultFont = NeonFonts.Body(400), DefaultFontSize = 24 };
@@ -51,6 +68,7 @@ public static class NeonTheme
         AddInputs(theme);
         AddPopupMenu(theme);
         AddScrollBars(theme);
+        AddOtherControls(theme);
         return theme;
     }
 
@@ -150,27 +168,32 @@ public static class NeonTheme
         return focus;
     }
 
-    private static void AddButtons(Theme theme)
+    private static void StyleButton(Theme theme, string type)
     {
         Color idle = With(Colors.White, 0.03f);
-        StyleBoxFlat normal = ButtonBox(idle, With(NeonPalette.Cyan, 0.55f), With(NeonPalette.Cyan, 0.25f), 6);
-        StyleBoxFlat hover = ButtonBox(idle, With(NeonPalette.Cyan, 0.9f), With(NeonPalette.Cyan, 0.45f), 10);
+        theme.SetStylebox("normal", type, ButtonBox(idle, With(NeonPalette.Cyan, 0.55f), With(NeonPalette.Cyan, 0.25f), 6));
+        theme.SetStylebox("hover", type, ButtonBox(idle, With(NeonPalette.Cyan, 0.9f), With(NeonPalette.Cyan, 0.45f), 10));
         StyleBoxFlat pressed = ButtonBox(idle, NeonPalette.Magenta, With(NeonPalette.Magenta, 0.6f), 14);
-        StyleBoxFlat disabled = ButtonBox(idle, With(NeonPalette.Cyan, 0.55f * 0.4f), With(NeonPalette.Cyan, 0f), 0);
-        theme.SetStylebox("normal", "Button", normal);
-        theme.SetStylebox("hover", "Button", hover);
-        theme.SetStylebox("pressed", "Button", pressed);
-        theme.SetStylebox("hover_pressed", "Button", pressed);
-        theme.SetStylebox("disabled", "Button", disabled);
-        theme.SetStylebox("focus", "Button", FocusBox());
-        theme.SetFont("font", "Button", NeonFonts.Body(600));
-        theme.SetFontSize("font_size", "Button", 28);
-        theme.SetColor("font_color", "Button", NeonPalette.ButtonText);
-        theme.SetColor("font_hover_color", "Button", Colors.White);
-        theme.SetColor("font_pressed_color", "Button", Colors.White);
-        theme.SetColor("font_hover_pressed_color", "Button", Colors.White);
-        theme.SetColor("font_focus_color", "Button", NeonPalette.ButtonText);
-        theme.SetColor("font_disabled_color", "Button", With(NeonPalette.ButtonText, 0.4f));
+        theme.SetStylebox("pressed", type, pressed);
+        theme.SetStylebox("hover_pressed", type, pressed);
+        theme.SetStylebox("disabled", type, ButtonBox(idle, With(NeonPalette.Cyan, 0.55f * 0.4f), With(NeonPalette.Cyan, 0f), 0));
+        theme.SetStylebox("focus", type, FocusBox());
+        theme.SetFont("font", type, NeonFonts.Body(600));
+        theme.SetFontSize("font_size", type, 28);
+        theme.SetColor("font_color", type, NeonPalette.ButtonText);
+        theme.SetColor("font_hover_color", type, Colors.White);
+        theme.SetColor("font_pressed_color", type, Colors.White);
+        theme.SetColor("font_hover_pressed_color", type, Colors.White);
+        theme.SetColor("font_focus_color", type, NeonPalette.ButtonText);
+        theme.SetColor("font_disabled_color", type, With(NeonPalette.ButtonText, 0.4f));
+    }
+
+    private static void AddButtons(Theme theme)
+    {
+        foreach (string type in new[] { "Button", "OptionButton", "MenuButton" })
+        {
+            StyleButton(theme, type);
+        }
 
         theme.SetTypeVariation(PrimaryButton, "Button");
         var gradient = new GradientTexture2D
@@ -205,25 +228,29 @@ public static class NeonTheme
 
         // A check box draws only its icon and label, plus the focus ring; without these it would inherit the bordered Button boxes.
         var empty = new StyleBoxEmpty();
-        foreach (string state in new[] { "normal", "hover", "pressed", "hover_pressed", "disabled" })
+        foreach (string type in new[] { "CheckBox", "CheckButton" })
         {
-            theme.SetStylebox(state, "CheckBox", empty);
-        }
+            foreach (string state in new[] { "normal", "hover", "pressed", "hover_pressed", "disabled" })
+            {
+                theme.SetStylebox(state, type, empty);
+            }
 
-        theme.SetStylebox("focus", "CheckBox", FocusBox());
-        theme.SetFont("font", "CheckBox", NeonFonts.Body(400));
-        theme.SetFontSize("font_size", "CheckBox", 24);
-        theme.SetColor("font_color", "CheckBox", NeonPalette.Text);
-        theme.SetColor("font_hover_color", "CheckBox", Colors.White);
-        theme.SetColor("font_pressed_color", "CheckBox", Colors.White);
-        theme.SetColor("font_hover_pressed_color", "CheckBox", Colors.White);
-        theme.SetColor("font_focus_color", "CheckBox", NeonPalette.Text);
-        theme.SetColor("font_disabled_color", "CheckBox", With(NeonPalette.Text, 0.4f));
-        theme.SetConstant("h_separation", "CheckBox", 14);
-        theme.SetIcon("unchecked", "CheckBox", BoxTexture(false, 1f));
-        theme.SetIcon("checked", "CheckBox", BoxTexture(true, 1f));
-        theme.SetIcon("unchecked_disabled", "CheckBox", BoxTexture(false, 0.4f));
-        theme.SetIcon("checked_disabled", "CheckBox", BoxTexture(true, 0.4f));
+            theme.SetStylebox("focus", type, FocusBox());
+            theme.SetFont("font", type, NeonFonts.Body(400));
+            theme.SetFontSize("font_size", type, 24);
+            theme.SetColor("font_color", type, NeonPalette.Text);
+            theme.SetColor("font_hover_color", type, Colors.White);
+            theme.SetColor("font_pressed_color", type, Colors.White);
+            theme.SetColor("font_hover_pressed_color", type, Colors.White);
+            theme.SetColor("font_focus_color", type, NeonPalette.Text);
+            theme.SetColor("font_disabled_color", type, With(NeonPalette.Text, 0.4f));
+            theme.SetConstant("h_separation", type, 14);
+            theme.SetIcon("unchecked", type, BoxTexture(false, 1f));
+            theme.SetIcon("checked", type, BoxTexture(true, 1f));
+            theme.SetIcon("unchecked_disabled", type, BoxTexture(false, 0.4f));
+            theme.SetIcon("checked_disabled", type, BoxTexture(true, 0.4f));
+    
+        }
     }
 
     private static void AddPanels(Theme theme)
@@ -238,9 +265,9 @@ public static class NeonTheme
         theme.SetStylebox("panel", GlowPanel, glow);
 
         theme.SetTypeVariation(StripPanel, "PanelContainer");
-        StyleBoxFlat strip = Box(NeonPalette.Strip, NeonPalette.Magenta, 0, 0, With(NeonPalette.Magenta, 0.35f), 12);
+        StyleBoxFlat strip = Box(NeonPalette.Strip, NeonPalette.Magenta, 0, 0, With(NeonPalette.Magenta, 0.35f), 8);
         strip.BorderWidthBottom = 2;
-        strip.ShadowOffset = new Vector2(0, 4);
+        strip.ShadowOffset = new Vector2(0, 4);  // the glow reaches 8 + 4 = 12 units below the strip
         Margins(strip, 38, 0);
         theme.SetStylebox("panel", StripPanel, strip);
     }
@@ -301,6 +328,28 @@ public static class NeonTheme
         theme.SetConstant("v_separation", "PopupMenu", 8);
         theme.SetConstant("item_start_padding", "PopupMenu", 10);
         theme.SetConstant("item_end_padding", "PopupMenu", 10);
+    }
+
+    /// <summary>Classes the game shows that the default theme styles itself (class entries beat base-type entries), so they are set here explicitly.</summary>
+    private static void AddOtherControls(Theme theme)
+    {
+        theme.SetFont("font", "ItemList", NeonFonts.Body(400));
+        theme.SetFontSize("font_size", "ItemList", 22);
+        theme.SetColor("font_color", "ItemList", NeonPalette.Text);
+        theme.SetColor("font_selected_color", "ItemList", Colors.White);
+        theme.SetStylebox("panel", "ItemList", Box(With(Colors.White, 0.03f), With(NeonPalette.Cyan, 0.3f), 1, 6));
+        theme.SetStylebox("selected", "ItemList", Box(With(NeonPalette.Cyan, 0.2f), Colors.Transparent, 0, 5));
+        theme.SetStylebox("selected_focus", "ItemList", Box(With(NeonPalette.Cyan, 0.25f), NeonPalette.Magenta, 2, 5));
+        theme.SetStylebox("cursor", "ItemList", Box(Colors.Transparent, NeonPalette.Magenta, 2, 5));
+        theme.SetStylebox("cursor_unfocused", "ItemList", Box(Colors.Transparent, With(NeonPalette.Magenta, 0.4f), 1, 5));
+        theme.SetFont("font", "Tree", NeonFonts.Body(400));
+        theme.SetFontSize("font_size", "Tree", 22);
+        theme.SetFont("title_button_font", "Tree", NeonFonts.Body(600));
+        theme.SetFontSize("title_button_font_size", "Tree", 22);
+        theme.SetColor("font_color", "Tree", NeonPalette.Text);
+        theme.SetFont("font", "TooltipLabel", NeonFonts.Body(400));
+        theme.SetFontSize("font_size", "TooltipLabel", 20);
+        theme.SetColor("font_color", "TooltipLabel", NeonPalette.Text);
     }
 
     private static StyleBoxFlat ScrollBox(Color fill)

@@ -180,11 +180,11 @@ public partial class SmokeTest : Node
             yield return s;
         }
 
-        Theme? rootTheme = GetTree().Root.Theme;
-        Check(rootTheme is not null, "the root window has no theme");
-
+        // The theme is merged into the engine default, so it reaches Controls under a CanvasLayer under a plain Node too.
+        var layer = new CanvasLayer();
         var button = new Button { Text = "probe" };
-        Router.Current!.AddChild(button);
+        layer.AddChild(button);
+        Router.Current!.AddSibling(layer);
         var normal = button.GetThemeStylebox("normal") as StyleBoxFlat;
         Check(normal is not null, "a plain Button does not resolve a StyleBoxFlat normal style");
         Color border = normal!.BorderColor;
@@ -192,7 +192,25 @@ public partial class SmokeTest : Node
             && Mathf.IsEqualApprox(border.B, NeonPalette.Cyan.B, 0.01f) && Mathf.IsEqualApprox(border.A, 0.55f, 0.01f), $"the Button border is {border}, not cyan at 0.55");
         Font buttonFont = button.GetThemeFont("font");
         Check(buttonFont is FontVariation { BaseFont: FontFile body } && body.FontName.Contains("Exo"), "a plain Button does not resolve Exo 2");
-        button.QueueFree();
+        Check(button.GetThemeFontSize("font_size") == 28, "a Button under a CanvasLayer is not 28 units");
+
+        var option = new OptionButton();
+        layer.AddChild(option);
+        option.AddItem("one");
+        Check(option.GetThemeFontSize("font_size") == 28, "an OptionButton is not 28 units");
+        Check(option.GetThemeStylebox("normal") is StyleBoxFlat { BorderColor.A: > 0.54f and < 0.56f }, "an OptionButton does not resolve the Neon normal box");
+        PopupMenu popup = option.GetPopup();
+        Check(popup.GetThemeStylebox("panel") is StyleBoxFlat { BorderWidthTop: 2 } && popup.GetThemeFontSize("font_size") == 24, "the OptionButton popup does not resolve the Neon PopupMenu style");
+
+        var loose = new Label { Text = "unparented" };
+        Check(loose.GetThemeFontSize("font_size") >= 18 && loose.GetThemeFont("font") is FontVariation { BaseFont: FontFile looseFont } && looseFont.FontName.Contains("Exo"), "a Label with no parent is not Exo 2 at 18 or more");
+        loose.Free();
+
+        var strip = new PanelContainer { ThemeTypeVariation = NeonTheme.StripPanel };
+        layer.AddChild(strip);
+        var stripBox = (StyleBoxFlat)strip.GetThemeStylebox("panel");
+        Check(stripBox.ShadowSize + stripBox.ShadowOffset.Y <= 12, "the strip glow reaches past 12 units");
+        layer.QueueFree();
 
         Check(NeonFonts.Display(900) is FontVariation { BaseFont: FontFile display } && display.FontName.Contains("Orbitron"), "Display(900) is not Orbitron");
         Check(ReferenceEquals(NeonFonts.Display(900), NeonFonts.Display(900)), "Display(900) is not cached");

@@ -61,11 +61,8 @@ public partial class Main : Node
             GD.PushWarning("Launch argument ignored: " + warning);
         }
 
-        // A Control only inherits a theme from a Control or Window parent, so the plain-Node Main breaks the chain from the root:
-        // the screens' parent (a full-rect Control) carries the same theme instance.
-        Theme theme = NeonTheme.Build();
-        GetTree().Root.Theme = theme;
-        GetNode<Control>("ScreenRoot").Theme = theme;
+        // Merged into the engine default theme, so Controls under a CanvasLayer or plain Node inherit it too.
+        NeonTheme.Apply();
         AddChild(new Backdrop());
         MoveChild(GetChild(GetChildCount() - 1), 0);
 
