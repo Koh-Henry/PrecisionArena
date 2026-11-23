@@ -136,6 +136,11 @@ public partial class SmokeTest : Node
         {
             yield return step;
         }
+
+        foreach (bool step in NeonThemeScenario())
+        {
+            yield return step;
+        }
     }
 
     private IEnumerable<bool> OpenSettings()
@@ -164,6 +169,63 @@ public partial class SmokeTest : Node
     }
 
     private static Label? LabelWithText(Node node, string text) => Labels(node).FirstOrDefault(l => l.Text == text);
+
+    /// <summary>S19: the Neon theme is applied at the root, resolves the cyan buttons and Exo 2, defines every variation on its documented base, keeps every themed font size at 18 or above, and the backdrop sits first and ignores the mouse.</summary>
+    private IEnumerable<bool> NeonThemeScenario()
+    {
+        _scenario = "S19";
+        Launch();
+        foreach (bool s in WaitFor<MainMenu>())
+        {
+            yield return s;
+        }
+
+        Theme? rootTheme = GetTree().Root.Theme;
+        Check(rootTheme is not null, "the root window has no theme");
+
+        var button = new Button { Text = "probe" };
+        Router.Current!.AddChild(button);
+        var normal = button.GetThemeStylebox("normal") as StyleBoxFlat;
+        Check(normal is not null, "a plain Button does not resolve a StyleBoxFlat normal style");
+        Color border = normal!.BorderColor;
+        Check(Mathf.IsEqualApprox(border.R, NeonPalette.Cyan.R, 0.01f) && Mathf.IsEqualApprox(border.G, NeonPalette.Cyan.G, 0.01f)
+            && Mathf.IsEqualApprox(border.B, NeonPalette.Cyan.B, 0.01f) && Mathf.IsEqualApprox(border.A, 0.55f, 0.01f), $"the Button border is {border}, not cyan at 0.55");
+        Font buttonFont = button.GetThemeFont("font");
+        Check(buttonFont is FontVariation { BaseFont: FontFile body } && body.FontName.Contains("Exo"), "a plain Button does not resolve Exo 2");
+        button.QueueFree();
+
+        Check(NeonFonts.Display(900) is FontVariation { BaseFont: FontFile display } && display.FontName.Contains("Orbitron"), "Display(900) is not Orbitron");
+        Check(ReferenceEquals(NeonFonts.Display(900), NeonFonts.Display(900)), "Display(900) is not cached");
+
+        // The variation dictionaries differ per weight, and the glyph advances really change (widths are computed headless).
+        var heavy = (FontVariation)NeonFonts.Display(900);
+        var medium = (FontVariation)NeonFonts.Display(500);
+        long wghtTag = TextServerManager.GetPrimaryInterface().NameToTag("wght");
+        Check(heavy.VariationOpentype.ContainsKey(wghtTag) && medium.VariationOpentype.ContainsKey(wghtTag), "the wght tag is missing from the variation dictionary");
+        Check((float)heavy.VariationOpentype[wghtTag] > (float)medium.VariationOpentype[wghtTag], "Display(900) and Display(500) carry the wrong wght values");
+        float heavyWidth = heavy.GetStringSize("PRECISION ARENA 0123", HorizontalAlignment.Left, -1, 40).X;
+        float mediumWidth = medium.GetStringSize("PRECISION ARENA 0123", HorizontalAlignment.Left, -1, 40).X;
+        Check(heavyWidth > mediumWidth + 1f, $"weight 900 is not wider than weight 500 ({heavyWidth} vs {mediumWidth}): the variation axis is not applied");
+
+        Theme theme = NeonTheme.Build();
+        Check(NeonTheme.Variations.Count >= 15, "the theme lists too few variations");
+        foreach ((string name, string baseType) in NeonTheme.Variations)
+        {
+            Check(theme.GetTypeVariationBase(name) == baseType, $"variation {name} has base '{theme.GetTypeVariationBase(name)}', not '{baseType}'");
+        }
+
+        foreach (string type in theme.GetFontSizeTypeList())
+        {
+            foreach (string item in theme.GetFontSizeList(type))
+            {
+                int size = theme.GetFontSize(item, type);
+                Check(size >= 18, $"{type}/{item} font size {size} is below the 18 unit floor");
+            }
+        }
+
+        Node backdrop = _main.GetChild(0);
+        Check(backdrop is Backdrop { MouseFilter: Control.MouseFilterEnum.Ignore }, "the backdrop is not Main's first child with MouseFilter Ignore");
+    }
 
     /// <summary>S18: the practice pointer captures the mouse for the countdown and round, scales motion by the sensitivity, keeps a trail, and frees the mouse on every exit path.</summary>
     private IEnumerable<bool> PracticePointerScenario()
