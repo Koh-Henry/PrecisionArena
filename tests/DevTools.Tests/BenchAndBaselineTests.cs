@@ -43,7 +43,7 @@ public class BenchTests
         Assert.Equal(7_199, report.Adapter.Single(c => c.LagTicks == 1 && c.QueuedShots == 0).Pumps);
         Assert.Equal(7_199 / 30, report.Adapter.Single(c => c.LagTicks == 30 && c.QueuedShots == 4).Pumps);
         Assert.True(report.Lag31Aborts);
-        #if DEBUG
+#if DEBUG
         Assert.Equal("Debug", report.BuildConfiguration);
 #else
         Assert.Equal("Release", report.BuildConfiguration);
@@ -54,6 +54,7 @@ public class BenchTests
     public void Markdown_has_both_tables_and_the_budget_lines()
     {
         string md = SimulationBench.ToMarkdown(SimulationBench.Run(1, 0, "b"));
+        MarkdownTables.AssertWellFormed(md);
 #if DEBUG
         Assert.Contains("WARNING: built in Debug", md, StringComparison.Ordinal);
 #else
@@ -147,6 +148,7 @@ public class BaselineReportTests
         Save(dir, "B3", Report(3, "moving_click_v1", "samples", true, new long[] { 4_160 }));
 
         string md = BaselineReport.Build(dir.Path);
+        MarkdownTables.AssertWellFormed(md);
 
         Assert.Contains("## B1", md, StringComparison.Ordinal);
         Assert.Contains("## B3", md, StringComparison.Ordinal);
@@ -173,13 +175,21 @@ public class BaselineReportTests
         Directory.CreateDirectory(Path.Combine(dir.Path, "B9"));
 
         string md = BaselineReport.Build(dir.Path);
+        MarkdownTables.AssertWellFormed(md);
 
         Assert.Contains("WARNING: mixed options in one configuration", md, StringComparison.Ordinal);
         Assert.Contains("| Input consistency | FAILED in 1 of 2 rounds |", md, StringComparison.Ordinal);
         Assert.Contains("## B9\n\nNo reports.", md, StringComparison.Ordinal);
     }
 
-[Fact]    public void A_ticks_per_pump_array_of_the_wrong_length_is_rejected()    {        using var dir = new TempDir();        Save(dir, "B1", Report(1, "static_click_v1", "timing", null, new long[] { 4_000 }, pumpLength: 33));        Assert.Contains("ticksPerPump", Assert.Throws<InvalidDataException>(() => BaselineReport.Build(dir.Path)).Message, StringComparison.Ordinal);    }
+    [Fact]
+    public void A_ticks_per_pump_array_of_the_wrong_length_is_rejected()
+    {
+        using var dir = new TempDir();
+        Save(dir, "B1", Report(1, "static_click_v1", "timing", null, new long[] { 4_000 }, pumpLength: 33));
+        Assert.Contains("ticksPerPump", Assert.Throws<InvalidDataException>(() => BaselineReport.Build(dir.Path)).Message, StringComparison.Ordinal);
+    }
+
     [Fact]
     public void Bad_input_is_rejected()
     {
@@ -208,4 +218,26 @@ public class BaselineReportTests
         Assert.StartsWith("# Baseline report", File.ReadAllText(outFile), StringComparison.Ordinal);
         Assert.Contains("wrote ", output.ToString(), StringComparison.Ordinal);
     }
+}
+
+internal static class MarkdownTables
+{
+    /// <summary>Every table header line must be followed by a delimiter row with the same number of cells, or GitHub will not render it.</summary>
+    public static void AssertWellFormed(string markdown)
+    {
+        string[] lines = markdown.Split('\n');
+        int tables = 0;
+        for (int i = 0; i + 1 < lines.Length; i++)
+        {
+            if (lines[i].StartsWith('|') && lines[i + 1].StartsWith("|---", StringComparison.Ordinal))
+            {
+                tables++;
+                Assert.True(Cells(lines[i]) == Cells(lines[i + 1]), $"table header has {Cells(lines[i])} cells but the delimiter row has {Cells(lines[i + 1])}: {lines[i]}");
+            }
+        }
+
+        Assert.True(tables > 0, "no markdown table found");
+    }
+
+    private static int Cells(string row) => row.Trim().Trim('|').Split('|').Length;
 }

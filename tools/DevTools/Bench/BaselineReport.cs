@@ -72,7 +72,7 @@ public static class BaselineReport
         DiagnosticsEnvironment env = reports[0].Environment;
         md.Append(CultureInfo.InvariantCulture, $"Adapter {env.Adapter} ({env.AdapterVendor}), driver {env.RenderingDriver}, refresh {env.RefreshHz:0.##} Hz, Godot {env.GodotVersion}, .NET {env.Runtime}, startup {Join(reports.Select(r => r.Environment.StartupMs))} ms\n\n");
 
-        md.Append("| Mode | Rounds | Frame P50 µs | P95 | P99 | Max | Within 6.94 ms at P99 | Stalls >50 ms | >250 ms | Process P50 µs | P95 | P99 | Max |\n|---|---|---|---|---|---|---|---|---|---|---|---|\n");
+        md.Append("| Mode | Rounds | Frame P50 µs | P95 | P99 | Max | Within 6.94 ms at P99 | Stalls >50 ms | >250 ms | Process P50 µs | P95 | P99 | Max |\n|---|---|---|---|---|---|---|---|---|---|---|---|---|\n");
         foreach (IGrouping<string, DiagnosticsReport> mode in reports.GroupBy(r => r.RulesetId).OrderBy(g => g.Key, StringComparer.Ordinal))
         {
             Merged frames = Merged.Of(mode.Select(r => r.Frames.IntervalUs));
