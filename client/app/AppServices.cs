@@ -26,7 +26,11 @@ public sealed class AppServices
         HistoryStore = new HistoryStore(files, dataDirectory, _utcNow);
         HistoryLoadResult loaded = HistoryStore.Load();
         Recorder = new PracticeRecorder(loaded.History, HistoryStore, new ReplayArchive(files, dataDirectory));
-        StartupMessage = settingsMessage is null ? loaded.Message : loaded.Message is null ? settingsMessage : settingsMessage + " " + loaded.Message;
+        CustomCursor = new CustomCursorImage(dataDirectory);
+        CursorLooks.Init(CustomCursor);
+        string? customMessage = CustomCursor.Load() is null ? null : "Custom cursor image could not be loaded; Clean ring is used.";
+        string joined = string.Join(" ", new[] { settingsMessage, loaded.Message, customMessage }.Where(m => m is not null));
+        StartupMessage = joined.Length == 0 ? null : joined;
         Protection = new ProtectionGuard(protection, GD.PushWarning);
         Protection.Initialize();
         _diagnosticsArchive = new DiagnosticsArchive(files, dataDirectory);
@@ -48,6 +52,12 @@ public sealed class AppServices
     public PracticeSettings Settings { get; private set; }
 
     public string? StartupMessage { get; }
+
+    /// <summary>The player's own cursor image, loaded at startup.</summary>
+    public CustomCursorImage CustomCursor { get; }
+
+    /// <summary>Raised by <see cref="UpdateSettings"/> after the new settings are stored.</summary>
+    public event Action<PracticeSettings>? SettingsChanged;
 
     /// <summary>Practice never depends on it; a failure only changes its status.</summary>
     public ProtectionGuard Protection { get; }
@@ -116,6 +126,7 @@ public sealed class AppServices
     {
         Settings = settings;
         Apply(settings);
+        SettingsChanged?.Invoke(settings);
         return _settings.Save(settings);
     }
 

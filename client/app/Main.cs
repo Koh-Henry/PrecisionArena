@@ -38,6 +38,8 @@ public partial class Main : Node
 
     public SceneRouter Router { get; private set; } = null!;
 
+    public MenuPointer Pointer { get; private set; } = null!;
+
     public override void _Ready()
     {
         var hash = RulesetHash.Compute(Ruleset.StaticClickV1);
@@ -69,8 +71,23 @@ public partial class Main : Node
         GD.Print(Services.Protection.Status.ToLogLine());
         _startupPending = options.Diagnostics != DiagnosticsLevel.Off;
         AppServices.Apply(Services.Settings);
+        Pointer = new MenuPointer(Services.CustomCursor) { Name = "MenuPointer" };
+        AddChild(Pointer);
+        Services.SettingsChanged += Pointer.Apply;
+        GetTree().Root.SizeChanged += OnWindowResized;
+        Pointer.Apply(Services.Settings);
         Router = new SceneRouter(GetNode<Node>("ScreenRoot"), Services);
         Router.ShowMenu(Services.StartupMessage);
+    }
+
+    private void OnWindowResized() => Pointer.Apply(Services.Settings);
+
+    public override void _ExitTree()
+    {
+        if (Pointer is not null)
+        {
+            GetTree().Root.SizeChanged -= OnWindowResized;
+        }
     }
 
     /// <summary>With diagnostics on: startup time from process start to the first frame that shows the menu.</summary>

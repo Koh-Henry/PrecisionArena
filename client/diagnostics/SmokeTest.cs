@@ -121,14 +121,73 @@ public partial class SmokeTest : Node
         {
             yield return step;
         }
+
+        foreach (bool step in CustomCursorImport())
+        {
+            yield return step;
+        }
+    }
+
+    /// <summary>S16: a valid PNG imports and shows as the custom look and menu pointer; oversized, header-only bomb, non-PNG and over-1-MiB files are refused and leave the stored file alone; a missing stored file falls back to ring.</summary>
+    private IEnumerable<bool> CustomCursorImport()
+    {
+        _scenario = "S16";
+        CustomCursorImage custom = _main.Services.CustomCursor;
+        string temp = Path.Combine(_dataDirectory, "s16-temp");
+        Directory.CreateDirectory(temp);
+        try
+        {
+            string valid = Path.Combine(temp, "valid.png");
+            Check(Image.CreateEmpty(64, 64, false, Image.Format.Rgba8).SavePng(valid) == Error.Ok, "could not write the 64x64 test PNG");
+            Check(custom.Import(valid) is null, "a valid 64x64 PNG was refused");
+            Check(File.Exists(custom.StoredPath), "the stored custom.png does not exist after import");
+            Check(custom.Texture is not null && custom.Image is not null, "no texture after import");
+            Check(CursorLooks.Resolve("custom").Id == "custom", "custom did not resolve to custom after import");
+            _main.Pointer.Apply(_main.Services.Settings with { CursorLook = "custom" });
+            Check(_main.Pointer.AppliedLookId == "custom", "the menu pointer did not apply the custom look");
+            byte[] stored = File.ReadAllBytes(custom.StoredPath);
+
+            string big = Path.Combine(temp, "big.png");
+            Check(Image.CreateEmpty(600, 600, false, Image.Format.Rgba8).SavePng(big) == Error.Ok, "could not write the 600x600 test PNG");
+            Check(custom.Import(big) == "The image must be 16 to 512 pixels on each side.", "600x600 was not refused with the size message");
+
+            string bomb = Path.Combine(temp, "bomb.png");
+            byte[] header = new byte[33];
+            new byte[] { 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 13, (byte)'I', (byte)'H', (byte)'D', (byte)'R', 0, 0, 0x4E, 0x20, 0, 0, 0x4E, 0x20 }.CopyTo(header, 0);
+            File.WriteAllBytes(bomb, header);
+            Check(custom.Import(bomb) == "The image must be 16 to 512 pixels on each side.", "the 20000x20000 header-only file was not refused from its header");
+
+            string text = Path.Combine(temp, "text.png");
+            File.WriteAllBytes(text, System.Text.Encoding.UTF8.GetBytes("this is not a png file at all, just text"));
+            Check(custom.Import(text) == "The file is not a PNG image.", "non-PNG bytes were not refused");
+
+            string huge = Path.Combine(temp, "huge.png");
+            File.WriteAllBytes(huge, new byte[1_048_577]);
+            Check(custom.Import(huge) == "The image is larger than 1 MiB.", "a file over 1 MiB was not refused");
+
+            Check(File.ReadAllBytes(custom.StoredPath).SequenceEqual(stored), "a refused import changed the stored file");
+            Check(!File.Exists(custom.StoredPath + ".tmp"), "a temp file was left behind");
+
+            File.Delete(custom.StoredPath);
+            Check(custom.Load() is null, "Load reported a problem when no file exists");
+            Check(CursorLooks.Resolve("custom").Id == "ring", "custom did not fall back to ring without a stored file");
+            _main.Pointer.Apply(_main.Services.Settings with { CursorLook = "custom" });
+            Check(_main.Pointer.AppliedLookId == "ring", "the menu pointer did not fall back to ring");
+        }
+        finally
+        {
+            Directory.Delete(temp, recursive: true);
+        }
+
+        yield return true;
     }
 
     /// <summary>S15: the look registry lists ring, glow and accent in order, unknown ids resolve to ring, and every look draws at several sizes and opacities without throwing.</summary>
     private IEnumerable<bool> CursorLookDrawing()
     {
         _scenario = "S15";
-        Check(CursorLooks.All.Select(l => l.Id).SequenceEqual(new[] { "ring", "glow", "accent" }), "look ids are not ring, glow, accent");
-        Check(CursorLooks.All.Select(l => l.DisplayName).SequenceEqual(new[] { "Clean ring", "Soft glow", "Accent ring" }), "look display names differ");
+        Check(CursorLooks.All.Select(l => l.Id).SequenceEqual(new[] { "ring", "glow", "accent", "custom" }), "look ids are not ring, glow, accent, custom");
+        Check(CursorLooks.All.Select(l => l.DisplayName).SequenceEqual(new[] { "Clean ring", "Soft glow", "Accent ring", "Custom image" }), "look display names differ");
         Check(CursorLooks.Resolve("nope").Id == "ring", "an unknown look id did not resolve to ring");
         LookDrawProbe probe = new();
         AddChild(probe);

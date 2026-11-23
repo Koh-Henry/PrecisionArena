@@ -8,16 +8,24 @@ public static class CursorLooks
 {
     public const string DefaultId = "ring";
 
+    private static readonly CustomImageLook Custom = new();
+
     public static IReadOnlyList<ICursorLook> All { get; } = new ICursorLook[]
     {
         new CleanRingLook(),
         new SoftGlowLook(),
         new AccentRingLook(),
+        Custom,
     };
 
     public static IReadOnlySet<string> Ids { get; } = All.Select(l => l.Id).ToHashSet();
 
-    /// <summary>The look with this id, or the default ring look when the id is unknown.</summary>
+    private static readonly Dictionary<string, ICursorLook> ById = All.ToDictionary(l => l.Id);
+
+    /// <summary>Hooks the custom look to its image; called once at startup, before any look is resolved.</summary>
+    public static void Init(CustomCursorImage custom) => Custom.Source = custom;
+
+    /// <summary>The look with this id, or the default ring look when the id is unknown or the custom image is not loaded. Not for per-frame use.</summary>
     public static ICursorLook Resolve(string id) =>
-        All.FirstOrDefault(l => l.Id == id) ?? All.First(l => l.Id == DefaultId);
+        ById.TryGetValue(id, out ICursorLook? look) && (look != Custom || Custom.HasImage) ? look : ById[DefaultId];
 }
