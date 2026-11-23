@@ -6,7 +6,7 @@ namespace PrecisionArena.Client;
 /// In a Label's shader <c>UV</c> addresses the font atlas, so the horizontal position comes from <c>VERTEX.x</c> and the label's width.</summary>
 public static class TitleGradient
 {
-    // Godot also runs the material for the shadow glyphs (their colour alpha is below 1), which are dropped here: the glow is the separate label behind.
+    // In fragment() COLOR already holds the vertex colour times the TEXTURE sample, so COLOR.a is the glyph coverage and is used once. The title label has no shadow or outline (TitleGradientLabel); the glow is the separate TitleGlow label behind it.
     private const string Code = @"shader_type canvas_item;
 
 uniform vec4 cyan : source_color = vec4(0.0, 0.898, 1.0, 1.0);
@@ -21,9 +21,7 @@ void vertex() {
 
 void fragment() {
     float t = clamp(local_x / max(label_width, 1.0), 0.0, 1.0);
-    vec4 glyph = texture(TEXTURE, UV);
-    float fill = step(0.99, COLOR.a);
-    COLOR = vec4(mix(cyan.rgb, magenta.rgb, t), glyph.a * COLOR.a * fill);
+    COLOR = vec4(mix(cyan.rgb, magenta.rgb, t), COLOR.a);
 }";
 
     private static ShaderMaterial? _material;
@@ -41,16 +39,15 @@ void fragment() {
         return _material;
     }
 
-    /// <summary>A <see cref="NeonTheme.TitleLabel"/> that shrinks to its text and fills it with the gradient, with the magenta glow drawn by a transparent copy behind it.</summary>
+    /// <summary>A <see cref="NeonTheme.TitleGradientLabel"/> that shrinks to its text and fills it with the gradient, with the magenta glow drawn by a transparent-fill copy behind it.</summary>
     public static Label Create(string text)
     {
-        Label title = Ui.Text(text, NeonTheme.TitleLabel);
+        Label title = Ui.Text(text, NeonTheme.TitleGradientLabel);
         title.SizeFlagsHorizontal = Control.SizeFlags.ShrinkCenter;
         title.Material = Material();
-        Label glow = Ui.Text(text, NeonTheme.TitleLabel);
+        Label glow = Ui.Text(text, NeonTheme.TitleGlow);
         glow.ShowBehindParent = true;
         glow.SetAnchorsPreset(Control.LayoutPreset.FullRect);
-        glow.AddThemeColorOverride("font_color", Colors.Transparent);  // only the theme's magenta shadow shows
         title.AddChild(glow);
         title.Resized += () => Material().SetShaderParameter("label_width", title.Size.X);
         return title;

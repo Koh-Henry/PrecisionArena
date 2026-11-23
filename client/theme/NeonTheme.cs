@@ -7,6 +7,8 @@ namespace PrecisionArena.Client;
 public static class NeonTheme
 {
     public const string TitleLabel = "TitleLabel";
+    public const string TitleGradientLabel = "TitleGradientLabel";
+    public const string TitleGlow = "TitleGlow";
     public const string HeadingLabel = "HeadingLabel";
     public const string SectionLabel = "SectionLabel";
     public const string MutedLabel = "MutedLabel";
@@ -26,6 +28,8 @@ public static class NeonTheme
     public static IReadOnlyList<(string Name, string Base)> Variations { get; } = new[]
     {
         (TitleLabel, "Label"),
+        (TitleGradientLabel, "Label"),
+        (TitleGlow, "Label"),
         (HeadingLabel, "Label"),
         (SectionLabel, "Label"),
         (MutedLabel, "Label"),
@@ -116,6 +120,12 @@ public static class NeonTheme
 
         theme.SetTypeVariation(TitleLabel, "Label");
         LabelStyle(theme, TitleLabel, NeonFonts.Display(900), 104, NeonPalette.Cyan, With(NeonPalette.Magenta, 0.55f), 10);
+
+        // The gradient title is recoloured by a shader, so it has no shadow; the glow is a transparent-fill copy behind it.
+        theme.SetTypeVariation(TitleGradientLabel, "Label");
+        LabelStyle(theme, TitleGradientLabel, NeonFonts.Display(900), 104, NeonPalette.Cyan, Colors.Transparent, 0);  // explicit zeros: Label defaults to a 1 unit shadow offset
+        theme.SetTypeVariation(TitleGlow, "Label");
+        LabelStyle(theme, TitleGlow, NeonFonts.Display(900), 104, Colors.Transparent, With(NeonPalette.Magenta, 0.55f), 10);
 
         theme.SetTypeVariation(HeadingLabel, "Label");
         LabelStyle(theme, HeadingLabel, NeonFonts.Display(700), 56, NeonPalette.Cyan, With(NeonPalette.Cyan, 0.5f), 8);

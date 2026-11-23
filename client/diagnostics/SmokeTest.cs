@@ -247,9 +247,13 @@ public partial class SmokeTest : Node
         // The main menu: gradient title, primary Start, a centred column, and a long startup message that wraps inside 900 units.
         yield return true;
         MainMenu menu = Screen<MainMenu>();
-        Label? title = Labels(menu).FirstOrDefault(l => l.Text == "Precision Arena" && l.ThemeTypeVariation == NeonTheme.TitleLabel);
-        Check(title is not null, "the menu title does not use the TitleLabel variation");
+        Label? title = Labels(menu).FirstOrDefault(l => l.Text == "Precision Arena" && l.ThemeTypeVariation == NeonTheme.TitleGradientLabel);
+        Check(title is not null, "the menu title does not use the TitleGradientLabel variation");
         Check(ReferenceEquals(title!.Material, TitleGradient.Material()), "the menu title does not carry the TitleGradient material");
+        Label? glowTitle = Labels(menu).FirstOrDefault(l => l.ThemeTypeVariation == NeonTheme.TitleGlow);
+        Check(glowTitle is not null && glowTitle.Text == title.Text && glowTitle.Material is null && glowTitle.ShowBehindParent && glowTitle.GetParent() == title, "the title glow label is missing, has a material, has other text or is not drawn behind the title");
+        Check(!title.HasThemeColorOverride("font_color") && !glowTitle!.HasThemeColorOverride("font_color"), "a title label carries a font colour override");
+        Check(title.GetThemeConstant("shadow_outline_size") == 0 && title.GetThemeColor("font_shadow_color").A == 0f, "the gradient title label has a shadow or outline of its own");
         Check(menu.StartButton.ThemeTypeVariation == NeonTheme.PrimaryButton, "the Start button is not the PrimaryButton variation");
         Check(Mathf.Abs(menu.Content.GetGlobalRect().GetCenter().X - 960f) <= 1f, $"the menu column is centred on {menu.Content.GetGlobalRect().GetCenter().X}, not 960");
 
