@@ -111,3 +111,15 @@ Closes M0. The exported release build must run where no editor, SDK or separatel
 | E8 | Renderer | Adapter and rendering driver recorded from the log | |
 | E9 | Debug export (dev machine) | `PrecisionArena.console.exe` shows console output; E3 and E4 pass | |
 | E10 | Release export (dev machine) | P1, P2, P5, P6, D1 and D4 re-run on `artifacts\windows-x64-release\PrecisionArena.exe` | |
+
+## Neon UI
+
+Capture the screenshots with `pwsh tools/ui_screenshots.ps1` (opens a window briefly).
+
+| ID | Check | Expected | Result |
+|---|---|---|---|
+| U1 | Review `artifacts/ui/1280x720/*.png` and `artifacts/ui/2560x1440/*.png` against the mockups | Same look; nothing clipped; centred | |
+| U2 | Every screen at 1280×720 windowed and fullscreen | Text legible; glow doesn't blur text; letterbox bars dark purple | |
+| U3 | Hover and Tab focus on menu buttons | Hover brightens the glow; focus shows a magenta outline distinct from hover | |
+| U4 | Play a round with `-- --diagnostics` | Frame P99 still within 6.94 ms (record in the next baseline) | |
+| U5 | Orange targets on the grid, moving and Chaos | Targets stand out; the grid stays faint | |
