@@ -45,14 +45,8 @@ public partial class ResultsScreen : Control
         int rate = Model.Rules.TickRate;
         bool completed = r.Terminal == SessionStates.Completed;
         Label heading = Ui.Text(completed ? "Round complete" : "Round aborted: " + DisplayFormat.AbortReason(r.AbortReason, Model.Record?.Summary.AbortDetail), NeonTheme.HeadingLabel);
-        if (!completed)
-        {
-            // The longest reason wraps inside the panel instead of running off the screen.
-            heading.AutowrapMode = TextServer.AutowrapMode.WordSmart;
-            heading.CustomMinimumSize = new Vector2(900, 0);
-        }
-
         box.AddChild(heading);
+        WrapWhenLong(heading);
         box.AddChild(Ui.Text(DisplayFormat.Score(r.Score), NeonTheme.ScoreLabel));
         box.AddChild(Ui.Text("SCORE", NeonTheme.StatCaption));
 
@@ -77,9 +71,8 @@ public partial class ResultsScreen : Control
         RecordText = DisplayFormat.RecordLine(Model.Record);
         Label record = Ui.Text(RecordText, NeonTheme.MutedLabel);
         record.Visible = RecordText.Length > 0;
-        record.AutowrapMode = TextServer.AutowrapMode.WordSmart;
-        record.CustomMinimumSize = new Vector2(900, 0);
         box.AddChild(record);
+        WrapWhenLong(record);
         box.AddChild(Ui.Text("Local Practice — unverified", NeonTheme.MutedLabel));
 
         var buttons = new HBoxContainer { Alignment = BoxContainer.AlignmentMode.Center };
@@ -89,6 +82,21 @@ public partial class ResultsScreen : Control
         MenuButton = Ui.Button("Menu", () => _router.ShowMenu());
         buttons.AddChild(RetryButton);
         buttons.AddChild(MenuButton);
+    }
+
+    /// <summary>Free text wraps at 900 units only when it is wider than that (measured with the theme font, so the label must already be in the tree); shorter text keeps the panel at its natural width.</summary>
+    private static void WrapWhenLong(Label label)
+    {
+        const float MaxWidth = 900f;
+        Font font = label.GetThemeFont("font");
+        int size = label.GetThemeFontSize("font_size");
+        if (font.GetStringSize(label.Text, HorizontalAlignment.Left, -1, size).X <= MaxWidth)
+        {
+            return;
+        }
+
+        label.AutowrapMode = TextServer.AutowrapMode.WordSmart;
+        label.CustomMinimumSize = new Vector2(MaxWidth, 0);
     }
 
     private static void AddStat(GridContainer grid, string value, string caption)

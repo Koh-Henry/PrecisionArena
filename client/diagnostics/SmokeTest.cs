@@ -329,6 +329,7 @@ public partial class SmokeTest : Node
         Check(badge is not null && badge.IsVisibleInTree(), "the badge is hidden on a new best");
         Rect2 panel = results.Panel.GetGlobalRect();
         Check(panel.Encloses(record!.GetGlobalRect()) && panel.Encloses(badge!.GetGlobalRect()), "the badge or record line leaves the panel");
+        Check(record.AutowrapMode == TextServer.AutowrapMode.WordSmart && record.GetGlobalRect().Size.X <= 900.5f, "the long record line does not wrap at 900");
         ResultsPanelChecks(results);
     }
 
@@ -382,6 +383,20 @@ public partial class SmokeTest : Node
         Rect2 panel = results.Panel.GetGlobalRect();
         Rect2 text = heading!.GetGlobalRect();
         Check(panel.Encloses(text), $"the aborted heading {text} leaves the panel {panel}");
+        Check(heading.AutowrapMode == TextServer.AutowrapMode.WordSmart && text.Size.X <= 900.5f, "the long aborted heading does not wrap at 900");
+        ResultsPanelChecks(results);
+
+        Router.ShowResults(new ResultsModel(aborted with { AbortReason = "focusLoss" }, request, rules, null));
+        foreach (bool s in WaitFor<ResultsScreen>())
+        {
+            yield return s;
+        }
+
+        yield return true;
+        results = Screen<ResultsScreen>();
+        Label? shortHeading = Labels(results).FirstOrDefault(l => l.Text == "Round aborted: focus lost");
+        Check(shortHeading is not null && shortHeading.AutowrapMode == TextServer.AutowrapMode.Off, "the short aborted heading wraps or is missing");
+        Check(results.Panel.GetGlobalRect().Size.X < 1000f, $"a short-abort results panel is {results.Panel.GetGlobalRect().Size.X} wide");
         ResultsPanelChecks(results);
     }
 
@@ -1079,6 +1094,8 @@ public partial class SmokeTest : Node
         Check(results.Model.Record is { Saved: true, NewPersonalBest: true }, $"first round not saved as a best: {results.RecordText}");
         yield return true;
         ResultsPanelChecks(results);
+        Check(results.Panel.GetGlobalRect().Size.X < 1000f, $"a short-record results panel is {results.Panel.GetGlobalRect().Size.X} wide");
+        Check(Labels(results).Where(l => l.Text == results.RecordText || l.Text == "Round complete").All(l => l.AutowrapMode == TextServer.AutowrapMode.Off), "a short results line wraps");
 
         // S2: moving round completes.
         _scenario = "S2";
