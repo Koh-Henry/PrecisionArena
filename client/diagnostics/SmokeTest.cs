@@ -116,6 +116,59 @@ public partial class SmokeTest : Node
         {
             yield return step;
         }
+
+        foreach (bool step in CursorLookDrawing())
+        {
+            yield return step;
+        }
+    }
+
+    /// <summary>S15: the look registry lists ring, glow and accent in order, unknown ids resolve to ring, and every look draws at several sizes and opacities without throwing.</summary>
+    private IEnumerable<bool> CursorLookDrawing()
+    {
+        _scenario = "S15";
+        Check(CursorLooks.All.Select(l => l.Id).SequenceEqual(new[] { "ring", "glow", "accent" }), "look ids are not ring, glow, accent");
+        Check(CursorLooks.All.Select(l => l.DisplayName).SequenceEqual(new[] { "Clean ring", "Soft glow", "Accent ring" }), "look display names differ");
+        Check(CursorLooks.Resolve("nope").Id == "ring", "an unknown look id did not resolve to ring");
+        LookDrawProbe probe = new();
+        AddChild(probe);
+        yield return true;
+        yield return true;
+        Check(probe.Draws > 0, "the look probe never drew");
+        Check(probe.Failure is null, $"drawing a look threw: {probe.Failure}");
+        probe.QueueFree();
+        yield return true;
+    }
+
+    /// <summary>Throwaway canvas that draws every look at several sizes and opacities and records the first exception.</summary>
+    private sealed partial class LookDrawProbe : Node2D
+    {
+        public int Draws { get; private set; }
+
+        public string? Failure { get; private set; }
+
+        public override void _Draw()
+        {
+            try
+            {
+                foreach (ICursorLook look in CursorLooks.All)
+                {
+                    foreach (float size in new[] { 16f, 40f, 96f })
+                    {
+                        foreach (float opacity in new[] { 1f, 0.25f })
+                        {
+                            look.Draw(this, new Vector2(200, 200), size, 1f, opacity);
+                        }
+                    }
+                }
+
+                Draws++;
+            }
+            catch (Exception ex)
+            {
+                Failure ??= ex.ToString();
+            }
+        }
     }
 
     /// <summary>S14: a full round completes for each new mode, Chaos expires nothing, and the history filter lists All plus the four menu names.</summary>
