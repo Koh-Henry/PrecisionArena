@@ -223,6 +223,7 @@ public partial class SmokeTest : Node
         }
 
         Check(Labels(screen).Count(l => l.ThemeTypeVariation == NeonTheme.AbortedText) == 5, "the aborted rows do not use AbortedText");
+        CheckHistoryColumnsAligned(screen, scroll, "a scrolling table");
         Label abortedLabel = Labels(screen).First(l => l.ThemeTypeVariation == NeonTheme.AbortedText);
         Check(abortedLabel.Text == "Aborted: focus lost" && abortedLabel.GetThemeColor("font_color") == NeonPalette.Miss, "an aborted row is not worded or coloured as a miss");
         Check(Labels(screen).All(l => !l.HasThemeFontSizeOverride("font_size") && !l.HasThemeColorOverride("font_color")), "a history label carries a raw style override");
@@ -232,6 +233,23 @@ public partial class SmokeTest : Node
         int chaos = history.Entries.Count(e => e.Mode == PracticeSummary.ChaosMode);
         Check(screen.RowCount == chaos && screen.RowCount < 40, $"the chaos filter lists {screen.RowCount}, expected {chaos}");
         Check(screen.BestCards.GetChildCount() == history.Bests().Count(b => b.Mode == PracticeSummary.ChaosMode), "the chaos filter leaves the wrong cards");
+        yield return true;
+        yield return true;
+        Check(screen.RowCount <= 10, $"the chaos filter still lists {screen.RowCount} rows, too many to be a short table");
+        CheckHistoryColumnsAligned(screen, scroll, "a short table");
+    }
+
+    /// <summary>Every header caption is centred over the matching cell of the first row, whether or not the rows scroll.</summary>
+    private void CheckHistoryColumnsAligned(HistoryScreen screen, ScrollContainer scroll, string what)
+    {
+        Label[] headings = Labels(screen).Where(l => l.ThemeTypeVariation == NeonTheme.SectionLabel && l.Text != "PERSONAL BESTS").ToArray();
+        Label[] cells = Labels(scroll).Take(6).ToArray();
+        Check(headings.Length == 6 && cells.Length == 6, $"{what}: found {headings.Length} headings and {cells.Length} first-row cells");
+        for (int i = 0; i < 6; i++)
+        {
+            float shift = headings[i].GetGlobalRect().GetCenter().X - cells[i].GetGlobalRect().GetCenter().X;
+            Check(Mathf.Abs(shift) <= 1f, $"{what}: heading '{headings[i].Text}' is {shift} off its column");
+        }
     }
 
     private IEnumerable<bool> OpenSettings()

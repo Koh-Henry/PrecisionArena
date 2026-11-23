@@ -80,9 +80,19 @@ public partial class HistoryScreen : Control
         column.AddChild(table);
         PanelContainer header = new() { ThemeTypeVariation = NeonTheme.TableHeader };
         header.AddChild(RowOf(i => Ui.Text(Headings[i], NeonTheme.SectionLabel)));
-        table.AddChild(header);
-        var scroll = new ScrollContainer { CustomMinimumSize = new Vector2(0, TableHeight), HorizontalScrollMode = ScrollContainer.ScrollMode.Disabled };
+        var headerGutter = new MarginContainer();
+        headerGutter.AddChild(header);
+        table.AddChild(headerGutter);
+
+        // The scrollbar is always shown, and the header reserves its themed width, so the columns line up with few rows or many.
+        var scroll = new ScrollContainer
+        {
+            CustomMinimumSize = new Vector2(0, TableHeight),
+            HorizontalScrollMode = ScrollContainer.ScrollMode.Disabled,
+            VerticalScrollMode = ScrollContainer.ScrollMode.ShowAlways,
+        };
         table.AddChild(scroll);
+        headerGutter.AddThemeConstantOverride("margin_right", (int)Mathf.Ceil(scroll.GetVScrollBar().GetCombinedMinimumSize().X));
         _rows = new VBoxContainer { SizeFlagsHorizontal = SizeFlags.ExpandFill };
         _rows.AddThemeConstantOverride("separation", 0);
         scroll.AddChild(_rows);
