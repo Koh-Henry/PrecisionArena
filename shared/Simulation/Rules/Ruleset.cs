@@ -14,4 +14,6 @@ public sealed record Ruleset(
     public static Ruleset MovingClickV1 { get; } = new(1, TargetMode.Moving, 120, 7200, 32, 120, 240);
 
     public static Ruleset MovingAnyClickV1 { get; } = new(1, TargetMode.MovingAny, 120, 7200, 32, 120, 240);
+
+    public static Ruleset ChaosClickV1 { get; } = new(1, TargetMode.Chaos, 120, 7200, 32, 7200, 720);
 }
