@@ -19,6 +19,16 @@ public class VirtualCursorTests
     }
 
     [Fact]
+    public void StartAt_clamps_a_pointer_on_the_far_edge_so_the_first_shot_quantizes()
+    {
+        var c = new VirtualCursor(100);
+        c.StartAt(1919.999, 1079.999);
+        Assert.Equal((VirtualCursor.MaxX, VirtualCursor.MaxY), (c.X, c.Y));
+        Assert.True(ArenaQuantizer.TryQuantize(c.X, c.Y, out int qx, out int qy));
+        Assert.Equal((491519, 276479), (qx, qy));
+    }
+
+    [Fact]
     public void Move_scales_by_sensitivity()
     {
         var c = new VirtualCursor(150);

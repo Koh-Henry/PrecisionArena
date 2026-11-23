@@ -22,8 +22,14 @@ public sealed class VirtualCursor
     {
         bool inside = double.IsFinite(localX) && double.IsFinite(localY)
             && localX >= 0 && localX < ArenaLayout.Width && localY >= 0 && localY < ArenaLayout.Height;
-        X = inside ? localX : CentreX;
-        Y = inside ? localY : CentreY;
+        if (inside)
+        {
+            Place(localX, localY);
+            return;
+        }
+
+        X = CentreX;
+        Y = CentreY;
     }
 
     public void Move(double deviceDx, double deviceDy)
