@@ -39,7 +39,7 @@ public static class PayloadLimits
             return NullPayload;
         if (r.SchemaVersion != ProtocolVersion.Current)
             return "SchemaVersion unsupported";
-        if (r.RulesetId is not ("static_click_v1" or "moving_click_v1" or CustomPracticeRulesetId))
+        if (r.RulesetId is not ("static_click_v1" or "moving_click_v1" or "moving_any_click_v1" or "chaos_click_v1" or CustomPracticeRulesetId))
             return "RulesetId unknown";
         if (!IsPrintableAscii(r.InputCategory, 1, MaxInputCategoryLength))
             return "InputCategory must be 1-32 printable ASCII characters";
@@ -93,8 +93,8 @@ public static class PayloadLimits
     {
         if (c.RulesetVersion != 1)
             return "CustomRules.RulesetVersion must be 1";
-        if (c.Mode is < 0 or > 1)
-            return "CustomRules.Mode must be 0 or 1";
+        if (c.Mode is < 0 or > 3)
+            return "CustomRules.Mode must be 0 to 3";
         if (c.TickRate is < 1 or > 1000)
             return "CustomRules.TickRate out of range";
         if (c.TargetRadius is < 16 or > 64)
