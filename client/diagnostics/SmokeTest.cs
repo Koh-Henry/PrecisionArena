@@ -452,7 +452,7 @@ public partial class SmokeTest : Node
             File.WriteAllBytes(huge, new byte[1_048_577]);
             Check(custom.Import(huge) == "The image is larger than 1 MiB.", "a file over 1 MiB was not refused");
 
-            foreach (string odd in new[] { Path.Combine(temp, "bad name.png"), Path.Combine(temp, "bad|name.png"), new string('x', 400) + ".png" })
+            foreach (string odd in new[] { Path.Combine(temp, "bad\0name.png"), Path.Combine(temp, "bad|name.png"), new string('x', 400) + ".png" })
             {
                 string? oddMessage = null;
                 try
