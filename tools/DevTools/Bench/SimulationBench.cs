@@ -60,7 +60,7 @@ public static class SimulationBench
     private const int EmptyLeft = 2_560;
     private const int EmptyRight = 488_960;
 
-    /// <summary><c>(1, mode, r, 60r, 32, r, moving ? 240 : 0)</c>: 60 s, one-second lifetime, valid because 240 × 256 is divisible by r. Chaos is the shipped preset, 120 Hz only.</summary>
+    /// <summary><c>(1, mode, r, 60r, 32, r, speed)</c> with speed 240 for Moving and MovingAny and 0 for Static: 60 s, one-second lifetime, valid because 240 × 256 is divisible by r. Chaos is the shipped <c>ChaosClickV1</c> preset, 120 Hz only.</summary>
     public static Ruleset RulesFor(int tickRate, TargetMode mode) => mode switch
     {
         TargetMode.Chaos => tickRate == 120 ? Ruleset.ChaosClickV1 : throw new ArgumentOutOfRangeException(nameof(tickRate), tickRate, "Chaos is defined only at 120 Hz."),

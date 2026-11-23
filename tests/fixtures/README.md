@@ -32,12 +32,9 @@ Preset hashes (SHA-256 of the canonical key=value form, checked with `shasum -a 
 Regenerate and compare (must print nothing from `git diff`):
 
 ```
-awk '/^```python/{f=1;next}/^```/{f=0}f' tests/fixtures/README.md | python3 -I - tests/fixtures/golden_rounds
-git diff --exit-code tests/fixtures/golden_rounds/static_zero_shots.json tests/fixtures/golden_rounds/moving_three_shots.json
+awk '/^```python/{f=1;next}/^```/{f=0}f' tests/fixtures/README.md | python -I - tests/fixtures/golden_rounds
+git diff --exit-code tests/fixtures/golden_rounds/static_zero_shots.json tests/fixtures/golden_rounds/moving_three_shots.json tests/fixtures/golden_rounds/moving_any_three_shots.json tests/fixtures/golden_rounds/chaos_three_shots.json
 ```
-
-The two new files (`moving_any_three_shots.json`, `chaos_three_shots.json`) are untracked until committed. Once they
-are, include them in the `git diff --exit-code` check.
 
 ```python
 """Independent generator for hand-authored golden fixtures (no C# involved)."""

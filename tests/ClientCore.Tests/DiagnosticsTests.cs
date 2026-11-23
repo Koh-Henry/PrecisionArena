@@ -250,7 +250,7 @@ public class DiagnosticsSerializationTests
     [InlineData("[1,2]")]
     [InlineData("null")]
     [InlineData("{")]
-    public void Rejects_anything_but_a_strict_v1_report(string json) =>
+    public void Rejects_anything_but_a_strict_v2_report(string json) =>
         Assert.Throws<InvalidDataException>(() => DiagnosticsSerializer.Parse(Encoding.UTF8.GetBytes(json)));
 
     [Fact]

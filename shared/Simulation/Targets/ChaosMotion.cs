@@ -115,6 +115,7 @@ public sealed class ChaosMotion
         return Directions.Scaled(speed, heading);
     }
 
+    // One mirror per axis per step is enough: the smallest legal span (824 units) far exceeds the 6-unit maximum step (spec section 5).
     private void Reflect(ref long p, ref long v, ref long d, long min, long max)
     {
         if (p < min)
