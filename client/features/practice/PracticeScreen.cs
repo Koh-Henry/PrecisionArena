@@ -90,7 +90,7 @@ public partial class PracticeScreen : Node
     public override void _ExitTree()
     {
         GetTree().Root.SizeChanged -= OnSizeChanged;
-        Pointer.Release();
+        Pointer?.Release();
         RestoreAccumulation();
     }
 

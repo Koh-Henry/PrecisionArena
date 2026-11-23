@@ -396,11 +396,15 @@ public partial class SmokeTest : Node
             Directory.Delete(temp, recursive: true);
         }
 
-        Click(Ui.Centre(settings.BackButton));
+        // Text typed but never submitted must still count when Escape leaves the screen.
+        settings.SensitivityBox.Text = "3.21";
+        Key(Godot.Key.Escape);
         foreach (bool s in WaitFor<MainMenu>())
         {
             yield return s;
         }
+
+        Check(_main.Services.Settings.SensitivityHundredths == 321, $"unsubmitted sensitivity text was lost on Escape: {_main.Services.Settings.SensitivityHundredths}");
     }
 
     /// <summary>S16: a valid PNG imports and shows as the custom look and menu pointer; oversized, header-only bomb, non-PNG and over-1-MiB files are refused and leave the stored file alone; a missing stored file falls back to ring.</summary>
@@ -447,6 +451,21 @@ public partial class SmokeTest : Node
             string huge = Path.Combine(temp, "huge.png");
             File.WriteAllBytes(huge, new byte[1_048_577]);
             Check(custom.Import(huge) == "The image is larger than 1 MiB.", "a file over 1 MiB was not refused");
+
+            foreach (string odd in new[] { Path.Combine(temp, "bad name.png"), Path.Combine(temp, "bad|name.png"), new string('x', 400) + ".png" })
+            {
+                string? oddMessage = null;
+                try
+                {
+                    oddMessage = custom.Import(odd);
+                }
+                catch (Exception ex)
+                {
+                    throw new SmokeFailure($"Import threw {ex.GetType().Name} for an odd path");
+                }
+
+                Check(oddMessage is not null, "an odd path was accepted");
+            }
 
             Check(File.ReadAllBytes(custom.StoredPath).SequenceEqual(stored), "a refused import changed the stored file");
             Check(!File.Exists(custom.StoredPath + ".tmp"), "a temp file was left behind");

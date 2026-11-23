@@ -53,6 +53,7 @@ public sealed class CustomCursorImage
     /// <summary>Copies a PNG into the data directory. Null on success, otherwise a message; a refused file leaves the stored one untouched.</summary>
     public string? Import(string sourcePath)
     {
+        string temp = StoredPath + ".tmp";
         try
         {
             // Length first, then the header (before any decoder), then the decode. The source path is never read again.
@@ -68,15 +69,25 @@ public sealed class CustomCursorImage
             }
 
             Directory.CreateDirectory(_directory);
-            string temp = StoredPath + ".tmp";
             File.WriteAllBytes(temp, bytes);
             File.Move(temp, StoredPath, overwrite: true);
             Set(image!);
             return null;
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException or ArgumentException)
         {
             return DecodeFailure;
+        }
+        finally
+        {
+            try
+            {
+                File.Delete(temp);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException or ArgumentException)
+            {
+                // A leftover temp file is harmless; the next import overwrites it.
+            }
         }
     }
 
