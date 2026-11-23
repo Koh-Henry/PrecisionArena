@@ -10,6 +10,7 @@ public partial class MainMenu : Control
     private SceneRouter _router = null!;
     private AppServices _services = null!;
     private PracticeMode _mode;
+    private Label? _rulesLabel;
 
     public string? Message { get; private set; }
 
@@ -50,17 +51,20 @@ public partial class MainMenu : Control
         foreach (PracticeMode mode in PracticeModes.All)
         {
             PracticeMode captured = mode;
-            Button button = Ui.Toggle(PracticeModes.MenuName(mode), group, () => _mode = captured);
+            Button button = Ui.Toggle(PracticeModes.MenuName(mode), group, () =>
+            {
+                _mode = captured;
+                RefreshRulesLabel();
+            });
             button.ButtonPressed = mode == _mode;
             buttons.Add(button);
             modes.AddChild(button);
         }
 
         ModeButtons = buttons;
-        string rules = settings.IsCustom
-            ? $"Custom practice: radius {settings.TargetRadius}, lifetime {DisplayFormat.Seconds(settings.LifetimeTicks, RulesetCatalog.TickRateFor(settings.DefaultMode))} s"
-            : "Preset rules";
-        box.AddChild(Ui.Label(rules, 22));
+        _rulesLabel = Ui.Label(string.Empty, 22);
+        box.AddChild(_rulesLabel);
+        RefreshRulesLabel();
 
         StartButton = Ui.Button("Start", () => _router.ShowPractice(_services.Settings.ToStartRequest(_mode)));
         box.AddChild(StartButton);
@@ -79,5 +83,18 @@ public partial class MainMenu : Control
             message.CustomMinimumSize = new Vector2(900, 0);
             box.AddChild(message);
         }
+    }
+
+    /// <summary>Shows the custom-practice line for the selected mode, or nothing when the mode runs its preset rules.</summary>
+    private void RefreshRulesLabel()
+    {
+        if (_rulesLabel is null)
+        {
+            return;
+        }
+
+        string? label = _services.Settings.CustomLabel(_mode);
+        _rulesLabel.Text = label ?? string.Empty;
+        _rulesLabel.Visible = label is not null;
     }
 }

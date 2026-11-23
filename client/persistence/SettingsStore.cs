@@ -43,8 +43,12 @@ public sealed class SettingsStore
             config.GetValue("practice", "lifetime_ticks", defaults.LifetimeTicks).AsInt32(),
             config.GetValue("display", "fullscreen", defaults.Fullscreen).AsBool(),
             config.GetValue("audio", "master_volume_percent", defaults.MasterVolumePercent).AsInt32(),
-            config.GetValue("practice", "save_replays", defaults.SaveReplays).AsBool());
-        (PracticeSettings settings, IReadOnlyList<string> reset) = raw.Normalize();
+            config.GetValue("practice", "save_replays", defaults.SaveReplays).AsBool(),
+            config.GetValue("mouse", "sensitivity_hundredths", defaults.SensitivityHundredths).AsInt32(),
+            config.GetValue("cursor", "style", defaults.CursorLook).AsString(),
+            config.GetValue("cursor", "size", defaults.CursorSize).AsInt32(),
+            config.GetValue("cursor", "trail", defaults.CursorTrail).AsBool());
+        (PracticeSettings settings, IReadOnlyList<string> reset) = raw.Normalize(CursorLooks.Ids);
         return (settings, reset.Count == 0 ? null : $"Some settings were out of range and were reset: {string.Join(", ", reset)}.");
     }
 
@@ -59,6 +63,10 @@ public sealed class SettingsStore
         config.SetValue("practice", "save_replays", settings.SaveReplays);
         config.SetValue("display", "fullscreen", settings.Fullscreen);
         config.SetValue("audio", "master_volume_percent", settings.MasterVolumePercent);
+        config.SetValue("mouse", "sensitivity_hundredths", settings.SensitivityHundredths);
+        config.SetValue("cursor", "style", settings.CursorLook);
+        config.SetValue("cursor", "size", settings.CursorSize);
+        config.SetValue("cursor", "trail", settings.CursorTrail);
         Directory.CreateDirectory(Path.GetDirectoryName(_path)!);
         Error error = config.Save(_path);
         return error == Error.Ok ? null : $"Settings were not saved ({error}).";

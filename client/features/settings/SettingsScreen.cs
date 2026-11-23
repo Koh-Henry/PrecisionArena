@@ -130,7 +130,7 @@ public partial class SettingsScreen : Control
 
     private void Leave()
     {
-        (PracticeSettings settings, _) = _draft.Normalize();
+        (PracticeSettings settings, _) = _draft.Normalize(CursorLooks.Ids);
         _router.ShowMenu(_services.UpdateSettings(settings));
     }
 }
