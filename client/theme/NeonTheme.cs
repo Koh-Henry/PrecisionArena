@@ -86,8 +86,17 @@ public static class NeonTheme
 
     private static Color With(Color colour, float alpha) => new(colour, alpha);
 
+    /// <summary>The opaque dark the translucent fill of a glowing box is composited onto.</summary>
+    private static readonly Color GlowBase = new("14082A");
+
+    /// <summary>A rounded box. A StyleBoxFlat draws its shadow under the whole box, so a box with a glow gets an opaque fill (the translucent tint composited onto <see cref="GlowBase"/>) and a zero shadow offset: the glow stays outside the border instead of tinting the interior.</summary>
     private static StyleBoxFlat Box(Color fill, Color border, int borderWidth, int radius, Color? shadow = null, int shadowSize = 0)
     {
+        if (shadow is not null && fill.A < 1f)
+        {
+            fill = new Color(GlowBase.Lerp(new Color(fill, 1f), fill.A), 1f);
+        }
+
         var box = new StyleBoxFlat { BgColor = fill, BorderColor = border, AntiAliasing = true };
         box.SetBorderWidthAll(borderWidth);
         box.SetCornerRadiusAll(radius);
@@ -288,6 +297,7 @@ public static class NeonTheme
         theme.SetTypeVariation(StripPanel, "PanelContainer");
         StyleBoxFlat strip = Box(NeonPalette.Strip, NeonPalette.Magenta, 0, 0, With(NeonPalette.Magenta, 0.35f), 8);
         strip.BorderWidthBottom = 2;
+        strip.BgColor = NeonPalette.Strip;  // the spec's 92% fill stays translucent; its glow is below the strip, not under it
         strip.ShadowOffset = new Vector2(0, 4);  // the glow reaches 8 + 4 = 12 units below the strip
         Margins(strip, 38, 0);
         theme.SetStylebox("panel", StripPanel, strip);
