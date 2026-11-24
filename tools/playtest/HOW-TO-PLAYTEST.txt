@@ -1,0 +1,113 @@
+PRECISION ARENA - PLAYTEST GUIDE
+Build: {{BUILD_ID}}   (please mention this build in your feedback)
+
+Thanks for testing! Precision Arena is a practice game: targets appear and
+you click them as fast and accurately as you can. Each round lasts 60
+seconds, after a 3-2-1 countdown.
+
+
+STARTING THE GAME
+-----------------
+1. Right-click the zip and choose "Extract All...". Extract it somewhere
+   simple on your PC, for example your Desktop or C:\Games. Don't run the
+   game from inside the zip.
+2. Open the new folder and double-click PrecisionArena.exe. It must sit
+   next to PrecisionArena.pck and the "data_..." folder. Nothing needs
+   installing.
+3. Windows may show "Windows protected your PC", because the game isn't
+   signed yet. Click "More info", then "Run anyway".
+
+If Windows says it "cannot access the specified device, path, or file":
+- Make sure you ran the .exe from the extracted folder, not from inside
+  the zip.
+- Right-click the downloaded zip > Properties > tick "Unblock" > OK, then
+  extract it again.
+- Check your antivirus hasn't blocked or quarantined PrecisionArena.exe.
+
+To uninstall, delete the folder. Your settings and history are kept in
+%APPDATA%\Godot\app_userdata\Precision Arena
+Delete that folder too if you want a completely fresh start.
+
+
+CONTROLS
+--------
+Mouse            aim (during a round the game draws its own cursor)
+Left click       shoot
+R                restart the round
+Esc              leave the round, or go back from a menu
+F11              fullscreen on/off (in the menus)
+
+
+MODES (pick one on the main menu, then press Start)
+---------------------------------------------------
+Static Click                  targets appear and stay still
+Moving Click (side to side)   targets slide left and right
+Moving: any direction         targets travel in straight lines and bounce off
+                              the edges
+Chaos                         targets swerve and change speed unpredictably,
+                              and stay until you hit them
+
+
+SETTINGS WORTH TRYING
+---------------------
+Sensitivity         0.10 to 5.00. Set it to whatever feels right to you; you
+                    can type an exact number in the box.
+Cursor style        Clean ring, Soft glow, Accent ring, or Custom image (your
+                    own PNG, up to 1 MB and 16-512 pixels wide/high; it may
+                    look blurry at some sizes)
+Cursor size, Cursor trail
+Target radius / Target lifetime   changing these makes a separate "custom"
+                                  setup with its own personal bests
+
+
+WHAT WE'D LIKE YOU TO CHECK
+---------------------------
+1. Did the game start straight away? If not, what happened (exact error
+   text or a screenshot)?
+2. Mouse feel: during a round the game takes over your mouse.
+   - Does the cursor move smoothly and consistently?
+   - Does changing Sensitivity change the speed the way you'd expect?
+   - If you know where it is: does Windows' "Enhance pointer precision"
+     setting make NO difference during a round? It shouldn't.
+3. Getting your mouse back: during a round and during the countdown, try
+   Alt-Tab, Esc, finishing a round, and resizing or snapping the window.
+   Does your normal Windows pointer come back every time? Tell us at once
+   if it ever stays hidden or stuck.
+4. Looks: does anything look off-centre, cut off, overlapping or hard to
+   read? Please tell us your screen resolution, and whether you were
+   windowed or fullscreen.
+5. Modes: are "Moving: any direction" and "Chaos" fun? Too hard, too easy?
+6. Anything else that felt wrong, slow, or confusing.
+
+
+PLEASE INCLUDE IN YOUR FEEDBACK
+-------------------------------
+- Your answers to the questions above, plus screenshots if you can
+  (Win+Shift+S)
+- Your PC: Windows version, processor and graphics card (Settings >
+  System > About shows most of this)
+- Your monitor: resolution and refresh rate (60 Hz, 144 Hz, ...)
+- Your mouse: model, and its DPI / polling rate if you know them
+- The build number at the top of this file
+
+
+OPTIONAL: PERFORMANCE RECORDING
+-------------------------------
+To help us check smoothness, start the game with
+"Run with diagnostics.bat" instead of the .exe and play a few rounds.
+Each round then saves a small report to
+%APPDATA%\Godot\app_userdata\Precision Arena\diagnostics
+Please zip that folder and send it with your feedback. It contains timing
+figures, your game settings and your PC's hardware names (processor,
+graphics card, Windows version), and nothing else.
+
+
+KNOWN LIMITATIONS
+-----------------
+- Windows warns about the game because it isn't signed yet (see above).
+- Mouse and keyboard only; there's no gamepad support.
+- Practice only: there's no online play, and scores are stored on your PC
+  only.
+- The game's cursor can trail your hand very slightly (about one frame).
+  If it feels laggy, please tell us.
+- The display font draws zeros with a slash. That's intentional.
