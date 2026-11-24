@@ -51,6 +51,16 @@ public sealed class ShotRequestLimitsTests
     [Fact]
     public void Valid_shot_is_accepted() => Assert.Null(PayloadLimits.Validate(Samples.Shot()));
 
+    [Theory]
+    [InlineData("moving_any_click_v1")]
+    [InlineData("chaos_click_v1")]
+    public void New_mode_preset_ids_are_accepted(string id) =>
+        Assert.Null(PayloadLimits.Validate(Samples.Start() with { RulesetId = id }));
+
+    [Fact]
+    public void Custom_request_with_chaos_mode_passes_structural_checks() =>
+        Assert.Null(PayloadLimits.Validate(Samples.Custom() with { CustomRules = Samples.Rules() with { Mode = 3 } }));
+
     [Fact]
     public void Null_payload_is_rejected() =>
         Assert.Equal("null payload", PayloadLimits.Validate((ShotRequest?)null));
@@ -174,8 +184,8 @@ public sealed class SessionStartLimitsTests
         var cases = new (PublicRulesetDto Rules, string Reason)[]
         {
             (Samples.Rules() with { RulesetVersion = 2 }, "CustomRules.RulesetVersion must be 1"),
-            (Samples.Rules() with { Mode = 2 }, "CustomRules.Mode must be 0 or 1"),
-            (Samples.Rules() with { Mode = -1 }, "CustomRules.Mode must be 0 or 1"),
+            (Samples.Rules() with { Mode = 4 }, "CustomRules.Mode must be 0 to 3"),
+            (Samples.Rules() with { Mode = -1 }, "CustomRules.Mode must be 0 to 3"),
             (Samples.Rules() with { TickRate = 0 }, "CustomRules.TickRate out of range"),
             (Samples.Rules() with { TickRate = 1001 }, "CustomRules.TickRate out of range"),
             (Samples.Rules() with { TargetRadius = 15 }, "CustomRules.TargetRadius out of range"),

@@ -55,7 +55,35 @@ public class ReplayRunnerTests
 
         var ex = Assert.Throws<UnsupportedReplayException>(() => ReplayRunner.Run(bad));
 
-        Assert.Equal($"{field}: found 99, supported 1", ex.Message);
+        string supported = field == "replaySchemaVersion" ? "1-2" : "1";
+        Assert.Equal($"{field}: found 99, supported {supported}", ex.Message);
+    }
+
+    [Fact]
+    public void Schema_3_is_unsupported_and_names_the_supported_range()
+    {
+        var ex = Assert.Throws<UnsupportedReplayException>(() => ReplayRunner.Run(SampleRecord() with { ReplaySchemaVersion = 3 }));
+
+        Assert.Equal("replaySchemaVersion: found 3, supported 1-2", ex.Message);
+    }
+
+    [Fact]
+    public void Event_based_chaos_replay_keeps_the_motion_seed_when_rebuilding_spawns()
+    {
+        ReplayRecord r = NewModeRecord(Ruleset.ChaosClickV1) with { Seed = null };
+
+        Assert.True(ReplayRunner.Run(r).Passed);
+    }
+
+    [Fact]
+    public void A_tampered_motion_seed_is_reported_as_a_mismatch()
+    {
+        ReplayRecord r = NewModeRecord(Ruleset.ChaosClickV1);
+        ReplayTarget t = r.Targets[0] with { MotionSeed = r.Targets[0].MotionSeed + 1 };
+
+        ReplayReport report = ReplayRunner.Run(r with { Targets = new[] { t }.Concat(r.Targets.Skip(1)).ToList() });
+
+        Assert.Contains(report.Mismatches, m => m.StartsWith("targets[0].motionSeed:"));
     }
 
     [Fact]

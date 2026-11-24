@@ -18,6 +18,8 @@ public static class Cli
           devtools check-export <dir> --config debug|release --allowlist <file> --out <file> [--build-id <id>]
           devtools allowlist-update <dir> --config debug|release --allowlist <file>
           devtools inspect <assembly.dll>
+          devtools bench [--rounds <n>] [--warmup <n>] [--out <file>] [--build-id <id>]
+          devtools baseline-report <dir> --out <file.md>
         """;
 
     public static int Run(string[] args, TextWriter output, TextWriter error)
@@ -39,6 +41,8 @@ public static class Cli
                 "check-export" => CheckExport(parsed, output),
                 "allowlist-update" => AllowlistUpdate(parsed, output),
                 "inspect" => Inspect(parsed, output),
+                "bench" => Bench(parsed, output),
+                "baseline-report" => Baseline(parsed, output),
                 _ => throw new UsageException($"unknown command '{args[0]}'"),
             };
         }
@@ -132,6 +136,37 @@ public static class Cli
 
         return Pass;
     }
+
+    private static int Bench(CliArgs args, TextWriter output)
+    {
+        args.Allow("rounds", "warmup", "out", "build-id");
+        args.None();
+        BenchReport report = SimulationBench.Run(args.OptionalInt("rounds", 20, 1, 1_000), args.OptionalInt("warmup", 3, 0, 100), args.Optional("build-id") ?? "unknown");
+        if (args.Optional("out") is { } outPath)
+        {
+            DevJson.Write(outPath, report);
+        }
+
+        output.Write(SimulationBench.ToMarkdown(report));
+        return Pass;
+    }
+
+    private static int Baseline(CliArgs args, TextWriter output)
+    {
+        args.Allow("out");
+        string dir = args.Single("<dir>");
+        string outPath = args.Required("out");
+        string markdown = BaselineReport.Build(dir);
+        string? folder = Path.GetDirectoryName(Path.GetFullPath(outPath));
+        if (!string.IsNullOrEmpty(folder))
+        {
+            Directory.CreateDirectory(folder);
+        }
+
+        File.WriteAllText(outPath, markdown);
+        output.WriteLine($"wrote {outPath}");
+        return Pass;
+    }
 }
 
 public sealed class UsageException(string message) : Exception(message);
@@ -185,6 +220,26 @@ public sealed class CliArgs
         _options.TryGetValue(name, out string? value) ? value : throw new UsageException($"missing --{name}");
 
     public string? Optional(string name) => _options.GetValueOrDefault(name);
+
+    public void None()
+    {
+        if (_positional.Count > 0)
+        {
+            throw new UsageException($"unexpected argument '{_positional[0]}'");
+        }
+    }
+
+    public int OptionalInt(string name, int fallback, int min, int max)
+    {
+        if (Optional(name) is not { } text)
+        {
+            return fallback;
+        }
+
+        return int.TryParse(text, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out int value) && value >= min && value <= max
+            ? value
+            : throw new UsageException($"--{name} must be an integer in {min}..{max}");
+    }
 
     public string Config()
     {

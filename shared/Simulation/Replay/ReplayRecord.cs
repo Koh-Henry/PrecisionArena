@@ -1,8 +1,16 @@
 using System.Collections.Generic;
+using System.Text.Json.Serialization;
 
 namespace PrecisionArena.Simulation;
 
-public sealed record ReplayTarget(int Id, int SpawnTick, int Cx, int Cy, int Dir);
+/// <summary>MotionSeed is present only for Chaos targets and is written as a decimal string.</summary>
+public sealed record ReplayTarget(
+    int Id,
+    int SpawnTick,
+    int Cx,
+    int Cy,
+    int Dir,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ulong? MotionSeed = null);
 
 public sealed record ReplayShot(
     int Sequence,

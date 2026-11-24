@@ -19,7 +19,7 @@ public sealed record HistoryParse(HistoryParseKind Kind, IReadOnlyList<PracticeS
 /// <summary>Strict history file format. The file is user-editable and untrusted: size-limited, strictly parsed and validated as a whole.</summary>
 public static class HistoryJson
 {
-    public const int SchemaVersion = 1;
+    public const int SchemaVersion = 2;
     public const int MaxBytes = 2 * 1024 * 1024;
     public const int MaxCount = 3_601_024;
 
@@ -43,7 +43,7 @@ public static class HistoryJson
 
     private static readonly HashSet<string> RulesetIds = new(StringComparer.Ordinal)
     {
-        RulesetCatalog.StaticClickV1Id, RulesetCatalog.MovingClickV1Id, PayloadLimits.CustomPracticeRulesetId,
+        RulesetCatalog.StaticClickV1Id, RulesetCatalog.MovingClickV1Id, RulesetCatalog.MovingAnyClickV1Id, RulesetCatalog.ChaosClickV1Id, PayloadLimits.CustomPracticeRulesetId,
     };
 
     public static byte[] Serialize(IReadOnlyList<PracticeSummary> summaries) =>
@@ -77,17 +77,17 @@ public static class HistoryJson
             return HistoryParse.Invalid("the document is null");
         }
 
-        if (document.SchemaVersion != SchemaVersion)
+        if (document.SchemaVersion is < 1 or > SchemaVersion)
         {
             return HistoryParse.Invalid($"schemaVersion {document.SchemaVersion} is not supported");
         }
 
-        string? problem = Validate(document.Summaries);
+        string? problem = Validate(document.Summaries, document.SchemaVersion);
         return problem is null ? new HistoryParse(HistoryParseKind.Valid, document.Summaries, null) : HistoryParse.Invalid(problem);
     }
 
     /// <summary>First violation, or null. Any violation invalidates the whole file.</summary>
-    public static string? Validate(IReadOnlyList<PracticeSummary> summaries)
+    public static string? Validate(IReadOnlyList<PracticeSummary> summaries, int schemaVersion = SchemaVersion)
     {
         ArgumentNullException.ThrowIfNull(summaries);
         if (summaries.Count > PracticeHistory.MaxEntries)
@@ -99,7 +99,7 @@ public static class HistoryJson
         for (int i = 0; i < summaries.Count; i++)
         {
             PracticeSummary? s = summaries[i];
-            string? problem = s is null ? "null entry" : Check(s, ids);
+            string? problem = s is null ? "null entry" : Check(s, ids, schemaVersion);
             if (problem is not null)
             {
                 return $"summaries[{i}]: {problem}";
@@ -109,7 +109,7 @@ public static class HistoryJson
         return null;
     }
 
-    private static string? Check(PracticeSummary s, HashSet<long> ids)
+    private static string? Check(PracticeSummary s, HashSet<long> ids, int schemaVersion)
     {
         foreach (string? text in new[] { s.RecordedAtUtc, s.Origin, s.Terminal, s.AbortReason, s.AbortDetail, s.RulesetId, s.Mode, s.RulesHash, s.InputCategory })
         {
@@ -128,13 +128,14 @@ public static class HistoryJson
             : completed != (s.AbortReason is null) ? "abortReason must be null exactly when completed"
             : s.AbortReason is not null && !AbortReasons.Contains(s.AbortReason) ? "abortReason is unknown"
             : !RulesetIds.Contains(s.RulesetId) ? "rulesetId is unknown"
-            : s.Mode is not (PracticeSummary.StaticMode or PracticeSummary.MovingMode) ? "mode must be static or moving"
+            : !PracticeModes.TryParseHistoryName(s.Mode, out PracticeMode mode) ? "mode must be static, moving, moving_any or chaos"
+            : schemaVersion < 2 && mode is PracticeMode.MovingAny or PracticeMode.Chaos ? "mode must be static or moving in a schema 1 file"
             : !IsLowerHex64(s.RulesHash) ? "rulesHash must be 64 lowercase hex characters"
             : s.RulesetVersion != 1 ? "rulesetVersion must be 1"
             : s.SimulationVersion < 1 ? "simulationVersion must be >= 1"
             : s.InputCategory.Length is < 1 or > PayloadLimits.MaxInputCategoryLength ? "inputCategory must be 1-32 characters"
             : s.TargetRadius is < RulesetCatalog.MinCustomRadius or > RulesetCatalog.MaxCustomRadius ? "targetRadius must be 16-64"
-            : s.LifetimeTicks is < RulesetCatalog.MinCustomLifetimeTicks or > RulesetCatalog.MaxCustomLifetimeTicks ? "lifetimeTicks must be 60-360"
+            : LifetimeProblem(mode, s.LifetimeTicks) is { } lifetime ? lifetime
             : !InCount(s.Hits) || !InCount(s.Misses) || !InCount(s.Expired) || !InCount(s.Rejected) ? "counts must be 0-3601024"
             : s.Score != 100L * s.Hits ? "score must be 100 x hits"
             : s.AccuracyBasisPoints is < 0 or > 10_000 ? "accuracyBasisPoints must be 0-10000"
@@ -142,6 +143,10 @@ public static class HistoryJson
             : s.MedianAcquisitionTicks < 0 || s.MeanAcquisitionTicksX1000 < 0 ? "acquisition values must be >= 0"
             : null;
     }
+
+    private static string? LifetimeProblem(PracticeMode mode, int lifetimeTicks) => mode == PracticeMode.Chaos
+        ? lifetimeTicks != 7200 ? "lifetimeTicks must be 7200 for chaos" : null
+        : lifetimeTicks is < RulesetCatalog.MinCustomLifetimeTicks or > RulesetCatalog.MaxCustomLifetimeTicks ? "lifetimeTicks must be 60-360" : null;
 
     private static bool InCount(int value) => value is >= 0 and <= MaxCount;
 

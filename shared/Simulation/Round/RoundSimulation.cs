@@ -14,6 +14,7 @@ public sealed class RoundSimulation
     private readonly List<ShotDecision> _decisions = new();
     private readonly List<int> _acquisitionTicks = new();
     private TargetSpawn? _active;
+    private ChaosMotion? _chaos;
     private int _scheduledSpawn = NoSpawn;
     private int _lastSequence = -1;
     private int _lastShotTick = -1;
@@ -65,7 +66,12 @@ public sealed class RoundSimulation
         }
     }
 
-    public int CenterXOf(TargetSpawn spawn, int tick) => TargetMotion.CenterX(spawn, _rules, tick);
+    public LogicalPoint CenterOf(TargetSpawn spawn, int tick) => TargetMotion.Center(spawn, _rules, tick);
+
+    public int CenterXOf(TargetSpawn spawn, int tick) => CenterOf(spawn, tick).X;
+
+    /// <summary>The active target's centre at <see cref="CurrentTick"/>, or null when none is active.</summary>
+    public LogicalPoint? ActiveCenter => _chaos is { } c ? c.Center : _active is { } a ? CenterOf(a, CurrentTick) : null;
 
     public void AdvanceTo(int tick)
     {
@@ -93,7 +99,13 @@ public sealed class RoundSimulation
             {
                 _expired++;
                 _active = null;
+                _chaos = null;
                 _scheduledSpawn = b + 1;
+            }
+
+            if (_active is { } moving && moving.SpawnTick < b)
+            {
+                _chaos?.Step();
             }
 
             if (b == _scheduledSpawn)
@@ -143,11 +155,12 @@ public sealed class RoundSimulation
         }
 
         _lastShotTick = shot.Tick;
-        if (_active is { } target && IsInside(target, shot))
+        if (_active is { } target && IsInside(shot))
         {
             _hits++;
             _acquisitionTicks.Add(shot.Tick - target.SpawnTick);
             _active = null;
+            _chaos = null;
             _scheduledSpawn = shot.Tick + 1;
             return Record(new ShotDecision(shot.Sequence, shot.Tick, shot.X, shot.Y, ShotStatus.Hit, null, target.Id));
         }
@@ -177,9 +190,9 @@ public sealed class RoundSimulation
     private static ShotDecision NotRecorded(AcceptedShot shot) =>
         new(shot.Sequence, shot.Tick, shot.X, shot.Y, ShotStatus.Rejected, RejectReason.RoundNotActive, null);
 
-    private bool IsInside(TargetSpawn target, AcceptedShot shot) =>
+    private bool IsInside(AcceptedShot shot) =>
         CircleHitTest.Contains(
-            new LogicalPoint(CenterXOf(target, shot.Tick), target.Cy),
+            ActiveCenter!.Value,
             _rules.TargetRadius,
             new LogicalPoint(shot.X, shot.Y));
 
@@ -198,9 +211,10 @@ public sealed class RoundSimulation
     private void Spawn(int tick)
     {
         TargetSpawn drawn = _targets.Next(_targetEvents.Count, tick);
-        var spawn = new TargetSpawn(_targetEvents.Count, tick, drawn.Cx, drawn.Cy, drawn.Dir);
+        var spawn = new TargetSpawn(_targetEvents.Count, tick, drawn.Cx, drawn.Cy, drawn.Dir, drawn.MotionSeed);
         _targetEvents.Add(spawn);
         _active = spawn;
+        _chaos = _rules.Mode == TargetMode.Chaos ? new ChaosMotion(spawn, _rules) : null;
         _scheduledSpawn = NoSpawn;
     }
 

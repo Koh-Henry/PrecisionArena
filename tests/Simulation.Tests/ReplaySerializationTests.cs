@@ -39,6 +39,56 @@ public class ReplaySerializationTests
     }
 
     [Fact]
+    public void Static_and_moving_replays_keep_schema_1_and_no_motionSeed()
+    {
+        foreach (Ruleset rules in new[] { Ruleset.StaticClickV1, Ruleset.MovingClickV1 })
+        {
+            var sim = new RoundSimulation(rules, new PracticeTargetSource(1, rules));
+            sim.AdvanceTo(rules.DurationTicks);
+            string json = ReplaySerializer.Serialize(ReplayRecorder.From(sim, rules, 1));
+
+            Assert.Contains("\"replaySchemaVersion\": 1", json);
+            Assert.DoesNotContain("motionSeed", json);
+        }
+    }
+
+    [Fact]
+    public void Chaos_replay_round_trips_with_motionSeed_as_a_string()
+    {
+        ReplayRecord r = NewModeRecord(Ruleset.ChaosClickV1);
+
+        string json = ReplaySerializer.Serialize(r);
+        ReplayRecord back = ReplaySerializer.Deserialize(json);
+
+        Assert.Contains("\"replaySchemaVersion\": 2", json);
+        Assert.Contains("\"motionSeed\": \"", json);
+        Assert.Equal(r.Targets.Count, back.Targets.Count);
+        for (int i = 0; i < r.Targets.Count; i++)
+        {
+            Assert.Equal(r.Targets[i], back.Targets[i]);
+            Assert.NotNull(back.Targets[i].MotionSeed);
+        }
+
+        Assert.Equal(json, ReplaySerializer.Serialize(back));
+        Assert.Equal(1, back.Result.Hits);
+        Assert.True(ReplayRunner.Run(back).Passed);
+    }
+
+    [Fact]
+    public void MovingAny_replay_round_trips_and_runs()
+    {
+        ReplayRecord r = NewModeRecord(Ruleset.MovingAnyClickV1);
+
+        string json = ReplaySerializer.Serialize(r);
+        ReplayRecord back = ReplaySerializer.Deserialize(json);
+
+        Assert.Contains("\"replaySchemaVersion\": 2", json);
+        Assert.DoesNotContain("motionSeed", json);
+        Assert.Equal(1, back.Result.Hits);
+        Assert.True(ReplayRunner.Run(back).Passed);
+    }
+
+    [Fact]
     public void Recorder_rejects_a_running_round()
     {
         Ruleset rules = Ruleset.StaticClickV1;

@@ -31,6 +31,7 @@ public sealed class InvalidPayloadFixtureTests
         ("start_custom_rules_on_preset.json", "CustomRules must be null unless RulesetId is custom_practice"),
         ("start_custom_rules_missing.json", "CustomRules required for custom_practice"),
         ("start_custom_radius_too_big.json", "CustomRules.TargetRadius out of range"),
+        ("start_custom_mode_out_of_range.json", "CustomRules.Mode must be 0 to 3"),
     ];
 
     // Rejected by the deserializer before validation can run.

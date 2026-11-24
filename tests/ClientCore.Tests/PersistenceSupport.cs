@@ -100,7 +100,7 @@ internal static class Summaries
         terminal,
         terminal == "completed" ? null : "menu",
         null,
-        mode == "moving" ? "moving_click_v1" : "static_click_v1",
+        mode switch { "moving" => "moving_click_v1", "moving_any" => "moving_any_click_v1", "chaos" => "chaos_click_v1", _ => "static_click_v1" },
         mode,
         hash ?? (mode == "moving" ? MovingHash : StaticHash),
         1,

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using Godot;
@@ -17,6 +18,7 @@ public partial class SmokeTest : Node
 {
     private const int MaxFrames = 40_000;
     private const long FrameStepUs = 200_000;
+    private const string CaptureArgument = "--ui-capture=";
     private readonly ManualSessionClock _clock = new();
     private readonly FixedSessionEntropy _entropy = new();
     private readonly string _dataDirectory = Path.Combine(Path.GetTempPath(), "precision-arena-smoke-" + Guid.NewGuid().ToString("N"));
@@ -24,14 +26,19 @@ public partial class SmokeTest : Node
     private Main _main = null!;
     private string _scenario = "setup";
     private int _frames;
+    private string? _captureDirectory;
 
     private SceneRouter Router => _main.Router;
 
     public override void _Ready()
     {
         ProcessPriority = -100;
+        _captureDirectory = OS.GetCmdlineUserArgs()
+            .Where(a => a.StartsWith(CaptureArgument, StringComparison.Ordinal))
+            .Select(a => a[CaptureArgument.Length..])
+            .FirstOrDefault();
         Launch();
-        _script = Script().GetEnumerator();
+        _script = (_captureDirectory is null ? Script() : CaptureScript(_captureDirectory)).GetEnumerator();
     }
 
     public override void _ExitTree()
@@ -43,7 +50,7 @@ public partial class SmokeTest : Node
     }
 
     /// <summary>A fresh Main on the same clock, entropy and data directory, like relaunching the game.</summary>
-    private void Launch()
+    private void Launch(LaunchOptions? options = null, IProtectionSession? protection = null)
     {
         if (_main is not null)
         {
@@ -55,6 +62,8 @@ public partial class SmokeTest : Node
         _main.ClockOverride = _clock;
         _main.EntropyOverride = _entropy;
         _main.DataDirectoryOverride = _dataDirectory;
+        _main.LaunchOptionsOverride = options ?? LaunchOptions.Default;
+        _main.ProtectionOverride = protection;
         AddChild(_main);
     }
 
@@ -75,7 +84,7 @@ public partial class SmokeTest : Node
             if (!_script.MoveNext())
             {
                 _script = null;
-                GD.Print("SMOKE PASS");
+                GD.Print(_captureDirectory is null ? "SMOKE PASS" : "UI CAPTURE PASS");
                 GetTree().Quit(0);
             }
         }
@@ -92,6 +101,1400 @@ public partial class SmokeTest : Node
         foreach (bool step in Scenarios())
         {
             yield return step;
+        }
+
+        // S9 may end Scenarios() early on a headless build that ignores window size; these always run.
+        foreach (bool step in DiagnosticsReport())
+        {
+            yield return step;
+        }
+
+        foreach (bool step in ProtectionLifecycle())
+        {
+            yield return step;
+        }
+
+        foreach (bool step in AccumulationRestore())
+        {
+            yield return step;
+        }
+
+        foreach (bool step in NewModes())
+        {
+            yield return step;
+        }
+
+        foreach (bool step in CursorLookDrawing())
+        {
+            yield return step;
+        }
+
+        foreach (bool step in CustomCursorImport())
+        {
+            yield return step;
+        }
+
+        foreach (bool step in SettingsScreenScenario())
+        {
+            yield return step;
+        }
+
+        foreach (bool step in PracticePointerScenario())
+        {
+            yield return step;
+        }
+
+        foreach (bool step in NeonThemeScenario())
+        {
+            yield return step;
+        }
+
+        foreach (bool step in HistoryLayoutScenario())
+        {
+            yield return step;
+        }
+
+        foreach (bool step in CentringSweep())
+        {
+            yield return step;
+        }
+    }
+
+    /// <summary>S21: on each of the six screens the content is centred on x = 960 (the timer on 960, the countdown on (960, 540), the Settings seam on 960), every visible control lies inside 0-1920 x 0-1080, and the Settings option buttons fit their longest item.</summary>
+    private IEnumerable<bool> CentringSweep()
+    {
+        _scenario = "S21";
+        foreach (bool s in ScreenTour(CheckScreen))
+        {
+            yield return s;
+        }
+    }
+
+    private void CheckScreen(string name)
+    {
+        switch (name)
+        {
+            case "menu":
+                MainMenu menu = Screen<MainMenu>();
+                CheckCentred("Menu", menu.Content);
+                CheckOnScreen("Menu", menu);
+                break;
+            case "countdown":
+                PracticeScreen countdown = Screen<PracticeScreen>();
+                CheckCentred("Countdown", countdown.Hud.CountdownLabel, 960f, 540f);
+                CheckOnScreen("Countdown", countdown);
+                break;
+            case "round":
+                PracticeScreen round = Screen<PracticeScreen>();
+                CheckCentred("Round", round.Hud.Timer);
+                CheckOnScreen("Round", round);
+                break;
+            case "results":
+                ResultsScreen results = Screen<ResultsScreen>();
+                CheckCentred("Results", results.Panel);
+                CheckOnScreen("Results", results);
+                break;
+            case "settings":
+                SettingsScreen settings = Screen<SettingsScreen>();
+                CheckSettingsLayout(settings);
+                CheckOptionItemsFit("Settings", settings.Mode);
+                CheckOptionItemsFit("Settings", settings.CursorLook);
+                break;
+            default:
+                HistoryScreen history = Screen<HistoryScreen>();
+                CheckCentred("History", history.Column);
+                CheckOnScreen("History", history);
+                break;
+        }
+    }
+
+    /// <summary>Capture mode (--ui-capture=dir): visits the six screens, saves each as dir/name.png and skips every other scenario. Run it windowed so the renderer draws.</summary>
+    private IEnumerable<bool> CaptureScript(string directory)
+    {
+        _scenario = "capture";
+        Directory.CreateDirectory(directory);
+        foreach (bool s in ScreenTour(name =>
+        {
+            Image image = GetViewport().GetTexture().GetImage();
+            Error saved = image.SavePng(Path.Combine(directory, name + ".png"));
+            Check(saved == Error.Ok, $"could not save {name}.png ({saved})");
+        }))
+        {
+            yield return s;
+        }
+    }
+
+    /// <summary>Visits menu, countdown, a running round (with a target), results, settings and a full History, in that order, and calls visit(name) three frames after each appears.</summary>
+    private IEnumerable<bool> ScreenTour(Action<string> visit)
+    {
+        Launch();
+        foreach (bool s in WaitFor<MainMenu>())
+        {
+            yield return s;
+        }
+
+        if (_main.Services.Recorder.History.Entries.Count == 0)
+        {
+            SeedFullHistory();
+        }
+
+        foreach (bool s in Frames(3))
+        {
+            yield return s;
+        }
+
+        visit("menu");
+
+        SessionStartRequest request = PracticeRequests.For(PracticeMode.MovingAny, 64, 360);
+        Router.ShowPractice(request);
+        foreach (bool s in WaitFor<PracticeScreen>())
+        {
+            yield return s;
+        }
+
+        PracticeScreen practice = Screen<PracticeScreen>();
+        foreach (bool s in Frames(3))
+        {
+            yield return s;
+        }
+
+        Check(practice.LastSnapshot?.State == SessionStates.Countdown, "the tour's practice screen is not counting down");
+        visit("countdown");
+
+        foreach (bool s in AdvanceUntil(() => practice.LastSnapshot?.State == SessionStates.Running && practice.LastSnapshot.Tick > 120 && practice.LastSnapshot.Targets.Count == 1, "a running round with a target"))
+        {
+            yield return s;
+        }
+
+        foreach (bool s in Frames(3))
+        {
+            yield return s;
+        }
+
+        visit("round");
+
+        PublicRulesetDto rules = RulesetCatalog.Describe(request)!;
+        var result = new SessionResultDto
+        {
+            RoundId = 3,
+            Origin = "local",
+            Terminal = SessionStates.Completed,
+            AbortReason = null,
+            RulesHash = string.Empty,
+            RulesetVersion = 1,
+            SimulationVersion = 1,
+            ProtocolVersion = 1,
+            Hits = 24,
+            Misses = 3,
+            Expired = 33,
+            Rejected = 0,
+            Score = 2400,
+            AccuracyBasisPoints = 8889,
+            MedianAcquisitionTicks = 25,
+            MeanAcquisitionTicksX1000 = 27_500,
+        };
+        var summary = new PracticeSummary(3, "2026-11-23T00:00:00Z", "local", PracticeSummary.Completed, null, null, "custom", "Moving", string.Empty, 1, 1, "mouse", 64, 360, 24, 3, 33, 0, 2400, 8889, 25, 27_500);
+        Router.ShowResults(new ResultsModel(result, request, rules, new RecordOutcome(true, null, true, null, summary)));
+        foreach (bool s in WaitFor<ResultsScreen>())
+        {
+            yield return s;
+        }
+
+        foreach (bool s in Frames(3))
+        {
+            yield return s;
+        }
+
+        visit("results");
+
+        Router.ShowSettings();
+        foreach (bool s in WaitFor<SettingsScreen>())
+        {
+            yield return s;
+        }
+
+        foreach (bool s in Frames(3))
+        {
+            yield return s;
+        }
+
+        visit("settings");
+
+        Router.ShowHistory();
+        foreach (bool s in WaitFor<HistoryScreen>())
+        {
+            yield return s;
+        }
+
+        foreach (bool s in Frames(3))
+        {
+            yield return s;
+        }
+
+        visit("history");
+    }
+
+    private static IEnumerable<bool> Frames(int count)
+    {
+        for (int i = 0; i < count; i++)
+        {
+            yield return true;
+        }
+    }
+
+    /// <summary>S20: a full History (40 entries, 12 personal bests including custom configurations) is centred, wraps its cards, scrolls its table and keeps Back on screen; aborted rows use the AbortedText look and the filter narrows the table.</summary>
+    private IEnumerable<bool> HistoryLayoutScenario()
+    {
+        _scenario = "S20";
+        File.Delete(_main.Services.HistoryStore.MainPath);
+        File.Delete(_main.Services.HistoryStore.BackupPath);
+        Launch();
+        foreach (bool s in WaitFor<MainMenu>())
+        {
+            yield return s;
+        }
+
+        PracticeHistory history = SeedFullHistory();
+        Router.ShowHistory();
+        foreach (bool s in WaitFor<HistoryScreen>())
+        {
+            yield return s;
+        }
+
+        yield return true;
+        yield return true;
+        HistoryScreen screen = Screen<HistoryScreen>();
+        Check(screen.RowCount == 40, $"the full history lists {screen.RowCount} rows, not 40");
+        Check(screen.BestCards.GetChildCount() == 12, $"the full history shows {screen.BestCards.GetChildCount()} cards, not 12");
+        CheckCentred("History", screen.Column);
+        Check(screen.Column.GetGlobalRect().Size.X <= 1380.5f, $"the history column is {screen.Column.GetGlobalRect().Size.X} wide");
+        CheckOnScreen("History", screen);
+        Rect2 back = screen.BackButton.GetGlobalRect();
+        ScrollContainer? scroll = Controls(screen).OfType<ScrollContainer>().SingleOrDefault(c => c != screen.BestScroll);
+        Check(scroll is not null, "the history table has no ScrollContainer");
+        Rect2 table = scroll!.GetGlobalRect();
+        Check(table.End.Y <= back.Position.Y + 0.5f, "the table scroller overlaps Back");
+        Check(Labels(screen).Count(l => l.ThemeTypeVariation == NeonTheme.AbortedText) == 5, "the aborted rows do not use AbortedText");
+        CheckHistoryColumnsAligned(screen, scroll, "a scrolling table");
+        Label abortedLabel = Labels(screen).First(l => l.ThemeTypeVariation == NeonTheme.AbortedText);
+        Check(abortedLabel.Text == "Aborted: focus lost" && abortedLabel.GetThemeColor("font_color") == NeonPalette.Miss, "an aborted row is not worded or coloured as a miss");
+        Check(Labels(screen).All(l => !l.HasThemeFontSizeOverride("font_size") && !l.HasThemeColorOverride("font_color")), "a history label carries a raw style override");
+
+        screen.Filter.Select(4);
+        screen.Filter.EmitSignal(OptionButton.SignalName.ItemSelected, 4);
+        int chaos = history.Entries.Count(e => e.Mode == PracticeSummary.ChaosMode);
+        Check(screen.RowCount == chaos && screen.RowCount < 40, $"the chaos filter lists {screen.RowCount}, expected {chaos}");
+        Check(screen.BestCards.GetChildCount() == history.Bests().Count(b => b.Mode == PracticeSummary.ChaosMode), "the chaos filter leaves the wrong cards");
+        yield return true;
+        yield return true;
+        Check(screen.RowCount <= 10, $"the chaos filter still lists {screen.RowCount} rows, too many to be a short table");
+        CheckHistoryColumnsAligned(screen, scroll, "a short table");
+
+        // 30 personal bests: the cards scroll in a capped box, so the column still fits and Back stays on screen.
+        AddMoreBests(history, 12, 30);
+        Router.ShowMenu();
+        foreach (bool s in WaitFor<MainMenu>())
+        {
+            yield return s;
+        }
+
+        Router.ShowHistory();
+        foreach (bool s in WaitFor<HistoryScreen>())
+        {
+            yield return s;
+        }
+
+        yield return true;
+        yield return true;
+        HistoryScreen many = Screen<HistoryScreen>();
+        Check(many.BestCards.GetChildCount() == 30, $"the history shows {many.BestCards.GetChildCount()} cards, not 30");
+        CheckCentred("History (30 bests)", many.Column);
+        CheckOnScreen("History (30 bests)", many);
+        Rect2 manyBack = many.BackButton.GetGlobalRect();
+        Check(manyBack.Position.Y >= 0f && manyBack.End.Y <= 1080f, $"with 30 personal bests Back is at {manyBack}, off the 1080 high screen");
+        ScrollContainer? cardScroll = many.BestScroll;
+        Check(cardScroll is not null, "the personal-best cards are not inside a ScrollContainer");
+        Rect2 cardBox = cardScroll!.GetGlobalRect();
+        Check(cardBox.Position.Y >= 0f && cardBox.End.Y <= 1080f && cardBox.Size.Y <= 280f, $"the cards' scroller is {cardBox}, not a capped box on screen");
+        CheckCentred("History (card scroller)", cardScroll);
+    }
+
+    /// <summary>Adds one entry for each configuration from <paramref name="first"/> up to (not including) <paramref name="last"/>, so the history holds that many personal bests.</summary>
+    private void AddMoreBests(PracticeHistory history, int first, int last)
+    {
+        for (int i = first; i < last; i++)
+        {
+            history.Add(new PracticeSummary(
+                2000 + i,
+                new DateTimeOffset(2026, 11, 21, 9, 0, 0, TimeSpan.Zero).AddMinutes(i).UtcDateTime.ToString("O", CultureInfo.InvariantCulture),
+                "LocalPractice",
+                PracticeSummary.Completed,
+                null,
+                null,
+                PayloadLimits.CustomPracticeRulesetId,
+                PracticeSummary.StaticMode,
+                "custom-" + i,
+                1,
+                1,
+                "mouse",
+                20 + i,
+                60 + (20 * i),
+                10 + i,
+                1,
+                0,
+                0,
+                (10 + i) * 100,
+                8000,
+                null,
+                null));
+        }
+
+        Check(history.Bests().Count == last, $"the history has {history.Bests().Count} bests, expected {last}");
+    }
+
+    /// <summary>Fills the empty history with 40 entries (12 personal bests across custom configurations, some aborted) and saves it.</summary>
+    private PracticeHistory SeedFullHistory()
+    {
+        PracticeHistory history = _main.Services.Recorder.History;
+        Check(history.Entries.Count == 0, $"the seeded history started with {history.Entries.Count} entries");
+        string[] modes = { PracticeSummary.StaticMode, PracticeSummary.MovingMode, PracticeSummary.MovingAnyMode, PracticeSummary.ChaosMode };
+        for (int i = 0; i < 40; i++)
+        {
+            string mode = modes[i % modes.Length];
+            bool aborted = i >= 12 && i % 5 == 0;
+            string rulesHash = "custom-" + (i % 12);
+            history.Add(new PracticeSummary(
+                1000 + i,
+                new DateTimeOffset(2026, 11, 20, 9, 0, 0, TimeSpan.Zero).AddMinutes(i).UtcDateTime.ToString("O", CultureInfo.InvariantCulture),
+                "LocalPractice",
+                aborted ? PracticeSummary.Aborted : PracticeSummary.Completed,
+                aborted ? "focusLoss" : null,
+                null,
+                PayloadLimits.CustomPracticeRulesetId,
+                mode,
+                rulesHash,
+                1,
+                1,
+                "mouse",
+                20 + (3 * (i % 12)),
+                60 + (20 * (i % 12)),
+                10 + i,
+                i % 7,
+                0,
+                0,
+                (10 + i) * 100,
+                8000,
+                null,
+                null));
+        }
+
+        Check(_main.Services.HistoryStore.Save(history).Saved, "could not save the seeded history");
+        Check(history.Bests().Count == 12, $"the seeded history has {history.Bests().Count} bests, expected 12");
+
+        return history;
+    }
+
+    /// <summary>Every header caption is centred over the matching cell of the first row, whether or not the rows scroll.</summary>
+    private void CheckHistoryColumnsAligned(HistoryScreen screen, ScrollContainer scroll, string what)
+    {
+        Label[] headings = Labels(screen).Where(l => l.ThemeTypeVariation == NeonTheme.TableHeaderLabel).ToArray();
+        Label[] cells = Labels(scroll).Take(6).ToArray();
+        Check(headings.Length == 6 && cells.Length == 6, $"{what}: found {headings.Length} headings and {cells.Length} first-row cells");
+        for (int i = 0; i < 6; i++)
+        {
+            float shift = headings[i].GetGlobalRect().GetCenter().X - cells[i].GetGlobalRect().GetCenter().X;
+            Check(Mathf.Abs(shift) <= 1f, $"{what}: heading '{headings[i].Text}' is {shift} off its column");
+        }
+    }
+
+    private IEnumerable<bool> OpenSettings()
+    {
+        Router.ShowSettings();
+        foreach (bool s in WaitFor<SettingsScreen>())
+        {
+            yield return s;
+        }
+    }
+
+    private static IEnumerable<Label> Labels(Node node)
+    {
+        foreach (Node child in node.GetChildren())
+        {
+            if (child is Label label)
+            {
+                yield return label;
+            }
+
+            foreach (Label nested in Labels(child))
+            {
+                yield return nested;
+            }
+        }
+    }
+
+    /// <summary>Settings layout: the label/control seam and the form sit on x = 960, nothing visible leaves 0-1080 vertically, and the section headings read in order.</summary>
+    private void CheckSettingsLayout(SettingsScreen settings)
+    {
+        Check(Mathf.Abs(settings.Seam - 960f) <= 1f, $"Settings: the seam is at x = {settings.Seam}, not 960");
+        CheckCentred("Settings", settings.Form);
+        CheckOnScreen("Settings", settings);
+
+        string[] headings = Labels(settings).Where(l => l.ThemeTypeVariation == NeonTheme.SectionLabel).Select(l => l.Text).ToArray();
+        Check(headings.SequenceEqual(new[] { "PRACTICE", "MOUSE & CURSOR", "DISPLAY & SOUND", "DATA" }), $"settings headings are [{string.Join(", ", headings)}]");
+        Check(Labels(settings).All(l => !l.HasThemeFontSizeOverride("font_size") && !l.HasThemeColorOverride("font_color")), "a settings label carries a raw style override");
+    }
+
+    /// <summary>The control's centre X (and Y when given) is on the target within 1 logical unit; the failure names the screen, the control path and its rect.</summary>
+    private static void CheckCentred(string screen, Control control, float x = 960f, float? y = null)
+    {
+        Vector2 centre = control.GetGlobalRect().GetCenter();
+        Check(Mathf.Abs(centre.X - x) <= 1f && (y is null || Mathf.Abs(centre.Y - y.Value) <= 1f),
+            $"{screen}: {control.GetPath()} is centred on {centre}, not ({x}, {(y?.ToString(CultureInfo.InvariantCulture) ?? "any")}); rect {control.GetGlobalRect()}");
+    }
+
+    /// <summary>Every visible Control under root lies inside 0-1920 x 0-1080. Descendants of a ScrollContainer are exempt; the container itself is checked.</summary>
+    private static void CheckOnScreen(string screen, Node root)
+    {
+        foreach (Control control in Controls(root).Where(c => c.IsVisibleInTree()))
+        {
+            bool scrolled = false;
+            for (Node? parent = control.GetParent(); parent is not null && parent != root.GetParent(); parent = parent.GetParent())
+            {
+                if (parent is ScrollContainer)
+                {
+                    scrolled = true;
+                    break;
+                }
+            }
+
+            Rect2 rect = control.GetGlobalRect();
+            Check(scrolled || (rect.Position.X >= -0.5f && rect.End.X <= 1920.5f && rect.Position.Y >= -0.5f && rect.End.Y <= 1080.5f),
+                $"{screen}: {control.GetPath()} is off screen; rect {rect}");
+        }
+    }
+
+    /// <summary>Every item of the option button fits unclipped: its unwrapped width in the button's font, plus the content margins and the arrow, is at most the button width.</summary>
+    private static void CheckOptionItemsFit(string screen, OptionButton button)
+    {
+        Font font = button.GetThemeFont("font");
+        int size = button.GetThemeFontSize("font_size");
+        StyleBox box = button.GetThemeStylebox("normal");
+        float chrome = box.GetContentMargin(Side.Left) + box.GetContentMargin(Side.Right) + button.GetThemeIcon("arrow").GetWidth();
+        for (int i = 0; i < button.ItemCount; i++)
+        {
+            float need = font.GetStringSize(button.GetItemText(i), HorizontalAlignment.Left, -1, size).X + chrome;
+            Check(need <= button.Size.X + 0.5f, $"{screen}: {button.GetPath()} item '{button.GetItemText(i)}' needs {need}, the button is {button.Size.X} wide");
+        }
+    }
+
+    private static IEnumerable<Control> Controls(Node node)
+    {
+        foreach (Node child in node.GetChildren())
+        {
+            if (child is Control control)
+            {
+                yield return control;
+            }
+
+            foreach (Control nested in Controls(child))
+            {
+                yield return nested;
+            }
+        }
+    }
+
+    private static Label? LabelWithText(Node node, string text) => Labels(node).FirstOrDefault(l => l.Text == text);
+
+    /// <summary>S19: the Neon theme is applied at the root, resolves the cyan buttons and Exo 2, defines every variation on its documented base, keeps every themed font size at 18 or above, and the backdrop sits first and ignores the mouse.</summary>
+    private IEnumerable<bool> NeonThemeScenario()
+    {
+        _scenario = "S19";
+        Launch();
+        foreach (bool s in WaitFor<MainMenu>())
+        {
+            yield return s;
+        }
+
+        // The theme is merged into the engine default, so it reaches Controls under a CanvasLayer under a plain Node too.
+        var layer = new CanvasLayer();
+        var button = new Button { Text = "probe" };
+        layer.AddChild(button);
+        Router.Current!.AddSibling(layer);
+        var normal = button.GetThemeStylebox("normal") as StyleBoxFlat;
+        Check(normal is not null, "a plain Button does not resolve a StyleBoxFlat normal style");
+        Color border = normal!.BorderColor;
+        Check(Mathf.IsEqualApprox(border.R, NeonPalette.Cyan.R, 0.01f) && Mathf.IsEqualApprox(border.G, NeonPalette.Cyan.G, 0.01f)
+            && Mathf.IsEqualApprox(border.B, NeonPalette.Cyan.B, 0.01f) && Mathf.IsEqualApprox(border.A, 0.55f, 0.01f), $"the Button border is {border}, not cyan at 0.55");
+        Font buttonFont = button.GetThemeFont("font");
+        Check(buttonFont is FontVariation { BaseFont: FontFile body } && body.FontName.Contains("Exo"), "a plain Button does not resolve Exo 2");
+        Check(button.GetThemeFontSize("font_size") == 28, "a Button under a CanvasLayer is not 28 units");
+
+        var option = new OptionButton();
+        layer.AddChild(option);
+        option.AddItem("one");
+        Check(option.GetThemeFontSize("font_size") == 28, "an OptionButton is not 28 units");
+        Check(option.GetThemeStylebox("normal") is StyleBoxFlat { BorderColor.A: > 0.54f and < 0.56f }, "an OptionButton does not resolve the Neon normal box");
+        PopupMenu popup = option.GetPopup();
+        Check(popup.GetThemeStylebox("panel") is StyleBoxFlat { BorderWidthTop: 2 } && popup.GetThemeFontSize("font_size") == 24, "the OptionButton popup does not resolve the Neon PopupMenu style");
+
+        var loose = new Label { Text = "unparented" };
+        Check(loose.GetThemeFontSize("font_size") >= 18 && loose.GetThemeFont("font") is FontVariation { BaseFont: FontFile looseFont } && looseFont.FontName.Contains("Exo"), "a Label with no parent is not Exo 2 at 18 or more");
+        loose.Free();
+
+        var strip = new PanelContainer { ThemeTypeVariation = NeonTheme.StripPanel };
+        layer.AddChild(strip);
+        var stripBox = (StyleBoxFlat)strip.GetThemeStylebox("panel");
+        Check(stripBox.ShadowSize + stripBox.ShadowOffset.Y <= 12, "the strip glow reaches past 12 units");
+        layer.QueueFree();
+
+        // The primary button is a rounded 9-slice with a glow ring: cyan on the left, magenta on the right, a clear outer corner, and a content rect unchanged by the glow.
+        var primaryBox = NeonTheme.Build().GetStylebox("normal", NeonTheme.PrimaryButton) as StyleBoxTexture;
+        Check(primaryBox is { Texture: not null, ExpandMarginLeft: > 0f }, "the primary button is not a StyleBoxTexture with a glow expand margin");
+        Image art = primaryBox!.Texture!.GetImage();
+        int mid = art.GetHeight() / 2;
+        Color left = art.GetPixel(20, mid);
+        Color right = art.GetPixel(43, mid);
+        Check(left.B > 0.9f && left.R < 0.2f && right.R > 0.9f && right.G < 0.4f, $"the primary button does not read cyan to magenta (left {left}, right {right})");
+        Check(art.GetPixel(0, 0).A < 0.05f && art.GetPixel(art.GetWidth() / 2, 0).A < 0.1f, "the primary button texture has no clear outer corner");
+        Check(art.GetPixel(16, mid).A > 0.9f && art.GetPixel(6, mid).A is > 0.05f and < 0.8f, "the primary button texture has no soft glow outside its rounded body");
+
+        Check(NeonFonts.Display(900) is FontVariation { BaseFont: FontFile display } && display.FontName.Contains("Orbitron"), "Display(900) is not Orbitron");
+        Check(ReferenceEquals(NeonFonts.Display(900), NeonFonts.Display(900)), "Display(900) is not cached");
+
+        // The variation dictionaries differ per weight, and the glyph advances really change (widths are computed headless).
+        var heavy = (FontVariation)NeonFonts.Display(900);
+        var medium = (FontVariation)NeonFonts.Display(500);
+        long wghtTag = TextServerManager.GetPrimaryInterface().NameToTag("wght");
+        Check(heavy.VariationOpentype.ContainsKey(wghtTag) && medium.VariationOpentype.ContainsKey(wghtTag), "the wght tag is missing from the variation dictionary");
+        Check((float)heavy.VariationOpentype[wghtTag] > (float)medium.VariationOpentype[wghtTag], "Display(900) and Display(500) carry the wrong wght values");
+        float heavyWidth = heavy.GetStringSize("PRECISION ARENA 0123", HorizontalAlignment.Left, -1, 40).X;
+        float mediumWidth = medium.GetStringSize("PRECISION ARENA 0123", HorizontalAlignment.Left, -1, 40).X;
+        Check(heavyWidth > mediumWidth + 1f, $"weight 900 is not wider than weight 500 ({heavyWidth} vs {mediumWidth}): the variation axis is not applied");
+
+        Theme theme = NeonTheme.Build();
+        Check(NeonTheme.Variations.Count >= 15, "the theme lists too few variations");
+        foreach ((string name, string baseType) in NeonTheme.Variations)
+        {
+            Check(theme.GetTypeVariationBase(name) == baseType, $"variation {name} has base '{theme.GetTypeVariationBase(name)}', not '{baseType}'");
+        }
+
+        foreach (string type in theme.GetFontSizeTypeList())
+        {
+            foreach (string item in theme.GetFontSizeList(type))
+            {
+                int size = theme.GetFontSize(item, type);
+                Check(size >= 18, $"{type}/{item} font size {size} is below the 18 unit floor");
+            }
+        }
+
+        Node backdrop = _main.GetChild(0);
+        Check(backdrop is Backdrop { MouseFilter: Control.MouseFilterEnum.Ignore }, "the backdrop is not Main's first child with MouseFilter Ignore");
+
+        // The main menu: gradient title, primary Start, a centred column, and a long startup message that wraps inside 900 units.
+        yield return true;
+        MainMenu menu = Screen<MainMenu>();
+        Label? title = Labels(menu).FirstOrDefault(l => l.Text == "Precision Arena" && l.ThemeTypeVariation == NeonTheme.TitleGradientLabel);
+        Check(title is not null, "the menu title does not use the TitleGradientLabel variation");
+        Check(ReferenceEquals(title!.Material, TitleGradient.Material()), "the menu title does not carry the TitleGradient material");
+        Label? glowTitle = Labels(menu).FirstOrDefault(l => l.ThemeTypeVariation == NeonTheme.TitleGlow);
+        Check(glowTitle is not null && glowTitle.Text == title.Text && glowTitle.Material is null && glowTitle.ShowBehindParent && glowTitle.GetParent() == title, "the title glow label is missing, has a material, has other text or is not drawn behind the title");
+        Check(!title.HasThemeColorOverride("font_color") && !glowTitle!.HasThemeColorOverride("font_color"), "a title label carries a font colour override");
+        Check(title.GetThemeConstant("shadow_outline_size") == 0 && title.GetThemeColor("font_shadow_color").A == 0f, "the gradient title label has a shadow or outline of its own");
+        Check(menu.StartButton.ThemeTypeVariation == NeonTheme.PrimaryButton, "the Start button is not the PrimaryButton variation");
+        CheckCentred("Menu", menu.Content);
+
+        string longMessage = new('m', 300);
+        Router.ShowMenu(longMessage);
+        for (int i = 0; i < 4; i++)
+        {
+            yield return true;
+        }
+
+        MainMenu withMessage = Screen<MainMenu>();
+        Check(withMessage.Message == longMessage && withMessage.MessageLabel is not null, "the long message menu did not appear");
+        Rect2 box = withMessage.MessageLabel!.GetGlobalRect();
+        CheckOnScreen("Menu", withMessage);
+        Check(box.Size.X <= 900.5f, $"the long message is {box.Size.X} wide, over 900");
+        CheckCentred("Menu", withMessage.MessageLabel);
+        CheckCentred("Menu", withMessage.Content);
+
+        foreach (bool s in PracticeStripChecks())
+        {
+            yield return s;
+        }
+
+        foreach (bool s in AbortedResultsChecks())
+        {
+            yield return s;
+        }
+
+        foreach (bool s in LongRecordResultsChecks())
+        {
+            yield return s;
+        }
+    }
+
+    /// <summary>S19 (results screen): a new personal best with a long save message shows the badge and the wrapped record line, both inside the panel.</summary>
+    private IEnumerable<bool> LongRecordResultsChecks()
+    {
+        SessionStartRequest request = PracticeRequests.For(PracticeMode.MovingAny, 64, 360);
+        PublicRulesetDto rules = RulesetCatalog.Describe(request)!;
+        var result = new SessionResultDto
+        {
+            RoundId = 2,
+            Origin = "local",
+            Terminal = SessionStates.Completed,
+            AbortReason = null,
+            RulesHash = string.Empty,
+            RulesetVersion = 1,
+            SimulationVersion = 1,
+            ProtocolVersion = 1,
+            Hits = 24,
+            Misses = 3,
+            Expired = 33,
+            Rejected = 0,
+            Score = 2400,
+            AccuracyBasisPoints = 8889,
+            MedianAcquisitionTicks = 25,
+            MeanAcquisitionTicksX1000 = 27_500,
+        };
+        var summary = new PracticeSummary(2, "2026-11-23T00:00:00Z", "local", PracticeSummary.Completed, null, null, "custom", "Moving", string.Empty, 1, 1, "mouse", 64, 360, 24, 3, 33, 0, 2400, 8889, 25, 27_500);
+        string message = string.Concat(Enumerable.Repeat("could not write the history file, ", 8));
+        Router.ShowResults(new ResultsModel(result, request, rules, new RecordOutcome(false, message, true, null, summary)));
+        foreach (bool s in WaitFor<ResultsScreen>())
+        {
+            yield return s;
+        }
+
+        yield return true;
+        ResultsScreen results = Screen<ResultsScreen>();
+        Check(message.Length >= 200, "the test message is too short");
+        Label? record = Labels(results).FirstOrDefault(l => l.Text == results.RecordText);
+        Label? badge = Labels(results).FirstOrDefault(l => l.ThemeTypeVariation == NeonTheme.BadgeLabel);
+        Check(record is not null && record.Text.Contains(message.Trim()) && record.IsVisibleInTree(), "the record line is hidden on a new best");
+        Check(badge is not null && badge.IsVisibleInTree(), "the badge is hidden on a new best");
+        Rect2 panel = results.Panel.GetGlobalRect();
+        Check(panel.Encloses(record!.GetGlobalRect()) && panel.Encloses(badge!.GetGlobalRect()), "the badge or record line leaves the panel");
+        Check(record.AutowrapMode == TextServer.AutowrapMode.WordSmart && record.GetGlobalRect().Size.X <= 900.5f, "the long record line does not wrap at 900");
+        ResultsPanelChecks(results);
+    }
+
+    private static void ResultsPanelChecks(ResultsScreen results)
+    {
+        CheckCentred("Results", results.Panel);
+        CheckOnScreen("Results", results);
+        Label? score = Labels(results).FirstOrDefault(l => l.ThemeTypeVariation == NeonTheme.ScoreLabel);
+        Check(score is not null && score.Text == DisplayFormat.Score(results.Model.Result.Score), $"the score label reads '{score?.Text}'");
+        Label? badge = Labels(results).FirstOrDefault(l => l.ThemeTypeVariation == NeonTheme.BadgeLabel);
+        Check(badge is not null && badge.Visible == (results.Model.Record?.NewPersonalBest == true), "the badge is not visible exactly for a new personal best");
+        Check(Labels(results).All(l => !l.HasThemeFontSizeOverride("font_size") && !l.HasThemeColorOverride("font_color")), "a results label carries a raw style override");
+    }
+
+    /// <summary>S19 (results screen): the longest abort title wraps inside the panel and the panel stays on screen. Built from a constructed result (with big numbers), since the harness cannot stall the game clock.</summary>
+    private IEnumerable<bool> AbortedResultsChecks()
+    {
+        SessionStartRequest request = PracticeRequests.For(PracticeMode.MovingAny, 64, 360);
+        PublicRulesetDto rules = RulesetCatalog.Describe(request)!;
+        var aborted = new SessionResultDto
+        {
+            RoundId = 1,
+            Origin = "local",
+            Terminal = SessionStates.Aborted,
+            AbortReason = "timingDiscontinuity",
+            RulesHash = string.Empty,
+            RulesetVersion = 1,
+            SimulationVersion = 1,
+            ProtocolVersion = 1,
+            Hits = 9_999,
+            Misses = 12,
+            Expired = 3,
+            Rejected = 0,
+            Score = 720_000,
+            AccuracyBasisPoints = 10_000,
+            MedianAcquisitionTicks = 25,
+            MeanAcquisitionTicksX1000 = 27_500,
+        };
+        Router.ShowResults(new ResultsModel(aborted, request, rules, null));
+        foreach (bool s in WaitFor<ResultsScreen>())
+        {
+            yield return s;
+        }
+
+        yield return true;
+        ResultsScreen results = Screen<ResultsScreen>();
+        const string title = "Round aborted: the game stalled for more than 250 ms";
+        Label? heading = Labels(results).FirstOrDefault(l => l.Text == title);
+        Check(heading is not null && heading.ThemeTypeVariation == NeonTheme.HeadingLabel, "the aborted heading is missing");
+        Rect2 panel = results.Panel.GetGlobalRect();
+        Rect2 text = heading!.GetGlobalRect();
+        Check(panel.Encloses(text), $"the aborted heading {text} leaves the panel {panel}");
+        Check(heading.AutowrapMode == TextServer.AutowrapMode.WordSmart && text.Size.X <= 900.5f, "the long aborted heading does not wrap at 900");
+        ResultsPanelChecks(results);
+
+        Router.ShowResults(new ResultsModel(aborted with { AbortReason = "focusLoss" }, request, rules, null));
+        foreach (bool s in WaitFor<ResultsScreen>())
+        {
+            yield return s;
+        }
+
+        yield return true;
+        results = Screen<ResultsScreen>();
+        Label? shortHeading = Labels(results).FirstOrDefault(l => l.Text == "Round aborted: focus lost");
+        Check(shortHeading is not null && shortHeading.AutowrapMode == TextServer.AutowrapMode.Off, "the short aborted heading wraps or is missing");
+        Check(results.Panel.GetGlobalRect().Size.X < 1000f, $"a short-abort results panel is {results.Panel.GetGlobalRect().Size.X} wide");
+        ResultsPanelChecks(results);
+    }
+
+    /// <summary>S19 (practice screen): the countdown sits on (960, 540), the strip is 96 high with the timer on x = 960 and a time bar that follows the remaining time, long strip text and huge numbers stay clear of the timer, and the target look resolves and draws.</summary>
+    private IEnumerable<bool> PracticeStripChecks()
+    {
+        SessionStartRequest request = PracticeRequests.For(PracticeMode.MovingAny, 64, 360);
+        Router.ShowPractice(request);
+        foreach (bool s in WaitFor<PracticeScreen>())
+        {
+            yield return s;
+        }
+
+        yield return true;
+        PracticeScreen practice = Screen<PracticeScreen>();
+        Hud hud = practice.Hud;
+        Check(practice.LastSnapshot?.State == SessionStates.Countdown, "the practice screen is not counting down");
+        CheckCentred("Countdown", hud.CountdownLabel, 960f, 540f);
+        Label? ready = LabelWithText(hud, "GET READY");
+        Check(ready is not null && ready.IsVisibleInTree(), "GET READY is not visible during the countdown");
+        Check(LabelWithText(hud, "Moving: any direction · r=64, 3.00 s") is not null, "the strip does not show the configuration");
+
+        foreach (bool s in AdvanceUntil(() => practice.LastSnapshot?.State == SessionStates.Running && practice.LastSnapshot.Tick > 120, "the running strip"))
+        {
+            yield return s;
+        }
+
+        Check(hud.Timer.IsVisibleInTree() && !hud.CountdownLabel.IsVisibleInTree() && !ready!.IsVisibleInTree(), "the countdown is still shown while running");
+        CheckCentred("Round", hud.Timer);
+        Check(Mathf.Abs(hud.Strip.GetGlobalRect().Size.Y - ArenaLayout.HudHeight) <= 0.5f, $"the strip is {hud.Strip.GetGlobalRect().Size.Y} high, not {ArenaLayout.HudHeight}");
+        PublicRulesetDto rules = RulesetCatalog.Describe(request)!;
+        double fraction = HudStats.From(practice.LastSnapshot!, rules).RemainingFraction;
+        Check(Mathf.Abs(hud.TimeBar.Size.X - (float)(fraction * ArenaLayout.Width)) <= 2f, $"the time bar is {hud.TimeBar.Size.X} wide, not {fraction * ArenaLayout.Width}");
+        Check(hud.TimeBar.Size.X < ArenaLayout.Width - 10f, "the time bar did not shrink");
+
+        // Review Focus 1 and 4: the long configuration and the largest numbers must not touch the timer.
+        var layer = new CanvasLayer();
+        var probe = new Hud();
+        layer.AddChild(probe);
+        practice.AddSibling(layer);
+        probe.SetMode("Moving: any direction · r=64, 3.00 s");
+        var big = new SessionSnapshot
+        {
+            RoundId = 1,
+            State = SessionStates.Running,
+            Tick = 100,
+            SnapshotId = 1,
+            RulesHash = string.Empty,
+            Targets = Array.Empty<VisibleTargetDto>(),
+            Hits = 9_999,
+            Misses = 0,
+            Expired = 0,
+        };
+        probe.Apply(big, rules);
+        yield return true;
+        yield return true;
+        Check(probe.ScoreText == "999,900", $"the huge score reads '{probe.ScoreText}'");
+        Check(LabelWithText(probe, "100.00%") is not null && LabelWithText(probe, "9,999") is not null, "the huge numbers are not shown");
+        Rect2 timer = probe.Timer.GetGlobalRect();
+        Rect2 left = probe.Left.GetGlobalRect();
+        Rect2 stats = probe.Stats.GetGlobalRect();
+        Check(!left.Intersects(timer) && !stats.Intersects(timer), $"the strip groups overlap the timer: left {left}, stats {stats}, timer {timer}");
+        CheckCentred("Round (long strip text)", probe.Timer);
+        CheckOnScreen("Round (long strip text)", probe);
+
+        layer.QueueFree();
+
+        // The target look registry and the view that draws through it.
+        Check(TargetLooks.Resolve("nope").Id == "orange" && TargetLooks.Resolve(TargetLooks.DefaultId).Id == "orange", "an unknown look does not fall back to orange");
+        foreach (bool s in AdvanceUntil(() => practice.LastSnapshot!.Targets.Count == 1, "a target"))
+        {
+            yield return s;
+        }
+
+        yield return true;
+        yield return true;
+        TargetView targetView = practice.Arena.Target;
+        Check(targetView.Look.Id == "orange" && targetView.DrawCount > 0, $"the target view did not draw through the orange look ({targetView.DrawCount} draws)");
+    }
+
+    /// <summary>S18: the practice pointer captures the mouse for the countdown and round, scales motion by the sensitivity, keeps a trail, and frees the mouse on every exit path.</summary>
+    private IEnumerable<bool> PracticePointerScenario()
+    {
+        _scenario = "S18";
+        Launch();
+        foreach (bool s in WaitFor<MainMenu>())
+        {
+            yield return s;
+        }
+
+        Check(_main.Services.UpdateSettings(_main.Services.Settings with { SensitivityHundredths = 150, CursorTrail = true }) is null, "could not save the S18 settings");
+        foreach (string exit in new[] { "results", "escape", "restart", "focus", "resize" })
+        {
+            Click(Ui.Centre(Screen<MainMenu>().StartButton));
+            foreach (bool s in WaitFor<PracticeScreen>())
+            {
+                yield return s;
+            }
+
+            yield return true;
+            PracticeScreen practice = Screen<PracticeScreen>();
+            PracticePointer pointer = practice.Pointer;
+            Check(pointer.Captured && pointer.RequestedMode == Input.MouseModeEnum.Captured, $"{exit}: the countdown did not capture the mouse");
+            foreach (bool s in AdvanceUntil(() => practice.LastSnapshot?.State == SessionStates.Running, "running"))
+            {
+                yield return s;
+            }
+
+            Check(pointer.Captured && pointer.RequestedMode == Input.MouseModeEnum.Captured, $"{exit}: the mouse is not captured while running");
+            pointer.Place(new Vector2(500, 500));
+            Motion(20, 0);
+            Check(Mathf.IsEqualApprox(pointer.Position.X, 530f) && Mathf.IsEqualApprox(pointer.Position.Y, 500f), $"{exit}: sensitivity 150 moved (20, 0) to {pointer.Position}");
+            Check(pointer.TrailCount > 0, $"{exit}: no trail after motion");
+
+            // Headless Godot may not report the mode it was given, so release is asserted on the pointer's own state,
+            // recorded at the moment it leaves the tree (not just on Input.MouseMode).
+            bool? freed = null;
+            Input.MouseModeEnum? modeAtExit = null;
+            pointer.TreeExited += () =>
+            {
+                freed = !pointer.Captured;
+                modeAtExit = pointer.RequestedMode;
+            };
+            switch (exit)
+            {
+                case "results":
+                    foreach (bool s in AdvanceUntil(() => Router.Current is ResultsScreen, "results"))
+                    {
+                        yield return s;
+                    }
+
+                    break;
+                case "escape":
+                    Key(Godot.Key.Escape);
+                    break;
+                case "restart":
+                    Key(Godot.Key.R);
+                    yield return true;
+                    Check(pointer.Captured, "restart released the mouse");
+                    foreach (bool s in AdvanceUntil(() => practice.LastSnapshot?.State == SessionStates.Running, "running after restart"))
+                    {
+                        yield return s;
+                    }
+
+                    Key(Godot.Key.Escape);
+                    break;
+                case "focus":
+                    practice.OnFocusLost();
+                    Check(!pointer.Captured && pointer.RequestedMode == Input.MouseModeEnum.Visible, "focus loss did not free the mouse");
+                    break;
+                default:
+                    GetTree().Root.EmitSignal(Window.SignalName.SizeChanged);
+                    Check(!pointer.Captured && pointer.RequestedMode == Input.MouseModeEnum.Visible, "a resize did not free the mouse");
+                    break;
+            }
+
+            for (int i = 0; i < 10 && IsInstanceValid(practice) && practice.IsInsideTree(); i++)
+            {
+                yield return true;
+            }
+
+            yield return true;
+            Check(freed == true && modeAtExit == Input.MouseModeEnum.Visible, $"leaving by {exit}: freed={freed?.ToString() ?? "never left"}, mode at exit={modeAtExit?.ToString() ?? "never left"}");
+            Check(Input.MouseMode == Input.MouseModeEnum.Visible, $"after leaving by {exit} the mouse mode is {Input.MouseMode}");
+            if (Router.Current is ResultsScreen results)
+            {
+                Click(Ui.Centre(results.MenuButton));
+            }
+
+            foreach (bool s in WaitFor<MainMenu>())
+            {
+                yield return s;
+            }
+        }
+
+        Check(_main.Services.UpdateSettings(_main.Services.Settings with { SensitivityHundredths = 100, CursorTrail = false }) is null, "could not restore the settings");
+    }
+
+    /// <summary>S17: the regrouped Settings screen: section order, sensitivity box, cursor options applied on leaving, the Chaos note, mouse restored on every exit path, image import messages, and a hand-edited settings.cfg.</summary>
+    private IEnumerable<bool> SettingsScreenScenario()
+    {
+        _scenario = "S17";
+        Launch();
+        foreach (bool s in WaitFor<MainMenu>())
+        {
+            yield return s;
+        }
+
+        foreach (bool s in OpenSettings())
+        {
+            yield return s;
+        }
+
+        SettingsScreen settings = Screen<SettingsScreen>();
+        string[] sections = Labels(settings).Select(l => l.Text).Where(t => t is "PRACTICE" or "MOUSE & CURSOR" or "DISPLAY & SOUND" or "DATA").ToArray();
+        Check(sections.SequenceEqual(new[] { "PRACTICE", "MOUSE & CURSOR", "DISPLAY & SOUND", "DATA" }), $"section labels are [{string.Join(", ", sections)}]");
+        CheckSettingsLayout(settings);
+        Check(settings.Mode.ItemCount == 4, "the mode dropdown does not list four modes");
+        Check(settings.CursorLook.ItemCount == CursorLooks.All.Count, "the look dropdown does not list every look");
+        Check(!settings.ChooseImageButton.Visible, "Choose image is visible for a built-in look");
+
+        settings.SensitivityBox.Text = "2.346";
+        settings.SensitivityBox.EmitSignal(LineEdit.SignalName.TextSubmitted, "2.346");
+        Check(settings.SensitivityBox.Text == "2.35", $"the sensitivity box shows '{settings.SensitivityBox.Text}', not 2.35");
+        Check(Mathf.IsEqualApprox((float)settings.Sensitivity.Value, 235f), "the sensitivity slider does not read 235");
+
+        settings.CursorLook.Select(1);
+        settings.CursorLook.EmitSignal(OptionButton.SignalName.ItemSelected, 1L);
+        settings.CursorSize.Value = 64;
+        settings.CursorTrail.ButtonPressed = true;
+
+        Label chaosNote = LabelWithText(settings, "Chaos targets stay until hit") ?? throw new SmokeFailure("the Chaos note label is missing");
+        Check(!chaosNote.Visible, "the Chaos note shows for a non-Chaos mode");
+        settings.Mode.Select((int)PracticeMode.Chaos);
+        settings.Mode.EmitSignal(OptionButton.SignalName.ItemSelected, (long)PracticeMode.Chaos);
+        Check(chaosNote.Visible, "the Chaos note is hidden for Chaos");
+        settings.Mode.Select((int)PracticeMode.Static);
+        settings.Mode.EmitSignal(OptionButton.SignalName.ItemSelected, (long)PracticeMode.Static);
+        Check(!chaosNote.Visible, "the Chaos note stays after leaving Chaos");
+
+        Click(Ui.Centre(settings.BackButton));
+        foreach (bool s in WaitFor<MainMenu>())
+        {
+            yield return s;
+        }
+
+        PracticeSettings saved = _main.Services.Settings;
+        Check(saved.SensitivityHundredths == 235 && saved.CursorLook == "glow" && saved.CursorSize == 64 && saved.CursorTrail, $"settings after Back: {saved}");
+        Check(_main.Pointer.AppliedLookId == "glow", $"the menu pointer look is '{_main.Pointer.AppliedLookId}', not glow");
+
+        // The preview hides the mouse while hovered; every way out must give the pointer back.
+        foreach (string exit in new[] { "escape", "back", "focus", "exit" })
+        {
+            foreach (bool s in OpenSettings())
+            {
+                yield return s;
+            }
+
+            settings = Screen<SettingsScreen>();
+            settings.Preview.OnMouseEntered();
+            Check(settings.Preview.HidingMouse, "hovering the preview did not hide the mouse");
+            // Headless Godot does not report a mouse mode it was given, so "hidden" is asserted on the preview's own state.
+            // Record the preview's state at the moment it leaves the tree, so _ExitTree's release is what is tested.
+            CursorPreview preview = settings.Preview;
+            bool? releasedAtExit = null;
+            preview.TreeExited += () => releasedAtExit = !preview.HidingMouse;
+            switch (exit)
+            {
+                case "escape":
+                    Key(Godot.Key.Escape);
+                    break;
+                case "back":
+                    Click(Ui.Centre(settings.BackButton));
+                    break;
+                case "focus":
+                    settings.Preview.Notification((int)Node.NotificationApplicationFocusOut);
+                    Check(!settings.Preview.HidingMouse && Input.MouseMode == Input.MouseModeEnum.Visible, "focus loss did not restore the pointer");
+                    settings.Preview.OnMouseEntered();
+                    Key(Godot.Key.Escape);
+                    break;
+                default:
+                    settings.Preview.OnMouseExited();
+                    Check(!settings.Preview.HidingMouse && Input.MouseMode == Input.MouseModeEnum.Visible, "leaving the preview did not restore the pointer");
+                    settings.Preview.OnMouseEntered();
+                    Key(Godot.Key.Escape);
+                    break;
+            }
+
+            foreach (bool s in WaitFor<MainMenu>())
+            {
+                yield return s;
+            }
+
+            yield return true;
+            Check(releasedAtExit == true, $"leaving Settings by {exit} (releasedAtExit={releasedAtExit?.ToString() ?? "never left"}) did not release the preview's hidden mouse");
+            Check(Input.MouseMode == Input.MouseModeEnum.Visible, $"after leaving by {exit} the mouse mode is {Input.MouseMode}");
+        }
+
+        foreach (bool s in OpenSettings())
+        {
+            yield return s;
+        }
+
+        settings = Screen<SettingsScreen>();
+        string temp = Path.Combine(_dataDirectory, "s17-temp");
+        Directory.CreateDirectory(temp);
+        try
+        {
+            string big = Path.Combine(temp, "big.png");
+            Check(Image.CreateEmpty(600, 600, false, Image.Format.Rgba8).SavePng(big) == Error.Ok, "could not write the 600x600 test PNG");
+            settings.ImportCursorImage(big);
+            Check(settings.ImportMessage == "The image must be 16 to 512 pixels on each side.", $"import message is '{settings.ImportMessage}'");
+            Check(LabelWithText(settings, "The image must be 16 to 512 pixels on each side.") is { Visible: true }, "the import message is not shown");
+            int custom = CursorLooks.All.Select(l => l.Id).ToList().IndexOf("custom");
+            settings.CursorLook.Select(custom);
+            settings.CursorLook.EmitSignal(OptionButton.SignalName.ItemSelected, (long)custom);
+            Check(settings.ChooseImageButton.Visible, "Choose image is hidden for the custom look");
+            Check(LabelWithText(settings, "Custom images may look blurry or off at some sizes.") is { Visible: true }, "the custom image note is not shown");
+
+            // Worst case for height: every optional note is showing at once (Chaos note, custom note, import message).
+            settings.Mode.Select((int)PracticeMode.Chaos);
+            settings.Mode.EmitSignal(OptionButton.SignalName.ItemSelected, (long)PracticeMode.Chaos);
+            Check(LabelWithText(settings, "Chaos targets stay until hit") is { Visible: true }, "the Chaos note is hidden for Chaos");
+            yield return true;
+            CheckSettingsLayout(settings);
+
+            // A hand-edited settings.cfg: out-of-range or unknown values fall back to defaults and are named.
+            string bad = Path.Combine(temp, "bad");
+            Directory.CreateDirectory(bad);
+            File.WriteAllText(Path.Combine(bad, SettingsStore.FileName), "[mouse]\nsensitivity_hundredths=7\n\n[cursor]\nsize=37\nstyle=\"../x\"\n");
+            (PracticeSettings loaded, string? message) = new SettingsStore(bad).Load();
+            Check(loaded.SensitivityHundredths == 100 && loaded.CursorSize == 40 && loaded.CursorLook == "ring", $"hand-edited settings loaded as {loaded}");
+            Check(message is not null && message.Contains("SensitivityHundredths") && message.Contains("CursorSize") && message.Contains("CursorLook"), $"reset message is '{message}'");
+        }
+        finally
+        {
+            Directory.Delete(temp, recursive: true);
+        }
+
+        // Text typed but never submitted must still count when Escape leaves the screen.
+        settings.SensitivityBox.Text = "3.21";
+        Key(Godot.Key.Escape);
+        foreach (bool s in WaitFor<MainMenu>())
+        {
+            yield return s;
+        }
+
+        Check(_main.Services.Settings.SensitivityHundredths == 321, $"unsubmitted sensitivity text was lost on Escape: {_main.Services.Settings.SensitivityHundredths}");
+    }
+
+    /// <summary>S16: a valid PNG imports and shows as the custom look and menu pointer; oversized, header-only bomb, non-PNG and over-1-MiB files are refused and leave the stored file alone; a missing stored file falls back to ring.</summary>
+    private IEnumerable<bool> CustomCursorImport()
+    {
+        _scenario = "S16";
+        CustomCursorImage custom = _main.Services.CustomCursor;
+        string temp = Path.Combine(_dataDirectory, "s16-temp");
+        Directory.CreateDirectory(temp);
+        try
+        {
+            string valid = Path.Combine(temp, "valid.png");
+            Check(Image.CreateEmpty(64, 64, false, Image.Format.Rgba8).SavePng(valid) == Error.Ok, "could not write the 64x64 test PNG");
+            Check(custom.Import(valid) is null, "a valid 64x64 PNG was refused");
+            Check(File.Exists(custom.StoredPath), "the stored custom.png does not exist after import");
+            Check(custom.Texture is not null && custom.Image is not null, "no texture after import");
+            Check(CursorLooks.Resolve("custom").Id == "custom", "custom did not resolve to custom after import");
+            _main.Pointer.Apply(_main.Services.Settings with { CursorLook = "custom" });
+            Check(_main.Pointer.AppliedLookId == "custom", "the menu pointer did not apply the custom look");
+            byte[] stored = File.ReadAllBytes(custom.StoredPath);
+
+            Image wide = Image.CreateEmpty(64, 16, false, Image.Format.Rgba8);
+            wide.Fill(Colors.White);
+            Image fitted = MenuPointer.FitCentered(wide, 40);
+            Check(fitted.GetWidth() == 40 && fitted.GetHeight() == 40, "FitCentered did not return a square of the pointer size");
+            Rect2I box = fitted.GetUsedRect();
+            Check(Math.Abs(box.Size.X - 40) <= 1 && Math.Abs(box.Size.Y - 10) <= 1, $"FitCentered bounding box is {box.Size}, not 40x10");
+            Check(Math.Abs(box.Position.X + box.Size.X / 2 - 20) <= 1 && Math.Abs(box.Position.Y + box.Size.Y / 2 - 20) <= 1, "FitCentered did not centre the image");
+
+            string big = Path.Combine(temp, "big.png");
+            Check(Image.CreateEmpty(600, 600, false, Image.Format.Rgba8).SavePng(big) == Error.Ok, "could not write the 600x600 test PNG");
+            Check(custom.Import(big) == "The image must be 16 to 512 pixels on each side.", "600x600 was not refused with the size message");
+
+            string bomb = Path.Combine(temp, "bomb.png");
+            byte[] header = new byte[33];
+            new byte[] { 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 13, (byte)'I', (byte)'H', (byte)'D', (byte)'R', 0, 0, 0x4E, 0x20, 0, 0, 0x4E, 0x20 }.CopyTo(header, 0);
+            File.WriteAllBytes(bomb, header);
+            Check(custom.Import(bomb) == "The image must be 16 to 512 pixels on each side.", "the 20000x20000 header-only file was not refused from its header");
+
+            string text = Path.Combine(temp, "text.png");
+            File.WriteAllBytes(text, System.Text.Encoding.UTF8.GetBytes("this is not a png file at all, just text"));
+            Check(custom.Import(text) == "The file is not a PNG image.", "non-PNG bytes were not refused");
+
+            string huge = Path.Combine(temp, "huge.png");
+            File.WriteAllBytes(huge, new byte[1_048_577]);
+            Check(custom.Import(huge) == "The image is larger than 1 MiB.", "a file over 1 MiB was not refused");
+
+            foreach (string odd in new[] { Path.Combine(temp, "bad\0name.png"), Path.Combine(temp, "bad|name.png"), new string('x', 400) + ".png" })
+            {
+                string? oddMessage = null;
+                try
+                {
+                    oddMessage = custom.Import(odd);
+                }
+                catch (Exception ex)
+                {
+                    throw new SmokeFailure($"Import threw {ex.GetType().Name} for an odd path");
+                }
+
+                Check(oddMessage is not null, "an odd path was accepted");
+            }
+
+            Check(File.ReadAllBytes(custom.StoredPath).SequenceEqual(stored), "a refused import changed the stored file");
+            Check(!File.Exists(custom.StoredPath + ".tmp"), "a temp file was left behind");
+
+            File.Delete(custom.StoredPath);
+            Check(custom.Load() is null, "Load reported a problem when no file exists");
+            Check(CursorLooks.Resolve("custom").Id == "ring", "custom did not fall back to ring without a stored file");
+            _main.Pointer.Apply(_main.Services.Settings with { CursorLook = "custom" });
+            Check(_main.Pointer.AppliedLookId == "ring", "the menu pointer did not fall back to ring");
+        }
+        finally
+        {
+            Directory.Delete(temp, recursive: true);
+        }
+
+        yield return true;
+    }
+
+    /// <summary>S15: the look registry lists ring, glow and accent in order, unknown ids resolve to ring, and every look draws at several sizes and opacities without throwing.</summary>
+    private IEnumerable<bool> CursorLookDrawing()
+    {
+        _scenario = "S15";
+        Check(CursorLooks.All.Select(l => l.Id).SequenceEqual(new[] { "ring", "glow", "accent", "custom" }), "look ids are not ring, glow, accent, custom");
+        Check(CursorLooks.All.Select(l => l.DisplayName).SequenceEqual(new[] { "Clean ring", "Soft glow", "Accent ring", "Custom image" }), "look display names differ");
+        Check(CursorLooks.Resolve("nope").Id == "ring", "an unknown look id did not resolve to ring");
+        LookDrawProbe probe = new();
+        AddChild(probe);
+        yield return true;
+        yield return true;
+        Check(probe.Draws > 0, "the look probe never drew");
+        Check(probe.Failure is null, $"drawing a look threw: {probe.Failure}");
+        probe.QueueFree();
+        yield return true;
+    }
+
+    /// <summary>Throwaway canvas that draws every look at several sizes and opacities and records the first exception.</summary>
+    private sealed partial class LookDrawProbe : Node2D
+    {
+        public int Draws { get; private set; }
+
+        public string? Failure { get; private set; }
+
+        public override void _Draw()
+        {
+            try
+            {
+                foreach (ICursorLook look in CursorLooks.All)
+                {
+                    foreach (float size in new[] { 16f, 40f, 96f })
+                    {
+                        foreach (float opacity in new[] { 1f, 0.25f })
+                        {
+                            look.Draw(this, new Vector2(200, 200), size, 1f, opacity);
+                        }
+                    }
+                }
+
+                Draws++;
+            }
+            catch (Exception ex)
+            {
+                Failure ??= ex.ToString();
+            }
+        }
+    }
+
+    /// <summary>S14: a full round completes for each new mode, Chaos expires nothing, and the history filter lists All plus the four menu names.</summary>
+    private IEnumerable<bool> NewModes()
+    {
+        _scenario = "S14";
+        Launch();
+        foreach (bool s in WaitFor<MainMenu>())
+        {
+            yield return s;
+        }
+
+        foreach (PracticeMode mode in new[] { PracticeMode.MovingAny, PracticeMode.Chaos })
+        {
+            MainMenu menu = Screen<MainMenu>();
+            Click(Ui.Centre(menu.ModeButtons[(int)mode]));
+            Click(Ui.Centre(menu.StartButton));
+            foreach (bool s in WaitFor<PracticeScreen>())
+            {
+                yield return s;
+            }
+
+            PracticeScreen practice = Screen<PracticeScreen>();
+            foreach (bool s in AdvanceUntil(() => practice.LastSnapshot?.State == SessionStates.Running, $"{mode} running"))
+            {
+                yield return s;
+            }
+
+            foreach (bool s in AdvanceUntil(() => Router.Current is ResultsScreen, $"{mode} results"))
+            {
+                yield return s;
+            }
+
+            SessionResultDto result = Screen<ResultsScreen>().Model.Result;
+            Check(result.Terminal == SessionStates.Completed, $"{mode} round ended {result.Terminal}");
+            Check(_main.Services.LastRound!.SelfCheck.Passed, $"{mode} replay self-check failed");
+            if (mode == PracticeMode.Chaos)
+            {
+                Check(result.Expired == 0, $"chaos expired {result.Expired} targets");
+            }
+
+            Click(Ui.Centre(Screen<ResultsScreen>().MenuButton));
+            foreach (bool s in WaitFor<MainMenu>())
+            {
+                yield return s;
+            }
+        }
+
+        Click(Ui.Centre(Screen<MainMenu>().HistoryButton));
+        foreach (bool s in WaitFor<HistoryScreen>())
+        {
+            yield return s;
+        }
+
+        OptionButton filter = Screen<HistoryScreen>().Filter;
+        Check(filter.ItemCount == 1 + PracticeModes.All.Count, $"history filter has {filter.ItemCount} items");
+        for (int i = 0; i < PracticeModes.All.Count; i++)
+        {
+            Check(filter.GetItemText(i + 1) == PracticeModes.MenuName(PracticeModes.All[i]), $"filter item {i + 1} is '{filter.GetItemText(i + 1)}'");
+        }
+    }
+
+    /// <summary>S11: at the samples level one round writes exactly one report whose counts match what happened; with diagnostics off nothing is written.</summary>
+    private IEnumerable<bool> DiagnosticsReport()
+    {
+        _scenario = "S11";
+        string folder = Path.Combine(_dataDirectory, DiagnosticsArchive.DirectoryName);
+        Check(!Directory.Exists(folder), "diagnostics were written while they were off");
+        Launch(new LaunchOptions(DiagnosticsLevel.Samples, InputAccumulation.Default, false, Array.Empty<string>()));
+        foreach (bool s in StartRound())
+        {
+            yield return s;
+        }
+
+        PracticeScreen practice = Screen<PracticeScreen>();
+        VisibleTargetDto target = practice.LastSnapshot!.Targets.Single();
+        Aim(practice, target.Cx / ArenaLayout.SubunitsPerUnit, target.Cy / ArenaLayout.SubunitsPerUnit);
+        Click(new Vector2(960, 540));
+        yield return true;
+        foreach (bool s in AdvanceUntil(() => practice.LastSnapshot!.Targets.Count == 1, "the next target"))
+        {
+            yield return s;
+        }
+
+        VisibleTargetDto next = practice.LastSnapshot!.Targets.Single();
+        Aim(practice, 500, 40);
+        Click(new Vector2(960, 540));
+        Aim(practice, next.Cx > 245_760 ? 20 : 1_900, next.Cy > 145_920 ? 120 : 1_060);
+        Click(new Vector2(960, 540));
+        yield return true;
+        foreach (bool s in AdvanceUntil(() => Router.Current is ResultsScreen, "results"))
+        {
+            yield return s;
+        }
+
+        yield return true;
+        string[] files = Directory.Exists(folder) ? Directory.GetFiles(folder, "*.json") : Array.Empty<string>();
+        Check(files.Length == 1, $"expected one diagnostics report, found {files.Length} ({_main.Services.LastDiagnosticsSave?.Error})");
+        ClientCore.DiagnosticsReport report = DiagnosticsSerializer.Parse(File.ReadAllBytes(files[0]));
+        SessionResultDto result = Screen<ResultsScreen>().Model.Result;
+        Check(report.RoundId == result.RoundId && report.Terminal == SessionStates.Completed, $"report is for {report.RoundId}/{report.Terminal}");
+        Check(report.Shots is { Submitted: 2, Resolved: 2, Unresolved: 0 }, $"shots {report.Shots.Submitted}/{report.Shots.Resolved}/{report.Shots.Unresolved}");
+        Check(report.Shots.Submitted == result.Hits + result.Misses + result.Rejected, "shot counts differ from the result");
+        Check(report.Input is { TapPresses: 3, RouterSubmitted: 2, RouterIgnoredOutsideArena: 1, Consistent: true }, $"input {report.Input.TapPresses}/{report.Input.RouterSubmitted}/{report.Input.RouterIgnoredOutsideArena}");
+        Check(report.Samples is { Count: 6 } && report.Input.Press!.Total == 3 && report.Input.Release!.Total == 3, $"samples {report.Samples?.Count}");
+        Check(report.Frames.IntervalUs.Count > 0 && report.Pumps.DurationUs.Count > 0, "no frame or pump timing");
+        Check(report.Environment.Diagnostics == "samples", $"environment says {report.Environment.Diagnostics}");
+        Click(Ui.Centre(Screen<ResultsScreen>().MenuButton));
+        foreach (bool s in WaitFor<MainMenu>())
+        {
+            yield return s;
+        }
+    }
+
+    /// <summary>S12: Initialize once; BeginRound and EndRound once per round that reached Running; none for a countdown abort; a throwing session leaves practice working.</summary>
+    private IEnumerable<bool> ProtectionLifecycle()
+    {
+        _scenario = "S12";
+        var spy = new SpyProtection();
+        Launch(protection: spy);
+        foreach (bool s in StartRound())
+        {
+            yield return s;
+        }
+
+        long round = Screen<PracticeScreen>().RoundId;
+        Key(Godot.Key.Escape);
+        foreach (bool s in WaitFor<MainMenu>())
+        {
+            yield return s;
+        }
+
+        yield return true;
+        Click(Ui.Centre(Screen<MainMenu>().StartButton));
+        foreach (bool s in WaitFor<PracticeScreen>())
+        {
+            yield return s;
+        }
+
+        yield return true;
+        Key(Godot.Key.Escape);
+        foreach (bool s in WaitFor<MainMenu>())
+        {
+            yield return s;
+        }
+
+        yield return true;
+        Check(string.Join(",", spy.Calls) == $"init,begin {round},end {round}", $"calls were {string.Join(",", spy.Calls)}");
+
+        Launch(protection: new SpyProtection { ThrowOnBegin = true });
+        foreach (bool s in StartRound())
+        {
+            yield return s;
+        }
+
+        foreach (bool s in AdvanceUntil(() => Router.Current is ResultsScreen, "results with a failed protection session"))
+        {
+            yield return s;
+        }
+
+        Check(Screen<ResultsScreen>().Model.Result.Terminal == SessionStates.Completed, "the round did not complete");
+        Check(_main.Services.Protection.Status.State == ProtectionState.Failed, $"status is {_main.Services.Protection.Status}");
+        Click(Ui.Centre(Screen<ResultsScreen>().MenuButton));
+        foreach (bool s in WaitFor<MainMenu>())
+        {
+            yield return s;
+        }
+    }
+
+    /// <summary>S13: off-during-rounds turns accumulation off only while Running, and restores it at round end and when the screen leaves.</summary>
+    private IEnumerable<bool> AccumulationRestore()
+    {
+        _scenario = "S13";
+        bool original = Input.UseAccumulatedInput;
+        Launch(new LaunchOptions(DiagnosticsLevel.Off, InputAccumulation.OffDuringRounds, false, Array.Empty<string>()));
+        foreach (bool s in StartRound())
+        {
+            yield return s;
+        }
+
+        Check(!Input.UseAccumulatedInput, "accumulation stayed on during the round");
+        Key(Godot.Key.Escape);
+        foreach (bool s in WaitFor<MainMenu>())
+        {
+            yield return s;
+        }
+
+        Check(Input.UseAccumulatedInput == original, "accumulation was not restored after the round");
+        foreach (bool s in StartRound())
+        {
+            yield return s;
+        }
+
+        Check(!Input.UseAccumulatedInput, "accumulation stayed on during the second round");
+        Launch();
+        yield return true;
+        Check(Input.UseAccumulatedInput == original, "accumulation was not restored when the screen left the tree");
+        foreach (bool s in WaitFor<MainMenu>())
+        {
+            yield return s;
         }
     }
 
@@ -122,10 +1525,11 @@ public partial class SmokeTest : Node
 
         _scenario = "S1";
         VisibleTargetDto target = practice.LastSnapshot!.Targets.Single();
-        Click(new Vector2(target.Cx / ArenaLayout.SubunitsPerUnit, target.Cy / ArenaLayout.SubunitsPerUnit));
+        Aim(practice, target.Cx / ArenaLayout.SubunitsPerUnit, target.Cy / ArenaLayout.SubunitsPerUnit);
+        Click(new Vector2(960, 540));
         yield return true;
         Check(practice.LastOutcome?.Status == ShotStatuses.Hit, $"centre click was {practice.LastOutcome?.Status ?? "unresolved"}");
-        Check(practice.Hud.ScoreText == "Score 100", $"HUD shows '{practice.Hud.ScoreText}'");
+        Check(practice.Hud.ScoreText == "100", $"HUD shows '{practice.Hud.ScoreText}'");
         foreach (bool s in AdvanceUntil(() => Router.Current is ResultsScreen, "results"))
         {
             yield return s;
@@ -137,6 +1541,10 @@ public partial class SmokeTest : Node
         Check(results.Model.Result.Terminal == SessionStates.Completed && results.Model.Result.Score == 100, "unexpected static result");
         Check(round.SelfCheck.Passed, "replay self-check failed");
         Check(results.Model.Record is { Saved: true, NewPersonalBest: true }, $"first round not saved as a best: {results.RecordText}");
+        yield return true;
+        ResultsPanelChecks(results);
+        Check(results.Panel.GetGlobalRect().Size.X < 1000f, $"a short-record results panel is {results.Panel.GetGlobalRect().Size.X} wide");
+        Check(Labels(results).Where(l => l.Text == results.RecordText || l.Text == "Round complete").All(l => l.AutowrapMode == TextServer.AutowrapMode.Off), "a short results line wraps");
 
         // S2: moving round completes.
         _scenario = "S2";
@@ -147,7 +1555,7 @@ public partial class SmokeTest : Node
         }
 
         menu = Screen<MainMenu>();
-        Click(Ui.Centre(menu.MovingButton));
+        Click(Ui.Centre(menu.ModeButtons[(int)PracticeMode.Moving]));
         Click(Ui.Centre(menu.StartButton));
         foreach (bool s in WaitFor<PracticeScreen>())
         {
@@ -286,7 +1694,7 @@ public partial class SmokeTest : Node
             yield return s;
         }
 
-        Check(Screen<HistoryScreen>().Entries.ItemCount == saved, $"history lists {Screen<HistoryScreen>().Entries.ItemCount} of {saved}");
+        Check(Screen<HistoryScreen>().RowCount == saved, $"history lists {Screen<HistoryScreen>().RowCount} of {saved}");
         File.WriteAllText(_main.Services.HistoryStore.MainPath, "{ corrupted");
         Launch();
         foreach (bool s in WaitFor<MainMenu>())
@@ -318,26 +1726,39 @@ public partial class SmokeTest : Node
                 yield return s;
             }
 
-            InputRouter input = Screen<PracticeScreen>().Router;
+            PracticeScreen screen = Screen<PracticeScreen>();
+            InputRouter input = screen.Router;
+            PracticePointer pointer = screen.Pointer;
             float scale = Math.Min(size.X / 1920f, size.Y / 1080f);
             var offset = new Vector2((size.X - (1920 * scale)) / 2, (size.Y - (1080 * scale)) / 2);
             foreach (Vector2 logical in new[] { new Vector2(0.5f, 96.5f), new Vector2(1919.5f, 1079.5f), new Vector2(960.25f, 540.75f) })
             {
+                // What the OS pointer reads as in viewport coordinates: the stretch maps window pixels back to the logical canvas.
+                pointer.StartFromViewport(root.GetFinalTransform().AffineInverse() * (offset + (logical * scale)));
+                Check(Math.Abs(pointer.Position.X - logical.X) <= 1 / 256f && Math.Abs(pointer.Position.Y - logical.Y) <= 1 / 256f, $"{size}: viewport point for {logical} started the cursor at {pointer.Position}");
+            }
+
+            // The same device motion moves the cursor the same distance whatever the window size (sensitivity 1.00).
+            var from = new Vector2(960.25f, 540.75f);
+            pointer.Place(from);
+            Motion(100, 50);
+            Check(pointer.Position.IsEqualApprox(from + new Vector2(100, 50)), $"{size}: motion (100, 50) moved the cursor to {pointer.Position}");
+            foreach (Vector2 logical in new[] { new Vector2(0.5f, 96.5f), new Vector2(1919.5f, 1079.5f), from })
+            {
                 int before = input.Submitted;
-                ClickWindow(offset + (logical * scale));
-                Check(input.Submitted == before + 1, $"{size}: click at logical {logical} was not submitted");
+                pointer.Place(logical);
+                Click(new Vector2(960, 540));
+                Check(input.Submitted == before + 1, $"{size}: a shot with the cursor at {logical} was not submitted");
                 ShotRequest request = input.LastRequest!;
                 Check(Math.Abs(request.X - (logical.X * 256)) <= 1 && Math.Abs(request.Y - (logical.Y * 256)) <= 1, $"{size}: logical {logical} became ({request.X}, {request.Y})");
             }
 
             int ignored = input.IgnoredOutsideArena;
-            ClickWindow(offset + (new Vector2(500, 40) * scale));
-            Check(input.IgnoredOutsideArena == ignored + 1, $"{size}: a HUD-band click was not ignored");
-            if (offset.X >= 2)
-            {
-                ClickWindow(new Vector2(offset.X / 2, size.Y / 2f));
-                Check(input.IgnoredOutsideArena == ignored + 2, $"{size}: a letterbox click was not ignored");
-            }
+            pointer.Place(new Vector2(500, 40));
+            Click(new Vector2(960, 540));
+            Check(input.IgnoredOutsideArena == ignored + 1, $"{size}: a HUD-band placement was not ignored");
+            Motion(-1_000_000, 0);
+            Check(pointer.Position.X == 0, $"{size}: moving far left left X at {pointer.Position.X}, so the letterbox is reachable");
 
             Key(Godot.Key.Escape);
             foreach (bool s in WaitFor<MainMenu>())
@@ -460,6 +1881,12 @@ public partial class SmokeTest : Node
         GetViewport().PushInput(new InputEventMouseButton { ButtonIndex = MouseButton.Left, Pressed = false, Position = viewportPosition, GlobalPosition = viewportPosition }, true);
     }
 
+    /// <summary>Puts the drawn cursor at a point in arena units; the click that follows only pulls the trigger.</summary>
+    private static void Aim(PracticeScreen practice, float x, float y) => practice.Pointer.Place(new Vector2(x, y));
+
+    private void Motion(float dx, float dy) =>
+        GetViewport().PushInput(new InputEventMouseMotion { ScreenRelative = new Vector2(dx, dy), Relative = new Vector2(dx, dy) }, true);
+
     private void Key(Key key)
     {
         GetViewport().PushInput(new InputEventKey { PhysicalKeycode = key, Pressed = true }, true);
@@ -487,4 +1914,29 @@ public partial class SmokeTest : Node
     }
 
     private sealed class SmokeFailure(string message) : Exception(message);
+
+    /// <summary>Records the seam calls; can throw from BeginRound.</summary>
+    private sealed class SpyProtection : IProtectionSession
+    {
+        public bool ThrowOnBegin { get; init; }
+
+        public List<string> Calls { get; } = new();
+
+        public ProtectionStatus Status { get; } = new(ProtectionState.Active, "spy", null);
+
+        public void Initialize() => Calls.Add("init");
+
+        public void BeginRound(long roundId)
+        {
+            Calls.Add($"begin {roundId}");
+            if (ThrowOnBegin)
+            {
+                throw new InvalidOperationException("spy");
+            }
+        }
+
+        public void EndRound(long roundId) => Calls.Add($"end {roundId}");
+
+        public void Dispose() => Calls.Add("dispose");
+    }
 }

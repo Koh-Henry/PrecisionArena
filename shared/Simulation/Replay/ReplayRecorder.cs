@@ -19,7 +19,8 @@ public static class ReplayRecorder
         var targets = new List<ReplayTarget>(sim.TargetEvents.Count);
         foreach (var t in sim.TargetEvents)
         {
-            targets.Add(new ReplayTarget(t.Id, t.SpawnTick, t.Cx, t.Cy, t.Dir));
+            targets.Add(new ReplayTarget(
+                t.Id, t.SpawnTick, t.Cx, t.Cy, t.Dir, rules.Mode == TargetMode.Chaos ? t.MotionSeed : null));
         }
 
         var shots = new List<ReplayShot>(sim.Decisions.Count);
@@ -29,7 +30,7 @@ public static class ReplayRecorder
         }
 
         return new ReplayRecord(
-            SimulationVersions.ReplaySchemaVersion,
+            SimulationVersions.ReplaySchemaFor(rules.Mode),
             SimulationVersions.RulesetVersion,
             SimulationVersions.SimulationVersion,
             SimulationVersions.GeneratorVersion,

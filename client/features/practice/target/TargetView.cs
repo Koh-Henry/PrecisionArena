@@ -7,8 +7,13 @@ namespace PrecisionArena.Client;
 /// <summary>Draws the active target at its snapshot position and mathematical radius. No physics, no hit logic.</summary>
 public partial class TargetView : Node2D
 {
-    private static readonly Color Fill = new(0.95f, 0.55f, 0.20f);
     private float _radius;
+
+    /// <summary>Resolved once; the target is drawn through it.</summary>
+    public ITargetLook Look { get; } = TargetLooks.Resolve(TargetLooks.DefaultId);
+
+    /// <summary>How many times the target has been drawn (a smoke-test hook).</summary>
+    public int DrawCount { get; private set; }
 
     public int? TargetId { get; private set; }
 
@@ -34,7 +39,7 @@ public partial class TargetView : Node2D
 
     public override void _Draw()
     {
-        DrawCircle(Vector2.Zero, _radius, Fill);
-        DrawArc(Vector2.Zero, _radius, 0, Mathf.Tau, 64, Colors.White, 2);
+        DrawCount++;
+        Look.Draw(this, Vector2.Zero, _radius, 1f);
     }
 }

@@ -7,26 +7,28 @@ namespace PrecisionArena.ClientCore.Tests;
 
 public class SettingsTests
 {
+    private static readonly System.Collections.Generic.IReadOnlySet<string> Known = new System.Collections.Generic.HashSet<string> { "ring" };
+
     [Fact]
     public void Defaults_are_valid_and_use_the_presets()
     {
-        (PracticeSettings settings, var reset) = PracticeSettings.Defaults.Normalize();
+        (PracticeSettings settings, var reset) = PracticeSettings.Defaults.Normalize(Known);
 
         Assert.Same(PracticeSettings.Defaults, settings);
         Assert.Empty(reset);
-        Assert.False(settings.IsCustom);
+        Assert.Null(settings.CustomLabel(PracticeMode.Static));
         Assert.Equal("moving_click_v1", settings.ToStartRequest(PracticeMode.Moving).RulesetId);
     }
 
     [Fact]
     public void Out_of_range_fields_are_reset_and_named()
     {
-        var raw = new PracticeSettings((PracticeMode)7, 70, 30, true, 101, true);
+        var raw = new PracticeSettings((PracticeMode)7, 70, 30, true, 101, true, 7, "../x", 37, true);
 
-        (PracticeSettings settings, var reset) = raw.Normalize();
+        (PracticeSettings settings, var reset) = raw.Normalize(Known);
 
-        Assert.Equal(PracticeSettings.Defaults with { Fullscreen = true, SaveReplays = true }, settings);
-        Assert.Equal(new[] { "DefaultMode", "TargetRadius", "LifetimeTicks", "MasterVolumePercent" }, reset);
+        Assert.Equal(PracticeSettings.Defaults with { Fullscreen = true, SaveReplays = true, CursorTrail = true }, settings);
+        Assert.Equal(new[] { "DefaultMode", "TargetRadius", "LifetimeTicks", "MasterVolumePercent", "SensitivityHundredths", "CursorLook", "CursorSize" }, reset);
     }
 
     [Fact]
@@ -34,7 +36,7 @@ public class SettingsTests
     {
         PracticeSettings settings = PracticeSettings.Defaults with { LifetimeTicks = 180 };
 
-        Assert.True(settings.IsCustom);
+        Assert.NotNull(settings.CustomLabel(PracticeMode.Static));
         Assert.Equal("custom_practice", settings.ToStartRequest(PracticeMode.Static).RulesetId);
         Assert.Equal(180, settings.ToStartRequest(PracticeMode.Static).CustomRules!.LifetimeTicks);
     }
@@ -134,6 +136,25 @@ public class HistoryTests
         Assert.Equal("Saved  ·  New personal best", DisplayFormat.RecordLine(new RecordOutcome(true, null, true, null, summary)));
         Assert.Equal("Saved  ·  New personal best (previous 200)", DisplayFormat.RecordLine(new RecordOutcome(true, null, true, previous, summary)));
         Assert.Equal("Personal best 200  ·  Not saved: disk full", DisplayFormat.RecordLine(new RecordOutcome(false, "Not saved: disk full", false, previous, summary)));
+    }
+
+    [Fact]
+    public void Configuration_labels_cover_the_new_modes()
+    {
+        PracticeSummary chaos = Summaries.Make(1, hits: 2, mode: "chaos") with { RulesetId = "custom_practice", TargetRadius = 40, LifetimeTicks = 7200 };
+        PracticeSummary any = Summaries.Make(2, hits: 2, mode: "moving_any");
+
+        Assert.Equal("Chaos · r=40, until hit", DisplayFormat.Configuration(chaos));
+        Assert.Equal("Moving: any direction", DisplayFormat.Configuration(any));
+        Assert.Equal("Static", DisplayFormat.Configuration(Summaries.Make(3)));
+    }
+
+    [Fact]
+    public void Summaries_from_a_chaos_round_record_the_mode_and_lifetime()
+    {
+        PracticeSummary summary = PracticeSummary.From(Driver.Play(7, PracticeMode.Chaos, hits: 1), DateTimeOffset.UnixEpoch);
+
+        Assert.Equal(("chaos", 7200, "chaos_click_v1"), (summary.Mode, summary.LifetimeTicks, summary.RulesetId));
     }
 
     [Fact]

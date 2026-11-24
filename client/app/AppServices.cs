@@ -11,25 +11,39 @@ public sealed class AppServices
     private readonly ISessionEntropy _entropy;
     private readonly SettingsStore _settings;
     private readonly Func<DateTimeOffset> _utcNow;
+    private readonly DiagnosticsArchive _diagnosticsArchive;
 
-    public AppServices(ISessionClock clock, ISessionEntropy entropy, string dataDirectory, Func<DateTimeOffset>? utcNow = null)
+    public AppServices(ISessionClock clock, ISessionEntropy entropy, string dataDirectory, LaunchOptions options, IProtectionSession protection, Func<DateTimeOffset>? utcNow = null)
     {
         Clock = clock;
         _entropy = entropy;
         _utcNow = utcNow ?? (() => DateTimeOffset.UtcNow);
         DataDirectory = dataDirectory;
+        Options = options;
         var files = new PhysicalFileStore();
         _settings = new SettingsStore(dataDirectory);
         (Settings, string? settingsMessage) = _settings.Load();
         HistoryStore = new HistoryStore(files, dataDirectory, _utcNow);
         HistoryLoadResult loaded = HistoryStore.Load();
         Recorder = new PracticeRecorder(loaded.History, HistoryStore, new ReplayArchive(files, dataDirectory));
-        StartupMessage = settingsMessage is null ? loaded.Message : loaded.Message is null ? settingsMessage : settingsMessage + " " + loaded.Message;
+        CustomCursor = new CustomCursorImage(dataDirectory);
+        CursorLooks.Init(CustomCursor);
+        string? customMessage = CustomCursor.Load() is null ? null : "Custom cursor image could not be loaded; Clean ring is used.";
+        string joined = string.Join(" ", new[] { settingsMessage, loaded.Message, customMessage }.Where(m => m is not null));
+        StartupMessage = joined.Length == 0 ? null : joined;
+        Protection = new ProtectionGuard(protection, GD.PushWarning);
+        Protection.Initialize();
+        _diagnosticsArchive = new DiagnosticsArchive(files, dataDirectory);
+        Diagnostics = options.Diagnostics == DiagnosticsLevel.Off
+            ? null
+            : new RoundDiagnostics(options.Diagnostics, () => DiagnosticsProbe.Environment(Options, Settings, StartupMs), DiagnosticsProbe.Memory);
     }
 
     public ISessionClock Clock { get; }
 
     public string DataDirectory { get; }
+
+    public LaunchOptions Options { get; }
 
     public HistoryStore HistoryStore { get; }
 
@@ -39,10 +53,27 @@ public sealed class AppServices
 
     public string? StartupMessage { get; }
 
+    /// <summary>The player's own cursor image, loaded at startup.</summary>
+    public CustomCursorImage CustomCursor { get; }
+
+    /// <summary>Raised by <see cref="UpdateSettings"/> after the new settings are stored.</summary>
+    public event Action<PracticeSettings>? SettingsChanged;
+
+    /// <summary>Practice never depends on it; a failure only changes its status.</summary>
+    public ProtectionGuard Protection { get; }
+
+    /// <summary>Null unless the game was launched with <c>-- --diagnostics</c>.</summary>
+    public RoundDiagnostics? Diagnostics { get; }
+
+    /// <summary>Process start to the first menu frame, set once by Main when diagnostics are on.</summary>
+    public long? StartupMs { get; set; }
+
     /// <summary>The last round that reached Running and ended, for diagnostics and the smoke harness.</summary>
     public CompletedRound? LastRound { get; private set; }
 
     public RecordOutcome? LastRecord { get; private set; }
+
+    public SaveResult? LastDiagnosticsSave { get; private set; }
 
     public int RoundsEnded { get; private set; }
 
@@ -74,6 +105,16 @@ public sealed class AppServices
     public ISessionClient CreateSession()
     {
         var session = new LocalPracticeSession(Clock, _entropy);
+        long running = LocalPracticeSession.NoRound;
+        session.StateChanged += snapshot =>
+        {
+            Diagnostics?.OnSnapshot(snapshot);
+            if (snapshot.State == SessionStates.Running && snapshot.RoundId != running)
+            {
+                running = snapshot.RoundId;
+                Protection.BeginRound(snapshot.RoundId);
+            }
+        };
         session.Completed += _ => OnRoundEnded(session);
         return session;
     }
@@ -85,6 +126,7 @@ public sealed class AppServices
     {
         Settings = settings;
         Apply(settings);
+        SettingsChanged?.Invoke(settings);
         return _settings.Save(settings);
     }
 
@@ -102,8 +144,8 @@ public sealed class AppServices
             GD.PushError($"Replay self-check failed for round {round.Result.RoundId}: {string.Join("; ", round.SelfCheck.Mismatches.Take(5))}");
         }
 
-        // A round can end inside an input callback (R, Escape, focus loss), so the disk writes run at the end of the
-        // frame instead. This call is queued before any screen's deferred switch, so results always find the record.
+        // A round can end inside an input callback (R, Escape, focus loss), so the disk writes and the protection
+        // EndRound run at the end of the frame instead. This call is queued before any screen's deferred switch.
         DateTimeOffset at = _utcNow();
         bool saveReplay = Settings.SaveReplays;
         Callable.From(() => Record(round, at, saveReplay)).CallDeferred();
@@ -115,6 +157,16 @@ public sealed class AppServices
         if (LastRecord.Message is { } message)
         {
             GD.PushWarning(message);
+        }
+
+        Protection.EndRound(round.Result.RoundId);
+        if (Diagnostics is { } diagnostics && diagnostics.RoundId == round.Result.RoundId)
+        {
+            LastDiagnosticsSave = _diagnosticsArchive.Save(diagnostics.Build(round, at), at);
+            if (LastDiagnosticsSave.Error is { } error)
+            {
+                GD.PushWarning("Diagnostics not saved: " + error);
+            }
         }
     }
 }

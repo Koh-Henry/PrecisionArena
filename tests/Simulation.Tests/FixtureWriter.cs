@@ -32,6 +32,8 @@ public sealed class FixtureWriter
         Write(directory, "moving_mixed", Mixed(Ruleset.MovingClickV1, seed: 3, step: 37, aimEvery: 3, recordedSeed: 3));
         Write(directory, "moving_wall_reflection", MovingWallReflection());
         Write(directory, "aborted_restart", AbortedRestart());
+        Write(directory, "moving_any_mixed", Mixed(Ruleset.MovingAnyClickV1, seed: 4, step: 41, aimEvery: 3, recordedSeed: 4));
+        Write(directory, "chaos_mixed", Mixed(Ruleset.ChaosClickV1, seed: 5, step: 45, aimEvery: 2, recordedSeed: 5));
         Write(directory, "event_based_static", Mixed(Ruleset.StaticClickV1, seed: 6, step: 60, aimEvery: 2, recordedSeed: null));
     }
 
@@ -97,9 +99,9 @@ public sealed class FixtureWriter
                 sim.Submit(new AcceptedShot(sequence - 1, tick, MissX, MissY)); // SequenceNotIncreasing
             }
 
-            if (i % aimEvery == 0 && sim.ActiveTarget is { } target)
+            if (i % aimEvery == 0 && sim.ActiveCenter is { } center)
             {
-                sim.Submit(new AcceptedShot(sequence++, tick, sim.CenterXOf(target, tick), target.Cy));
+                sim.Submit(new AcceptedShot(sequence++, tick, center.X, center.Y));
             }
             else
             {

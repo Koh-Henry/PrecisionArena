@@ -23,7 +23,7 @@ Record the hardware for every run. A row the available hardware can't exercise i
 | P1 | Play Static Click from menu to results | Countdown 3-2-1 with ticks and a "go" tone; target visible; hit and miss feedback and sounds; results show score, accuracy and acquisition | pass |
 | P2 | Play Moving Click from menu to results | Target moves smoothly and reflects at the walls; it never leaves the arena | pass |
 | P3 | Hold the left button down | One shot per press; holding does not autofire | pass |
-| P4 | Click the HUD band and outside the arena | No shot, no feedback ring | pass |
+| P4 | Move the cursor into the HUD band and click | No shot, no feedback ring | pass |
 | P5 | Press R during countdown and during a round | A new countdown starts; no results screen | pass |
 | P6 | Press Escape during a round | Back to the menu; History lists the round as aborted (left for the menu) | pass |
 | P7 | Retry from results, and Menu → Start | The initiating click is never a shot | pass |
@@ -54,6 +54,23 @@ Record the hardware for every run. A row the available hardware can't exercise i
 | S3 | Corrupt `practice_history_v1.json` by hand, then relaunch | Menu says the last good copy was restored; a `.corrupt-*` copy exists | pass |
 | S4 | Turn on Save replays and finish a round | A file appears under `replays\`; at most 20 are kept | pass |
 | S5 | Corrupt `settings.cfg` by hand, then relaunch twice | First launch: "a copy was kept and defaults are used"; second launch: no settings warning; one `settings.cfg.corrupt-*` file | pass |
+
+## Gameplay refinements
+
+| ID | Check | Expected | Result |
+|---|---|---|---|
+| G0 | Raw mouse check: run `research/mouse_probe` per its README and record the totals and verdict there | All four captured totals within 5%; visible fast/slow differ in Run A | |
+| G1 | Sensitivity 0.5, 1.0 and 2.0: move the same 10 cm | The cursor covers about half, one and two times the distance | |
+| G2 | Toggle "Enhance pointer precision", then play a round | No change in where the cursor goes | |
+| G3 | Alt-Tab during a round and during the countdown | Round aborts or cancels as before; the Windows pointer is free and visible | |
+| G4 | Each look at sizes 16, 40 and 96, windowed and fullscreen | Crisp, centred aim dot; size relative to targets unchanged | |
+| G5 | Trail on and off | Trail follows only in practice; off by default | |
+| G6 | Custom image: a good PNG, a 600 px PNG, a renamed .jpg, a corrupt file | Good one shows; others show a reason and keep the previous look | |
+| G7 | Menu pointer | Shows the chosen look in menus with no trail | |
+| G8 | Play Moving: any direction | Straight lines in every direction, mirror bounces, 1 s lifetime | |
+| G9 | Play Chaos | Smooth swerves with occasional snaps; bounces; a target stays until hit | |
+| G10 | Drawn-cursor lag | Feels acceptable compared with the Windows pointer | |
+| G11 | Settings preview: hover it, then leave by Escape, Back and Alt-Tab | The Windows pointer is visible again each time | |
 
 ## Clean-machine procedure
 
@@ -94,3 +111,15 @@ Closes M0. The exported release build must run where no editor, SDK or separatel
 | E8 | Renderer | Adapter and rendering driver recorded from the log | |
 | E9 | Debug export (dev machine) | `PrecisionArena.console.exe` shows console output; E3 and E4 pass | |
 | E10 | Release export (dev machine) | P1, P2, P5, P6, D1 and D4 re-run on `artifacts\windows-x64-release\PrecisionArena.exe` | |
+
+## Neon UI
+
+Capture the screenshots with `pwsh tools/ui_screenshots.ps1` (opens a window briefly).
+
+| ID | Check | Expected | Result |
+|---|---|---|---|
+| U1 | Review `artifacts/ui/1280x720/*.png` and `artifacts/ui/2560x1440/*.png` against the mockups | Same look; nothing clipped; centred | |
+| U2 | Every screen at 1280×720 windowed and fullscreen | Text legible; glow doesn't blur text; letterbox bars dark purple | |
+| U3 | Hover and Tab focus on menu buttons | Hover brightens the glow; focus shows a magenta outline distinct from hover | |
+| U4 | Play a round with `-- --diagnostics` | Frame P99 still within 6.94 ms (record in the next baseline) | |
+| U5 | Orange targets on the grid, moving and Chaos | Targets stand out; the grid stays faint | |

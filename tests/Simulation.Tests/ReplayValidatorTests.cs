@@ -19,6 +19,70 @@ public class ReplayValidatorTests
 
     private static ReplayRecord WithTarget(ReplayTarget t) => Valid with { Targets = new[] { t } };
 
+    private static readonly ReplayRecord ChaosValid = NewModeRecord(Ruleset.ChaosClickV1);
+    private static readonly ReplayRecord MovingAnyValid = NewModeRecord(Ruleset.MovingAnyClickV1);
+
+    [Fact]
+    public void Recorded_new_mode_replays_are_valid()
+    {
+        ReplayValidator.Validate(ChaosValid);
+        ReplayValidator.Validate(MovingAnyValid);
+    }
+
+    [Fact]
+    public void Schema_1_with_a_chaos_or_moving_any_ruleset_is_rejected()
+    {
+        Assert.StartsWith("replaySchemaVersion:", Invalid(ChaosValid with { ReplaySchemaVersion = 1 }).Message);
+        Assert.StartsWith("replaySchemaVersion:", Invalid(MovingAnyValid with { ReplaySchemaVersion = 1 }).Message);
+    }
+
+    [Fact]
+    public void Schema_2_with_a_static_ruleset_is_rejected()
+    {
+        Assert.StartsWith("replaySchemaVersion:", Invalid(Valid with { ReplaySchemaVersion = 2 }).Message);
+    }
+
+    [Fact]
+    public void MovingAny_dir_must_be_a_heading()
+    {
+        ReplayTarget t = MovingAnyValid.Targets[0] with { Dir = 256 };
+
+        Assert.Equal(
+            "targets[0].dir: 256 is not a heading in [0, 256)",
+            Invalid(MovingAnyValid with { Targets = new[] { t } }).Message);
+    }
+
+    [Fact]
+    public void Chaos_dir_must_be_zero()
+    {
+        ReplayTarget t = ChaosValid.Targets[0] with { Dir = 1 };
+
+        Assert.Equal("targets[0].dir: must be 0 for chaos", Invalid(ChaosValid with { Targets = new[] { t } }).Message);
+    }
+
+    [Fact]
+    public void Chaos_target_needs_a_motion_seed()
+    {
+        ReplayTarget t = ChaosValid.Targets[0] with { MotionSeed = null };
+
+        Assert.Equal(
+            "targets[0].motionSeed: required for chaos",
+            Invalid(ChaosValid with { Targets = new[] { t } }).Message);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Non_chaos_target_must_not_carry_a_motion_seed(bool movingAny)
+    {
+        ReplayRecord r = movingAny ? MovingAnyValid : Valid;
+        ReplayTarget t = r.Targets[0] with { MotionSeed = 5UL };
+
+        Assert.Equal(
+            "targets[0].motionSeed: only chaos targets have one",
+            Invalid(r with { Targets = new[] { t } }).Message);
+    }
+
     [Fact]
     public void Recorded_replays_are_valid()
     {

@@ -18,12 +18,18 @@ public partial class PracticeScreen : Node
     private bool _routed;
     private SessionResultDto? _suppressedResult;
     private int? _lastCountdown;
+    private RoundDiagnostics? _diagnostics;
+    private bool? _savedAccumulation;
 
     public ISessionClient Session { get; private set; } = null!;
 
     public InputRouter Router { get; private set; } = null!;
 
+    public PracticePointer Pointer { get; private set; } = null!;
+
     public Hud Hud { get; private set; } = null!;
+
+    public ArenaView Arena => _arena;
 
     public SessionSnapshot? LastSnapshot { get; private set; }
 
@@ -51,6 +57,7 @@ public partial class PracticeScreen : Node
         AddChild(hudLayer);
         Hud = new Hud();
         hudLayer.AddChild(Hud);
+        Hud.SetMode(DisplayFormat.Configuration(_request));
         _audio = new FeedbackAudio();
         AddChild(_audio);
 
@@ -59,20 +66,43 @@ public partial class PracticeScreen : Node
         Session.ShotResolved += OnShotResolved;
         Session.Completed += OnCompleted;
         Session.Failed += OnFailed;
+        _diagnostics = _services.Diagnostics;
         var controller = new SessionController();
-        controller.Init(Session);
+        controller.Init(Session, _diagnostics);
         AddChild(controller);
+        InputEvidenceTap? tap = _diagnostics is { Level: DiagnosticsLevel.Samples } samples ? new InputEvidenceTap(samples, () => LastSnapshot) : null;
+        var pointerLayer = new CanvasLayer { Layer = 2 };
+        AddChild(pointerLayer);
+        Pointer = new PracticePointer();
+        Pointer.Init(_services.Settings, _services.Clock, _arena, tap);
+        pointerLayer.AddChild(Pointer);
         Router = new InputRouter();
-        Router.Init(Session, _services.Clock, _arena, () => LastSnapshot);
+        Router.Init(Session, _services.Clock, _arena, Pointer, () => LastSnapshot, _diagnostics);
         AddChild(Router);
+        if (_diagnostics is not null)
+        {
+            var frames = new FrameProbe();
+            frames.Init(_diagnostics, _services.Clock);
+            AddChild(frames);
+        }
+
         GetTree().Root.SizeChanged += OnSizeChanged;
         Session.Start(_request);
     }
 
-    public override void _ExitTree() => GetTree().Root.SizeChanged -= OnSizeChanged;
+    public override void _ExitTree()
+    {
+        GetTree().Root.SizeChanged -= OnSizeChanged;
+        Pointer?.Release();
+        RestoreAccumulation();
+    }
 
     /// <summary>Called by Main on application or window focus loss.</summary>
-    public void OnFocusLost() => Interrupt(StopReason.FocusLoss);
+    public void OnFocusLost()
+    {
+        Pointer.Release();
+        Interrupt(StopReason.FocusLoss);
+    }
 
     public override void _UnhandledInput(InputEvent @event)
     {
@@ -106,7 +136,11 @@ public partial class PracticeScreen : Node
         Session.Start(_request);
     }
 
-    private void OnSizeChanged() => Interrupt(StopReason.DisplayChange);
+    private void OnSizeChanged()
+    {
+        Pointer.Release();
+        Interrupt(StopReason.DisplayChange);
+    }
 
     /// <summary>Focus loss or a display change: a running round goes to results; a countdown has no result, so return to the menu.</summary>
     private void Interrupt(StopReason reason)
@@ -178,6 +212,15 @@ public partial class PracticeScreen : Node
         }
 
         LastSnapshot = snapshot;
+        if (snapshot.State == SessionStates.Running)
+        {
+            SuspendAccumulation();
+        }
+        else if (snapshot.State is SessionStates.Completed or SessionStates.Aborted)
+        {
+            RestoreAccumulation();
+        }
+
         _arena.Target.Apply(snapshot.Targets.Count > 0 ? snapshot.Targets[0] : null);
         Hud.Apply(snapshot, _rules);
 
@@ -206,6 +249,7 @@ public partial class PracticeScreen : Node
 
         ResolvedShots++;
         LastOutcome = outcome;
+        _diagnostics?.Shots.OnResolved(outcome, _services.Clock.NowMicroseconds);
         _arena.Feedback.Resolve(outcome.Sequence, outcome.Status);
         if (outcome.Status == ShotStatuses.Hit)
         {
@@ -231,6 +275,27 @@ public partial class PracticeScreen : Node
         }
 
         ShowResults(result);
+    }
+
+    /// <summary><c>--input-accumulation=off-during-rounds</c>: Godot merges no mouse motion while a round runs.</summary>
+    private void SuspendAccumulation()
+    {
+        if (_services.Options.Accumulation != InputAccumulation.OffDuringRounds || _savedAccumulation is not null)
+        {
+            return;
+        }
+
+        _savedAccumulation = Input.UseAccumulatedInput;
+        Input.UseAccumulatedInput = false;
+    }
+
+    private void RestoreAccumulation()
+    {
+        if (_savedAccumulation is { } saved)
+        {
+            Input.UseAccumulatedInput = saved;
+            _savedAccumulation = null;
+        }
     }
 
     private void OnFailed(SessionError error)

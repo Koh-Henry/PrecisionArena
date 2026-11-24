@@ -26,6 +26,32 @@ public class SessionShotTests
         Assert.Equal(1, d.ActiveTarget.Id);
     }
 
+    [Theory]
+    [InlineData(PracticeMode.MovingAny)]
+    [InlineData(PracticeMode.Chaos)]
+    public void Snapshots_present_the_simulations_two_dimensional_centre(PracticeMode mode)
+    {
+        var d = new Driver();
+        d.StartRunning(mode);
+        var centres = new System.Collections.Generic.List<(int Cx, int Cy)>();
+        for (int tick = 1; tick <= 60; tick++)
+        {
+            d.RunTo(tick, 1);
+            centres.Add((d.ActiveTarget.Cx, d.ActiveTarget.Cy));
+        }
+
+        Assert.True(centres.Select(c => c.Cy).Distinct().Count() > 1);
+
+        // A click on the presented centre is a hit only if it equals the simulation's centre at that tick.
+        var probe = new Driver();
+        probe.StartRunning(mode);
+        probe.RunTo(30, 1);
+        VisibleTargetDto target = probe.ActiveTarget;
+        probe.Click(30, target.Cx, target.Cy);
+        probe.PumpAt(Driver.TimestampFor(31));
+        Assert.Equal("hit", probe.Log.Shots.Single().Status);
+    }
+
     [Fact]
     public void Outcomes_come_before_the_snapshot_of_the_same_pump()
     {

@@ -46,8 +46,42 @@ public class HistoryJsonTests
     }
 
     [Fact]
+    public void Serialize_writes_schema_two_and_schema_one_files_still_load()
+    {
+        Assert.Equal(2, HistoryJson.SchemaVersion);
+        Assert.Contains("\"schemaVersion\": 2", Encoding.UTF8.GetString(HistoryJson.Serialize(new[] { Summaries.Make(1) })));
+
+        string v1 = Encoding.UTF8.GetString(HistoryJson.Serialize(new[] { Summaries.Make(1), Summaries.Make(2, mode: "moving") })).Replace("\"schemaVersion\": 2", "\"schemaVersion\": 1");
+        HistoryParse parsed = HistoryJson.Parse(Encoding.UTF8.GetBytes(v1));
+
+        Assert.Equal(HistoryParseKind.Valid, parsed.Kind);
+        Assert.Equal(2, parsed.Summaries.Count);
+    }
+
+    [Theory]
+    [InlineData("chaos")]
+    [InlineData("moving_any")]
+    public void A_schema_one_file_may_not_contain_the_new_modes(string mode)
+    {
+        string v1 = Encoding.UTF8.GetString(HistoryJson.Serialize(new[] { Summaries.Make(1, mode: mode) })).Replace("\"schemaVersion\": 2", "\"schemaVersion\": 1");
+
+        Assert.Equal(HistoryParseKind.Invalid, HistoryJson.Parse(Encoding.UTF8.GetBytes(v1)).Kind);
+    }
+
+    [Fact]
+    public void Chaos_entries_keep_the_round_length_as_lifetime_and_moving_any_keeps_its_range()
+    {
+        PracticeSummary chaos = Summaries.Make(1, mode: "chaos") with { LifetimeTicks = 7200 };
+
+        Assert.Null(HistoryJson.Validate(new[] { chaos }));
+        Assert.Equal("summaries[0]: lifetimeTicks must be 7200 for chaos", HistoryJson.Validate(new[] { chaos with { LifetimeTicks = 120 } }));
+        Assert.Null(HistoryJson.Validate(new[] { Summaries.Make(1, mode: "moving_any") with { LifetimeTicks = 360 } }));
+        Assert.Equal("summaries[0]: lifetimeTicks must be 60-360", HistoryJson.Validate(new[] { Summaries.Make(1, mode: "moving_any") with { LifetimeTicks = 7200 } }));
+    }
+
+    [Fact]
     public void A_newer_schema_is_recognised_without_reading_its_shape() =>
-        Assert.Equal(HistoryParseKind.NewerSchema, HistoryJson.Parse(Encoding.UTF8.GetBytes("""{"schemaVersion": 2, "future": [1, 2]}""")).Kind);
+        Assert.Equal(HistoryParseKind.NewerSchema, HistoryJson.Parse(Encoding.UTF8.GetBytes("""{"schemaVersion": 3, "future": [1, 2]}""")).Kind);
 
     [Theory]
     [InlineData("""{"schemaVersion": 1, "summaries": [""")]
