@@ -1,0 +1,139 @@
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using Xunit;
+
+namespace PrecisionArena.DevTools.Tests;
+
+public class ExportCheckerTests
+{
+    private static ExportCheckReport Check(TempDir dir, string config, ExportAllowlist allowlist) =>
+        ExportChecker.Check(dir.Path, ExportInventory.Build(dir.Path, config, "test"), allowlist);
+
+    private static List<string> Rules(ExportCheckReport report) => report.Violations.Select(v => $"{v.Rule} {v.Path}").ToList();
+
+    [Fact]
+    public void A_debug_export_matching_its_allowlist_passes()
+    {
+        using var dir = new TempDir();
+        FakeExport.Create(dir, withPdb: true);
+
+        ExportCheckReport report = Check(dir, "debug", FakeExport.Allowlist(dir, "debug"));
+
+        Assert.True(report.Passed, string.Join("; ", Rules(report)));
+        Assert.Equal("debug", report.Config);
+        Assert.Equal("test", report.BuildId);
+    }
+
+    [Fact]
+    public void Missing_unexpected_and_denied_files_are_each_reported()
+    {
+        using var dir = new TempDir();
+        FakeExport.Create(dir);
+        ExportAllowlist allowlist = FakeExport.Allowlist(dir, "debug");
+        allowlist = allowlist.WithFiles("debug", allowlist.Files.Debug.Append("gone.txt"));
+        dir.File("extra.txt", "x");
+        dir.File("src/Main.cs", "class Main {}");
+
+        List<string> rules = Rules(Check(dir, "debug", allowlist));
+
+        Assert.Contains("files.missing gone.txt", rules);
+        Assert.Contains("files.unexpected extra.txt", rules);
+        Assert.Contains("files.unexpected src/Main.cs", rules);
+        Assert.Contains("files.denied src/Main.cs", rules);
+    }
+
+    [Fact]
+    public void Denied_patterns_win_over_the_exact_list()
+    {
+        using var dir = new TempDir();
+        FakeExport.Create(dir, withPdb: true);
+        dir.File("PrecisionArena.console.exe", "wrapper");
+
+        ExportCheckReport report = Check(dir, "release", FakeExport.Allowlist(dir, "release"));
+
+        List<string> rules = Rules(report);
+        Assert.Contains("files.denied PrecisionArena.console.exe", rules);
+        Assert.Contains($"files.denied {FakeExport.Data}/PrecisionArena.ClientCore.pdb", rules);
+        Assert.DoesNotContain(rules, r => r.StartsWith("files.missing", System.StringComparison.Ordinal) || r.StartsWith("files.unexpected", System.StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void Release_rules_find_harness_types_wrong_case_paths_and_unoptimized_libraries()
+    {
+        using var dir = new TempDir();
+        FakeExport.Create(dir);
+
+        ExportCheckReport report = Check(dir, "release", FakeExport.Allowlist(dir, "release"));
+
+        Assert.False(report.Passed);
+        Assert.Contains(report.Violations, v => v.Rule == "assemblies.deniedType" && v.Detail == "defines PrecisionArena.Client.SmokeTest");
+        Violation wrongCase = Assert.Single(report.Violations, v => v.Rule == "assemblies.resourcePath");
+        Assert.Equal("res://App/main.tscn is not in the PCK with that exact case", wrongCase.Detail);
+
+        // The real libraries in the test output are Debug builds; the fixture client is built optimized.
+        bool debugLibraries = AssemblyInspector.Inspect(Path.Combine(System.AppContext.BaseDirectory, "PrecisionArena.Simulation.dll")).OptimizationsDisabled;
+        Assert.Equal(debugLibraries ? 3 : 0, report.Violations.Count(v => v.Rule == "assemblies.unoptimized"));
+        Assert.DoesNotContain(report.Violations, v => v.Rule == "assemblies.unoptimized" && v.Path.EndsWith("PrecisionArena.Client.dll", System.StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void Debug_exports_skip_the_release_only_rules()
+    {
+        using var dir = new TempDir();
+        FakeExport.Create(dir);
+        Assert.True(Check(dir, "debug", FakeExport.Allowlist(dir, "debug")).Passed);
+    }
+
+    [Fact]
+    public void Assembly_set_engine_boundary_and_denied_references_are_checked()
+    {
+        using var dir = new TempDir();
+        FakeExport.Create(dir);
+        File.Delete(Path.Combine(dir.Path, FakeExport.Data, "PrecisionArena.Protocol.dll"));
+        File.Copy(typeof(ExportCheckerTests).Assembly.Location, Path.Combine(dir.Path, FakeExport.Data, "PrecisionArena.DevTools.Tests.dll"));
+        dir.File($"{FakeExport.Data}/PrecisionArena.Broken.dll", "not an assembly");
+        ExportAllowlist allowlist = FakeExport.Allowlist(dir, "debug");
+        allowlist = allowlist with { Assemblies = allowlist.Assemblies with { EngineFree = allowlist.Assemblies.EngineFree.Append("PrecisionArena.Client").ToList() } };
+
+        ExportCheckReport report = Check(dir, "debug", allowlist);
+
+        Assert.Contains(report.Violations, v => v.Rule == "assemblies.set" && v.Path == "PrecisionArena.Protocol" && v.Detail == "expected assembly is missing");
+        Assert.Contains(report.Violations, v => v.Rule == "assemblies.set" && v.Path == "PrecisionArena.DevTools.Tests" && v.Detail == "unexpected PrecisionArena assembly");
+        Assert.Contains(report.Violations, v => v.Rule == "assemblies.engineFree" && v.Detail == "PrecisionArena.Client references GodotSharp");
+        Assert.Contains(report.Violations, v => v.Rule == "assemblies.deniedReference" && v.Detail.StartsWith("PrecisionArena.DevTools.Tests references xunit", System.StringComparison.Ordinal));
+        Assert.Contains(report.Violations, v => v.Rule == "assemblies.deniedReference" && v.Detail.StartsWith("PrecisionArena.DevTools.Tests references PrecisionArena.DevTools (", System.StringComparison.Ordinal));
+        Assert.Contains(report.Violations, v => v.Rule == "files.denied" && v.Path.EndsWith("PrecisionArena.DevTools.Tests.dll", System.StringComparison.Ordinal));
+        Assert.Contains(report.Violations, v => v.Rule == "assemblies.unreadable" && v.Path.EndsWith("PrecisionArena.Broken.dll", System.StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void Pck_denied_entries_and_script_source_are_reported()
+    {
+        using var dir = new TempDir();
+        FakeExport.Create(dir, FakeExport.DefaultPck()
+            .Add("diagnostics/smoke_test.tscn", "scene")
+            .Add("export_presets.cfg", "[preset.0]")
+            .Add("features/Leak.cs", "public class Leak {}"));
+
+        List<string> rules = Rules(Check(dir, "debug", FakeExport.Allowlist(dir, "debug")));
+
+        Assert.Contains("pck.denied res://diagnostics/smoke_test.tscn", rules);
+        Assert.Contains("pck.denied res://export_presets.cfg", rules);
+        Assert.Contains("pck.scriptContent res://features/Leak.cs", rules);
+        Assert.DoesNotContain("pck.scriptContent res://app/Main.cs", rules);
+    }
+
+    [Fact]
+    public void An_unreadable_pck_is_a_violation_and_skips_the_resource_path_rule()
+    {
+        using var dir = new TempDir();
+        FakeExport.Create(dir, new PckBuilder { Version = 3 });
+
+        ExportCheckReport report = Check(dir, "release", FakeExport.Allowlist(dir, "release"));
+
+        Violation pck = Assert.Single(report.Violations, v => v.Rule == "pck.unreadable");
+        Assert.Equal("unsupported format version 3", pck.Detail);
+        Assert.DoesNotContain(report.Violations, v => v.Rule == "assemblies.resourcePath");
+    }
+}

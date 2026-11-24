@@ -1,0 +1,194 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+
+namespace PrecisionArena.DevTools;
+
+/// <summary>Command-line entry. Exit codes: 0 = pass, 1 = a check failed, 2 = usage or I/O error.</summary>
+public static class Cli
+{
+    public const int Pass = 0;
+    public const int CheckFailed = 1;
+    public const int UsageOrIo = 2;
+
+    public const string Usage = """
+        usage:
+          devtools inventory <dir> --config debug|release --out <file> [--build-id <id>]
+          devtools check-export <dir> --config debug|release --allowlist <file> --out <file> [--build-id <id>]
+          devtools allowlist-update <dir> --config debug|release --allowlist <file>
+          devtools inspect <assembly.dll>
+        """;
+
+    public static int Run(string[] args, TextWriter output, TextWriter error)
+    {
+        ArgumentNullException.ThrowIfNull(args);
+        ArgumentNullException.ThrowIfNull(output);
+        ArgumentNullException.ThrowIfNull(error);
+        try
+        {
+            if (args.Length == 0)
+            {
+                throw new UsageException("no command");
+            }
+
+            var parsed = CliArgs.Parse(args.Skip(1));
+            return args[0] switch
+            {
+                "inventory" => Inventory(parsed, output),
+                "check-export" => CheckExport(parsed, output),
+                "allowlist-update" => AllowlistUpdate(parsed, output),
+                "inspect" => Inspect(parsed, output),
+                _ => throw new UsageException($"unknown command '{args[0]}'"),
+            };
+        }
+        catch (UsageException ex)
+        {
+            error.WriteLine($"error: {ex.Message}");
+            error.WriteLine(Usage);
+            return UsageOrIo;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or ArgumentException or NotSupportedException or BadImageFormatException or InvalidOperationException)
+        {
+            error.WriteLine($"error: {ex.Message}");
+            return UsageOrIo;
+        }
+    }
+
+    private static int Inventory(CliArgs args, TextWriter output)
+    {
+        args.Allow("config", "out", "build-id");
+        string dir = args.Single("<dir>");
+        string config = args.Config();
+        string outPath = args.Required("out");
+        ExportInventory inventory = ExportInventory.Build(dir, config, args.Optional("build-id") ?? "unknown");
+        DevJson.Write(outPath, inventory);
+        output.WriteLine($"{inventory.FileCount} files, {inventory.TotalBytes} bytes, PCK {(inventory.Pck is { } p ? $"{p.EntryCount} entries" : inventory.PckError)}");
+        return Pass;
+    }
+
+    private static int CheckExport(CliArgs args, TextWriter output)
+    {
+        args.Allow("config", "allowlist", "out", "build-id");
+        string dir = args.Single("<dir>");
+        string config = args.Config();
+        string outPath = args.Required("out");
+        ExportAllowlist allowlist = ExportAllowlist.Load(args.Required("allowlist"));
+        ExportInventory inventory = ExportInventory.Build(dir, config, args.Optional("build-id") ?? "unknown");
+        ExportCheckReport report = ExportChecker.Check(dir, inventory, allowlist);
+        DevJson.Write(outPath, report);
+        foreach (Violation v in report.Violations)
+        {
+            output.WriteLine($"VIOLATION {v.Rule} {v.Path}: {v.Detail}");
+        }
+
+        output.WriteLine(report.Passed ? $"CHECK PASS {report.Config}" : $"CHECK FAIL {report.Config}: {report.Violations.Count} violation(s)");
+        return report.Passed ? Pass : CheckFailed;
+    }
+
+    private static int AllowlistUpdate(CliArgs args, TextWriter output)
+    {
+        args.Allow("config", "allowlist");
+        string dir = args.Single("<dir>");
+        string config = args.Config();
+        string path = args.Required("allowlist");
+        ExportAllowlist allowlist = ExportAllowlist.Load(path);
+        ExportInventory inventory = ExportInventory.Build(dir, config, "unknown");
+        var before = new HashSet<string>(allowlist.FilesFor(config), StringComparer.Ordinal);
+        var after = inventory.Files.Select(f => f.Path).ToList();
+        DevJson.Write(path, allowlist.WithFiles(config, after));
+        output.WriteLine($"{config}: {after.Count} files ({after.Count(p => !before.Contains(p))} added, {before.Count(p => !after.Contains(p, StringComparer.Ordinal))} removed)");
+        return Pass;
+    }
+
+    /// <summary>R0 evidence: what one shipped assembly exposes, read as metadata without loading it.</summary>
+    private static int Inspect(CliArgs args, TextWriter output)
+    {
+        args.Allow();
+        string path = args.Single("<assembly.dll>");
+        AssemblyFacts facts;
+        try
+        {
+            facts = AssemblyInspector.Inspect(path);
+        }
+        catch (BadImageFormatException ex)
+        {
+            throw new InvalidDataException($"{path}: {ex.Message}", ex);
+        }
+
+        output.WriteLine($"assembly {facts.Name}, optimizations {(facts.OptimizationsDisabled ? "disabled" : "enabled")}");
+        output.WriteLine($"references ({facts.References.Count}): {string.Join(", ", facts.References)}");
+        output.WriteLine($"types ({facts.TypeNames.Count}):");
+        foreach (string type in facts.TypeNames)
+        {
+            output.WriteLine($"  {type}");
+        }
+
+        output.WriteLine($"resource paths ({facts.ResourcePaths.Count}):");
+        foreach (string resource in facts.ResourcePaths)
+        {
+            output.WriteLine($"  {resource}");
+        }
+
+        return Pass;
+    }
+}
+
+public sealed class UsageException(string message) : Exception(message);
+
+/// <summary>Positional arguments plus <c>--name value</c> options. Each option may appear once.</summary>
+public sealed class CliArgs
+{
+    private readonly Dictionary<string, string> _options = new(StringComparer.Ordinal);
+    private readonly List<string> _positional = new();
+
+    public static CliArgs Parse(IEnumerable<string> args)
+    {
+        var parsed = new CliArgs();
+        using IEnumerator<string> e = args.GetEnumerator();
+        while (e.MoveNext())
+        {
+            string arg = e.Current;
+            if (!arg.StartsWith("--", StringComparison.Ordinal))
+            {
+                parsed._positional.Add(arg);
+                continue;
+            }
+
+            string name = arg[2..];
+            if (name.Length == 0 || !e.MoveNext())
+            {
+                throw new UsageException($"option '{arg}' needs a value");
+            }
+
+            if (!parsed._options.TryAdd(name, e.Current))
+            {
+                throw new UsageException($"option '--{name}' is given twice");
+            }
+        }
+
+        return parsed;
+    }
+
+    public void Allow(params string[] names)
+    {
+        if (_options.Keys.FirstOrDefault(k => !names.Contains(k, StringComparer.Ordinal)) is { } unknown)
+        {
+            throw new UsageException($"unknown option '--{unknown}'");
+        }
+    }
+
+    public string Single(string what) =>
+        _positional.Count == 1 ? _positional[0] : throw new UsageException($"expected exactly one {what}, got {_positional.Count}");
+
+    public string Required(string name) =>
+        _options.TryGetValue(name, out string? value) ? value : throw new UsageException($"missing --{name}");
+
+    public string? Optional(string name) => _options.GetValueOrDefault(name);
+
+    public string Config()
+    {
+        string config = Required("config");
+        return ExportConfigs.IsValid(config) ? config : throw new UsageException($"--config must be debug or release, got '{config}'");
+    }
+}

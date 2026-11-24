@@ -22,3 +22,45 @@ jobs:
         with:
           name: logs
           path: artifacts/logs
+
+  godot:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+      # Only the extracted editor and the Windows template files are cached; a miss downloads and verifies the pinned archives.
+      - name: Cache Godot editor and Windows templates
+        uses: actions/cache@v4
+        with:
+          path: |
+            ${{ runner.temp }}/godot
+            ~/AppData/Roaming/Godot/export_templates/4.7.2.stable.mono
+          key: godot-${{ hashFiles('tools/godot-pins.json') }}
+      - name: Install Godot
+        shell: pwsh
+        run: |
+          $exe = pwsh tools/install_godot.ps1 -Destination "$env:RUNNER_TEMP/godot" | Select-Object -Last 1
+          if ($LASTEXITCODE -ne 0 -or -not $exe) { exit 1 }
+          "PRECISION_ARENA_GODOT=$exe" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+      - name: Smoke
+        shell: pwsh
+        run: pwsh tools/smoke.ps1
+      - name: Export debug
+        shell: pwsh
+        run: pwsh tools/export_windows.ps1 -Configuration Debug
+      - name: Export release
+        shell: pwsh
+        run: pwsh tools/export_windows.ps1 -Configuration Release
+      # Reports only, never binaries.
+      - name: Upload logs and export reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: godot-logs
+          path: |
+            artifacts/logs
+            artifacts/*.inventory.json
+            artifacts/*.check.json
+            artifacts/*.build-info.json
