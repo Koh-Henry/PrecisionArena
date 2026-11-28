@@ -208,7 +208,16 @@ public class HandshakeTests
         await client.SignInAsync(Player);
 
         var first = await client.ReceiveAsync<PingMessage>(Timeout);
+
+        // The pong is held until 120 ms after the ping arrived, on the server's own clock: Task.Delay alone can end
+        // a fraction of a millisecond early. The ping was sent before it arrived, so the RTT is at least 120 ms.
+        long holdUntilUs = client.LastReceiptUs + 120_000;
         await Task.Delay(120);
+        while (ServerClock.NowUs < holdUntilUs)
+        {
+            await Task.Delay(1);
+        }
+
         await client.SendAsync(new PongMessage { PingId = first.PingId });
         var second = await client.ReceiveAsync<PingMessage>(Timeout);
 
