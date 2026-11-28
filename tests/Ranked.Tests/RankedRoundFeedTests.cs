@@ -89,6 +89,43 @@ public class RankedRoundFeedTests
     }
 
     [Fact]
+    public void A_change_that_lands_exactly_on_round_tick_7200_is_suppressed()
+    {
+        long spawnUs = RoundHarness.StartUs + RankedRound.CountdownUs;
+        for (int i = 0; i < 400; i++)
+        {
+            byte[] key = RoundHarness.Key.ToArray();
+            key[31] = (byte)(key[31] ^ i);
+            key[30] = (byte)(i >> 8);
+            var motion = new ChaosMotion(new RankedTargetSource(key, Ruleset.ChaosClickV1).Next(0, 0), Ruleset.ChaosClickV1);
+            var ticks = new List<int>();
+            for (int c = 1; c <= 7200; c++)
+            {
+                int before = motion.Changes;
+                motion.Step();
+                if (motion.Changes > before)
+                {
+                    ticks.Add(c);
+                }
+            }
+
+            if (ticks[^1] != 7200)
+            {
+                continue;
+            }
+
+            var setup = new RoundHarness().Setup with { RoundKey = key };
+            var round = new RankedRound(setup, RoundHarness.StartUs);
+            round.Advance(spawnUs);
+            var events = round.Advance(spawnUs + RankedTicks.ToMicroseconds(7300));
+            Assert.Equal(ticks.Where(t => t < 7200).ToList(), events.OfType<TargetChangedEvent>().Select(e => e.TargetTick).ToList());
+            return;
+        }
+
+        Assert.Fail("No key with a change at tick 7200 was found.");
+    }
+
+    [Fact]
     public void Advance_after_the_end_returns_nothing()
     {
         var h = Started();
@@ -119,6 +156,8 @@ public class RankedRoundFeedTests
         Assert.Equal(new[] { new RankedTargetRecord(0, 0, 0, 3_000_000) }, env.Targets);
         Assert.Equal(8, env.Pings.Count);
         Assert.All(env.Pings, p => Assert.True(p.SentUs < 0 && p.ReceivedUs < 0));
+        Assert.Equal(new PingSample(-2_000_000, -1_970_000), env.Pings[0]);
+        Assert.Equal(3_000_000 + RankedTicks.ToMicroseconds(7300), env.End.AtUs);
         Assert.Equal(RoundState.Completed, env.End.Terminal);
         Assert.Null(record.Replay.Seed);
         Assert.Equal(RoundHarness.Expected(0, 0).MotionSeed, record.Replay.Targets[0].MotionSeed);
