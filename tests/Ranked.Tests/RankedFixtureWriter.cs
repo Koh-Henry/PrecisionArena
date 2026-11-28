@@ -26,7 +26,7 @@ public sealed class RankedFixtureWriter
         string directory = Path.Combine(FindRepositoryRoot(), "tests", "fixtures", "ranked_rounds");
         Directory.CreateDirectory(directory);
 
-        Write(directory, "completed_with_charges", RankedScenarios.CompletedWithCharges());
+        Write(directory, "completed_with_charges", RankedScenarios.SparseCompletedWithCharges());
         Write(directory, "aborted_in_countdown", RankedScenarios.AbortedInCountdown());
     }
 

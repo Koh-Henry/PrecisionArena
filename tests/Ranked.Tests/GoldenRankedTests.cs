@@ -10,14 +10,23 @@ public class GoldenRankedTests
 {
     public static TheoryData<string> Fixtures => new() { "completed_with_charges", "aborted_in_countdown" };
 
-    [Theory, MemberData(nameof(Fixtures))]
-    public void Fixture_verifies_and_reserializes_byte_identically(string name)
+    private static string FixturePath(string name)
     {
         string path = Path.Combine(AppContext.BaseDirectory, "fixtures", "ranked_rounds", name + ".json");
         Assert.True(
             File.Exists(path),
             $"Missing ranked fixture {name}.json. Write it with PA_WRITE_FIXTURES=1 and the RankedFixtureWriter filter.");
-        string text = Encoding.UTF8.GetString(File.ReadAllBytes(path));
+        return path;
+    }
+
+    [Theory, MemberData(nameof(Fixtures))]
+    public void Fixture_stays_under_40_kb_so_its_diff_stays_reviewable(string name) =>
+        Assert.InRange(new FileInfo(FixturePath(name)).Length, 1, (40 * 1024) - 1);
+
+    [Theory, MemberData(nameof(Fixtures))]
+    public void Fixture_verifies_and_reserializes_byte_identically(string name)
+    {
+        string text = Encoding.UTF8.GetString(File.ReadAllBytes(FixturePath(name)));
 
         RankedRoundRecord record = RankedRecordSerializer.Deserialize(text);
         ReplayReport report = RankedAudit.Verify(record);

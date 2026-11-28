@@ -7,8 +7,6 @@ namespace PrecisionArena.Ranked.Tests;
 /// <summary>Deterministic ranked round records, played through <see cref="RoundHarness"/>.</summary>
 internal static class RankedScenarios
 {
-    private const int HitTick = 40;
-    private const int MissTick = 30;
     private const int MissDx = 40;
 
     private static readonly Ruleset Rules = Ruleset.ChaosClickV1;
@@ -16,6 +14,7 @@ internal static class RankedScenarios
     public static RankedRoundRecord Get(string name) => name switch
     {
         "completed" => CompletedWithCharges(),
+        "sparseCompleted" => SparseCompletedWithCharges(),
         "abortedInCountdown" => AbortedInCountdown(),
         "abortedMidRound" => AbortedMidRound(),
         "withRejections" => WithRejections(),
@@ -27,23 +26,31 @@ internal static class RankedScenarios
     /// A ping is sent every 250 ms with RTTs of 20, 30 and 40 ms, so W = 9 and each odd hit charges 3. Target k
     /// starts at round tick 41k, and the round runs to completion once a hit at t = 40 would be after the end.
     /// </summary>
-    public static RankedRoundRecord CompletedWithCharges()
+    public static RankedRoundRecord CompletedWithCharges() => Completed(hitTick: 40, missTick: 30);
+
+    /// <summary>
+    /// <see cref="CompletedWithCharges"/> with the hit at t = 600 and the miss at t = 500, so the round has 12
+    /// targets rather than 176: still charges, misses and a completed end, in a golden fixture small enough to review.
+    /// </summary>
+    public static RankedRoundRecord SparseCompletedWithCharges() => Completed(hitTick: 600, missTick: 500);
+
+    private static RankedRoundRecord Completed(int hitTick, int missTick)
     {
         var h = RoundHarness.Running();
         var pings = new PingFeed(h.Round);
         int k = 0;
         int roundTick = 0;
-        while (roundTick + HitTick < Rules.DurationTicks)
+        while (roundTick + hitTick < Rules.DurationTicks)
         {
             int age = k % 2 == 0 ? 6 : 12;
             if (k % 5 == 0)
             {
-                pings.NoteUntil(h.TimeAtClock(k, MissTick + age));
-                h.ShotAt(k, MissTick, age, dx: MissDx);
+                pings.NoteUntil(h.TimeAtClock(k, missTick + age));
+                h.ShotAt(k, missTick, age, dx: MissDx);
             }
 
-            pings.NoteUntil(h.TimeAtClock(k, HitTick + age));
-            roundTick = h.ShotAt(k, HitTick, age).OfType<TargetSpawnedEvent>().Single().RoundTick;
+            pings.NoteUntil(h.TimeAtClock(k, hitTick + age));
+            roundTick = h.ShotAt(k, hitTick, age).OfType<TargetSpawnedEvent>().Single().RoundTick;
             k++;
         }
 
@@ -65,7 +72,7 @@ internal static class RankedScenarios
         var h = RoundHarness.Running();
         for (int k = 0; k < 3; k++)
         {
-            h.ShotAt(k, HitTick, 6);
+            h.ShotAt(k, 40, 6);
         }
 
         h.Round.Abort(RankedAbortReason.ConnectionLost, h.NowUs);

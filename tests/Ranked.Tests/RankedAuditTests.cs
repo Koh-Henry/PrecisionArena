@@ -10,7 +10,7 @@ namespace PrecisionArena.Ranked.Tests;
 
 public class RankedAuditTests
 {
-    public static TheoryData<string> Scenarios => new() { "completed", "abortedInCountdown", "abortedMidRound", "withRejections" };
+    public static TheoryData<string> Scenarios => new() { "completed", "sparseCompleted", "abortedInCountdown", "abortedMidRound", "withRejections" };
 
     private static RankedRoundRecord Completed => RankedScenarios.CompletedWithCharges();
 
@@ -73,6 +73,14 @@ public class RankedAuditTests
         Assert.All(r.Envelope.Shots, s => Assert.Equal((true, (int?)9), (s.Passed, s.Window)));
         Assert.Equal(87, r.Envelope.Targets.Count(t => t.StartTick == 3));
         Assert.True(r.Replay.Shots.Count > RankedAudit.MaxMismatches);
+    }
+
+    [Fact]
+    public void The_sparse_scenario_still_has_charges_misses_and_a_completed_end()
+    {
+        RankedRoundRecord r = RankedScenarios.SparseCompletedWithCharges();
+        Assert.Equal((RoundState.Completed, 11, 3, 12), (r.Envelope.End.Terminal, r.Replay.Result.Hits, r.Replay.Result.Misses, r.Envelope.Targets.Count));
+        Assert.Equal(5, r.Envelope.Targets.Count(t => t.StartTick == 3));
     }
 
     [Fact]
