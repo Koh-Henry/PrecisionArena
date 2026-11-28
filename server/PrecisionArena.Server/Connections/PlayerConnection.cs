@@ -13,17 +13,15 @@ namespace PrecisionArena.Server;
 /// <summary>
 /// One player's WebSocket. Every piece of state is guarded by <see cref="_gate"/>, which the receive loop, the
 /// verification and the scheduler's <see cref="OnTick"/> all take; it is never held across an await. Frames go
-/// out through the <see cref="Outbox"/>, which a send loop drains to the socket one at a time.
+/// out through the <see cref="Outbox"/>, which the <see cref="SocketPump"/>'s send loop drains to the socket one at a time.
 /// </summary>
-internal sealed class PlayerConnection : ITickable
+internal sealed class PlayerConnection : ITickable, IFrameSink
 {
-    private static readonly TimeSpan DrainTimeout = TimeSpan.FromSeconds(1);
-    private static readonly TimeSpan CloseTimeout = TimeSpan.FromSeconds(1);
     private static readonly TimingRules Timing = TimingRules.V1;
     private static readonly string ServerVersion =
         typeof(PlayerConnection).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion ?? "unknown";
 
-    private readonly WebSocket _socket;
+    private readonly SocketPump _pump;
     private readonly RankedServerOptions _options;
     private readonly IIdentityVerifier _verifier;
     private readonly RoundScheduler _scheduler;
@@ -49,12 +47,12 @@ internal sealed class PlayerConnection : ITickable
 
     public PlayerConnection(WebSocket socket, RankedServerOptions options, IIdentityVerifier verifier, RoundScheduler scheduler, ILogger<PlayerConnection> logger)
     {
-        _socket = socket;
         _options = options;
         _verifier = verifier;
         _scheduler = scheduler;
         _logger = logger;
         _outbox = new Outbox(options.OutboxCapacity);
+        _pump = new SocketPump(socket, _outbox, this, logger);
     }
 
     private enum ConnectionState { AwaitingHello, Verifying, Ready, Closed }
@@ -65,8 +63,8 @@ internal sealed class PlayerConnection : ITickable
         using var abort = CancellationTokenSource.CreateLinkedTokenSource(aborted);
         _aborted = abort.Token;
         _scheduler.Register(this);
-        Task sending = SendLoopAsync();
-        Task receiving = ReceiveLoopAsync();
+        Task sending = _pump.SendLoopAsync(_aborted);
+        Task receiving = _pump.ReceiveLoopAsync(_aborted);
         try
         {
             using (stopping.Register(() => Fail(RankedErrorCodes.ServerShutdown, "the server is stopping")))
@@ -74,7 +72,13 @@ internal sealed class PlayerConnection : ITickable
                 await _closing.Task;
             }
 
-            await FinishAsync(sending, receiving, abort);
+            WebSocketCloseStatus status;
+            lock (_gate)
+            {
+                status = _closeStatus;
+            }
+
+            await _pump.FinishAsync(sending, receiving, status, abort);
             Task? verification;
             lock (_gate)
             {
@@ -135,6 +139,12 @@ internal sealed class PlayerConnection : ITickable
             PostLocked(new PingMessage { PingId = pingId, RttMs = (int)(_rtt.EstimateUs / 1000) });
         }
     }
+
+    void IFrameSink.OnFrame(ReadOnlySpan<byte> utf8, long arrivalUs) => OnFrame(utf8, arrivalUs);
+
+    void IFrameSink.OnBadFrame(string detail) => Fail(RankedErrorCodes.ProtocolViolation, detail);
+
+    void IFrameSink.OnLost(string detail, WebSocketCloseStatus status) => Lose(detail, status);
 
     private void OnFrame(ReadOnlySpan<byte> utf8, long arrivalUs)
     {
@@ -320,7 +330,7 @@ internal sealed class PlayerConnection : ITickable
     /// <summary>Closes without an error message: the client is gone, silent or not reading.</summary>
     private void LoseLocked(string detail) => BeginCloseLocked(null, detail, WebSocketCloseStatus.PolicyViolation);
 
-    private void Lose(string detail, WebSocketCloseStatus status = WebSocketCloseStatus.PolicyViolation)
+    private void Lose(string detail, WebSocketCloseStatus status)
     {
         lock (_gate)
         {
@@ -373,95 +383,4 @@ internal sealed class PlayerConnection : ITickable
             }
         }
     }
-
-    private async Task ReceiveLoopAsync()
-    {
-        byte[] buffer = new byte[RankedProtocol.MaxFrameBytes];
-        int count = 0;
-        try
-        {
-            while (true)
-            {
-                ValueWebSocketReceiveResult result = await _socket.ReceiveAsync(buffer.AsMemory(count), _aborted);
-                long arrivalUs = ServerClock.NowUs;
-                if (result.MessageType == WebSocketMessageType.Close)
-                {
-                    Lose("the client closed the connection", WebSocketCloseStatus.NormalClosure);
-                    return;
-                }
-
-                // After a violation the connection is closed and the rest of the frame is read and ignored.
-                if (result.MessageType == WebSocketMessageType.Binary)
-                {
-                    Fail(RankedErrorCodes.ProtocolViolation, "binary frame");
-                    count = 0;
-                    continue;
-                }
-
-                count += result.Count;
-                if (result.EndOfMessage)
-                {
-                    OnFrame(buffer.AsSpan(0, count), arrivalUs);
-                    count = 0;
-                }
-                else if (count == buffer.Length)
-                {
-                    Fail(RankedErrorCodes.ProtocolViolation, $"frame larger than {RankedProtocol.MaxFrameBytes} bytes");
-                    count = 0;
-                }
-            }
-        }
-        catch (Exception e)
-        {
-            _logger.LogDebug(e, "Receiving stopped");
-            Lose("the connection dropped");
-        }
-    }
-
-    private async Task SendLoopAsync()
-    {
-        try
-        {
-            await foreach (byte[] frame in _outbox.Reader.ReadAllAsync(_aborted))
-            {
-                await _socket.SendAsync(frame.AsMemory(), WebSocketMessageType.Text, endOfMessage: true, _aborted);
-            }
-        }
-        catch (Exception e)
-        {
-            _logger.LogDebug(e, "Sending stopped");
-            Lose("sending failed");
-        }
-    }
-
-    /// <summary>Drains the outbox for up to 1 s, sends the close frame, waits briefly for the client's, then drops the socket.</summary>
-    private async Task FinishAsync(Task sending, Task receiving, CancellationTokenSource abort)
-    {
-        WebSocketCloseStatus status;
-        lock (_gate)
-        {
-            status = _closeStatus;
-        }
-
-        if (await CompletesWithin(sending, DrainTimeout) && _socket.State is WebSocketState.Open or WebSocketState.CloseReceived)
-        {
-            try
-            {
-                using var timeout = new CancellationTokenSource(CloseTimeout);
-                await _socket.CloseOutputAsync(status, null, timeout.Token);
-            }
-            catch (Exception e) when (e is WebSocketException or OperationCanceledException or ObjectDisposedException)
-            {
-                // The client is already gone.
-            }
-        }
-
-        await CompletesWithin(receiving, CloseTimeout);
-        await abort.CancelAsync();
-        _socket.Abort();
-        await Task.WhenAll(sending, receiving);
-    }
-
-    private static async Task<bool> CompletesWithin(Task task, TimeSpan timeout) =>
-        await Task.WhenAny(task, Task.Delay(timeout)) == task;
 }
