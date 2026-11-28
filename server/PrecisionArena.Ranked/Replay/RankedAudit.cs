@@ -187,7 +187,7 @@ public static class RankedAudit
             m.Check($"{p}.passed", reason is null, s.Passed);
             m.Check($"{p}.reason", reason, s.Reason);
 
-            // Follow the recorded verdict, so a disagreement is reported once and the replay cursor stays in step.
+            // Follow the recorded Passed flag, so a disagreement is reported once and the replay cursor stays in step.
             if (!s.Passed)
             {
                 CheckNotPassed(m, p, s);
