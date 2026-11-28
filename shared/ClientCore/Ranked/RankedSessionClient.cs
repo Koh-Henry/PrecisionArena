@@ -46,8 +46,10 @@ public sealed class RankedSessionClient : ISessionClient
     private int _mismatches;
     private int _dropped;
 
-    // Hidden by a hit, provisional or decided, until the next spawn or a decision that overturns a provisional hit.
-    private bool _hidden;
+    // The target's latest hidden period, [from, until) in µs: from a provisional hit's callback or a decided hit's
+    // receipt, until the receipt of the decision that overturns a provisional hit. Until is MaxValue while it lasts.
+    private long _hiddenFromUs = long.MaxValue;
+    private long _hiddenUntilUs = long.MaxValue;
     private bool _flushing;
     private bool _disposed;
 
@@ -83,6 +85,8 @@ public sealed class RankedSessionClient : ISessionClient
     public RankedDisplayStats Stats => new(_lateChanges, _lateChangeTicks, _chargedTicks, _mismatches, _dropped);
 
     private bool InProgress => Phase is SessionPhase.Preparing or SessionPhase.Countdown or SessionPhase.Running or SessionPhase.Finalizing;
+
+    private bool Hidden => _hiddenFromUs != long.MaxValue && _hiddenUntilUs == long.MaxValue;
 
     public void Start(SessionStartRequest request)
     {
@@ -126,7 +130,7 @@ public sealed class RankedSessionClient : ISessionClient
         _chargedTicks = 0;
         _mismatches = 0;
         _dropped = 0;
-        _hidden = false;
+        _hiddenFromUs = _hiddenUntilUs = long.MaxValue;
         Phase = SessionPhase.Preparing;
         _connection.Post(new StartRoundMessage());
     }
@@ -267,7 +271,7 @@ public sealed class RankedSessionClient : ISessionClient
                 break;
             case TargetSpawnedMessage m when Live(m.RoundId):
                 _target = new DisplayedTarget(m.TargetId, m.RoundTick, m.StartTick, ToState(m.State), receiptUs + _marginUs);
-                _hidden = false;
+                _hiddenFromUs = _hiddenUntilUs = long.MaxValue;
                 _chargedTicks += m.StartTick;
                 Phase = SessionPhase.Running;
                 break;
@@ -286,7 +290,7 @@ public sealed class RankedSessionClient : ISessionClient
 
                 break;
             case ShotDecidedMessage m when Live(m.RoundId):
-                OnDecided(m);
+                OnDecided(m, receiptUs);
                 break;
             case RoundEndedMessage m when Live(m.RoundId):
                 OnEnded(m);
@@ -294,8 +298,8 @@ public sealed class RankedSessionClient : ISessionClient
         }
     }
 
-    /// <summary>Raises the server's decision and reconciles the game's provisional view with it.</summary>
-    private void OnDecided(ShotDecidedMessage m)
+    /// <summary>Raises the server's decision and reconciles the game's provisional view with it as of its receipt.</summary>
+    private void OnDecided(ShotDecidedMessage m, long receiptUs)
     {
         _hits = m.Hits;
         _misses = m.Misses;
@@ -321,9 +325,28 @@ public sealed class RankedSessionClient : ISessionClient
 
         // After a hit the server's next message for the round is the next spawn or roundEnded, so no later decision
         // can overturn a decided hit before the target is replaced.
-        if (_target?.Id == m.TargetId && (hit || (known && sent.Provisional)))
+        if (_target?.Id != m.TargetId)
         {
-            _hidden = hit;
+            return;
+        }
+
+        if (hit)
+        {
+            Hide(receiptUs);
+        }
+        else if (known && sent.Provisional && Hidden)
+        {
+            _hiddenUntilUs = receiptUs;
+        }
+    }
+
+    /// <summary>Opens a hidden period at <paramref name="fromUs"/>, unless one is already open.</summary>
+    private void Hide(long fromUs)
+    {
+        if (!Hidden)
+        {
+            _hiddenFromUs = fromUs;
+            _hiddenUntilUs = long.MaxValue;
         }
     }
 
@@ -368,14 +391,16 @@ public sealed class RankedSessionClient : ISessionClient
             return;
         }
 
-        if (_target is not { } target || _hidden || r.CallbackTimestampUs < target.AnchorUs)
+        // Judged as the screen was at the click: a later decision that showed the target again doesn't count.
+        long at = r.CallbackTimestampUs;
+        if (_target is not { } target || at < target.AnchorUs || (at >= _hiddenFromUs && at < _hiddenUntilUs))
         {
             _dropped++;
             Reject(r, ShotReasons.NoTarget);
             return;
         }
 
-        int t = target.ClockAt(r.CallbackTimestampUs);
+        int t = target.ClockAt(at);
         if (t >= target.EndClock)
         {
             Reject(r, ShotReasons.NotRunning);
@@ -388,7 +413,7 @@ public sealed class RankedSessionClient : ISessionClient
         if (provisional)
         {
             // Round time stops at the hit, as the server's does: the next target continues from B + t + 1.
-            _hidden = true;
+            Hide(r.CallbackTimestampUs);
             _tick = Math.Max(_tick, target.RoundTickBase + t);
         }
     }
@@ -440,12 +465,12 @@ public sealed class RankedSessionClient : ISessionClient
         if (clock >= target.EndClock)
         {
             Phase = SessionPhase.Finalizing;
-            if (!_hidden)
+            if (!Hidden)
             {
                 _tick = target.RoundTickBase + target.EndClock;
             }
         }
-        else if (!_hidden)
+        else if (!Hidden)
         {
             _tick = target.RoundTickBase + clock;
         }
@@ -454,7 +479,7 @@ public sealed class RankedSessionClient : ISessionClient
     private void StageSnapshot()
     {
         VisibleTargetDto? shown = null;
-        if (Phase == SessionPhase.Running && _target is { } target && !_hidden && _now >= target.AnchorUs)
+        if (Phase == SessionPhase.Running && _target is { } target && !Hidden && _now >= target.AnchorUs)
         {
             shown = new VisibleTargetDto
             {

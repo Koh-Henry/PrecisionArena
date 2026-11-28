@@ -235,6 +235,26 @@ public class RankedSessionTests
     }
 
     [Fact]
+    public void A_click_while_the_target_was_hidden_is_not_sent_though_the_server_shows_it_again_first()
+    {
+        var d = RankedSessionDriver.InRound().WithShownTarget(0);
+        d.PumpAtClock(100);
+        int hit = d.ShootAtShownCentre();
+        d.PumpAtClock(100);
+        Assert.Empty(d.LastSnapshot.Targets);
+
+        // Both clicks are processed in the pump that also drains the overturning miss, received at clock 108.
+        d.Shoot(d.UsAtClock(105), FarX, FarY);
+        int afterShownAgain = d.Shoot(d.UsAtClock(109), FarX, FarY);
+        d.Deliver(RankedSessionDriver.Decided(hit, RankedShotStatuses.Miss, hits: 0, misses: 1), d.UsAtClock(108));
+        d.PumpAtClock(110);
+        Assert.Equal(new[] { (string?)null, ShotReasons.NoTarget }, d.Log.Shots.Select(o => o.Reason));
+        Assert.Equal(new[] { hit, afterShownAgain }, d.SentSoFar().OfType<ShotMessage>().Select(s => s.Sequence));
+        Assert.Equal(1, d.Session.Stats.DroppedShots);
+        Assert.Single(d.LastSnapshot.Targets);
+    }
+
+    [Fact]
     public void A_server_hit_the_game_missed_hides_the_target()
     {
         var d = RankedSessionDriver.InRound().WithShownTarget(0);
