@@ -1,0 +1,15 @@
+<Project Sdk="Godot.NET.Sdk/4.7.2">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <EnableDynamicLoading>true</EnableDynamicLoading>
+    <Nullable>enable</Nullable>
+    <RootNamespace>PrecisionArena.Research.NativeAot</RootNamespace>
+    <!-- The experiment: with this set, Godot's export publishes the game assembly with NativeAOT. -->
+    <PublishAot>true</PublishAot>
+    <!-- List every trimming/AOT warning (IL2026, IL3050, …) instead of one per assembly. -->
+    <TrimmerSingleWarn>false</TrimmerSingleWarn>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../../shared/Simulation/PrecisionArena.Simulation.csproj" />
+  </ItemGroup>
+</Project>
