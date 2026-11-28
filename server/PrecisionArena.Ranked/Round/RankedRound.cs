@@ -8,8 +8,8 @@ namespace PrecisionArena.Ranked;
 /// <summary>
 /// Server-side ranked round. Wraps <see cref="RoundSimulation"/> in round ticks while each target keeps its own
 /// target clock, measured from when the server spawned it. Not thread-safe: the host serializes calls.
-/// Time never runs backwards: a call made with a time earlier than one the round has already seen acts, and is
-/// recorded, at the latest time seen.
+/// Time never runs backwards: a call made with a time earlier than the round's start, or than one the round has
+/// already seen, acts, and is recorded, at the latest time seen.
 /// </summary>
 public sealed class RankedRound
 {
@@ -32,7 +32,7 @@ public sealed class RankedRound
     private long _spawnUs;
     private int _deadline;
     private int _lastSequence = -1;
-    private long _latestUs = long.MinValue;
+    private long _latestUs;
     private int _hits;
     private int _misses;
     private RankedRoundRecord? _record;
@@ -42,6 +42,7 @@ public sealed class RankedRound
         ArgumentNullException.ThrowIfNull(setup);
         _setup = setup;
         _startUs = startUs;
+        _latestUs = startUs;
         _pings = new List<PingSample>(setup.RecentPings);
         _sim = new RoundSimulation(Rules, new RankedTargetSource(setup.RoundKey, Rules));
     }

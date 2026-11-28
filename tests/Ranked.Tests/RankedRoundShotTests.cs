@@ -140,6 +140,16 @@ public class RankedRoundShotTests
     }
 
     [Fact]
+    public void Times_before_the_start_act_at_the_start()
+    {
+        var h = new RoundHarness();
+        h.Round.Shot(RoundHarness.StartUs - 500_000, CornerMiss(0, 0));
+        h.Round.Abort(RankedAbortReason.Restart, RoundHarness.StartUs - 400_000);
+        var envelope = h.Round.Record.Envelope;
+        Assert.Equal((0L, 0L), (envelope.Shots[0].ArrivalUs, envelope.End.AtUs));
+    }
+
+    [Fact]
     public void A_shot_whose_own_advance_ends_the_round_follows_the_round_end_and_is_not_recorded()
     {
         var h = RoundHarness.Running();
