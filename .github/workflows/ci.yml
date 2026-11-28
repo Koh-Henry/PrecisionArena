@@ -23,6 +23,28 @@ jobs:
           name: logs
           path: artifacts/logs
 
+  test-linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+      - name: Engine-free and server tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          for p in tests/Simulation.Tests tests/Protocol.Tests tests/ClientCore.Tests tests/Ranked.Tests tests/Server.Tests tests/Ranked.IntegrationTests; do
+            dotnet restore "$p" --locked-mode
+            dotnet test "$p" --no-restore --logger "trx" --results-directory artifacts/logs
+          done
+      - name: Upload logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: logs-linux
+          path: artifacts/logs
+
   godot:
     runs-on: windows-latest
     steps:
