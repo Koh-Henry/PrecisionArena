@@ -39,6 +39,17 @@ public class RankedConnectionTests
         }
     }
 
+    private sealed class ThrowingTicketIdentity : ISteamIdentity
+    {
+        public int Cancels { get; private set; }
+
+        public ulong SteamId => 76561198000000001;
+
+        public byte[] GetTicket() => throw new InvalidOperationException("steam unavailable");
+
+        public void CancelTicket() => Cancels++;
+    }
+
     private static StubIdentity Identity() => new(76561198000000001, new byte[] { 0x0a, 0x0b });
 
     private static async Task<(FakeRankedTransport, RankedConnection, StubIdentity)> ReadyAsync()
@@ -92,6 +103,21 @@ public class RankedConnectionTests
         Assert.Equal(RankedSignInException.ConnectionFailed, failure.Code);
         Assert.Equal(RankedConnectionState.Closed, connection.State);
         Assert.Equal(1, identity.Cancels);
+    }
+
+    [Fact]
+    public async Task SignIn_fails_and_releases_the_transport_when_the_ticket_cannot_be_obtained()
+    {
+        var (transport, connection) = Fakes.Connection();
+        var identity = new ThrowingTicketIdentity();
+        var failure = await Assert.ThrowsAsync<RankedSignInException>(() => connection.SignInAsync(Fakes.Endpoint, identity, "b1", "none", default));
+        Assert.Equal(RankedSignInException.ConnectionFailed, failure.Code);
+        Assert.Equal(RankedConnectionState.Closed, connection.State);
+        Assert.True(transport.Disposed);
+        Assert.Empty(transport.Sent);
+
+        // The ticket is fetched before connecting; none was obtained, so there is none to cancel.
+        Assert.Equal(0, identity.Cancels);
     }
 
     [Fact]

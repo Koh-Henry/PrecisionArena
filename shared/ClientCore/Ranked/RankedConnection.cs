@@ -91,8 +91,25 @@ public sealed class RankedConnection : IDisposable
             }
 
             _state = RankedConnectionState.Connecting;
-            _identity = identity;
             welcome = _welcome = new TaskCompletionSource<WelcomeMessage>(TaskCreationOptions.RunContinuationsAsynchronously);
+        }
+
+        // Fetch the ticket before connecting: if Steam cannot give one there is nothing to cancel and no socket to tear down.
+        string ticket;
+        try
+        {
+            ticket = Convert.ToHexStringLower(identity.GetTicket());
+        }
+        catch (Exception e)
+        {
+            Close("no ticket: " + e.Message);
+            _transport.Dispose();
+            throw new RankedSignInException(RankedSignInException.ConnectionFailed, "Could not get a Steam ticket: " + e.Message);
+        }
+
+        lock (_gate)
+        {
+            _identity = identity;
         }
 
         using var timeout = new CancellationTokenSource(SignInTimeout);
@@ -123,7 +140,7 @@ public sealed class RankedConnection : IDisposable
                 BuildId = buildId,
                 ProtectionStatus = protectionStatus,
                 SteamId = identity.SteamId,
-                Ticket = Convert.ToHexStringLower(identity.GetTicket()),
+                Ticket = ticket,
             });
             return await welcome.Task.WaitAsync(linked.Token).ConfigureAwait(false);
         }
