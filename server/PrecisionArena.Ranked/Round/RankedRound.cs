@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Text.Json;
 using PrecisionArena.Simulation;
 
 namespace PrecisionArena.Ranked;
@@ -24,9 +25,13 @@ public sealed class RankedRound
     private ChaosMotion? _feed;
     private int _feedClock;
     private int _targetId;
+    private int _roundTickBase;
     private int _startTick;
     private long _spawnUs;
     private int _deadline;
+    private int _lastSequence = -1;
+    private int _hits;
+    private int _misses;
     private RankedRoundRecord? _record;
 
     public RankedRound(RankedRoundSetup setup, long startUs)
@@ -65,26 +70,70 @@ public sealed class RankedRound
         return events;
     }
 
+    /// <summary>
+    /// Judges one shot as of its arrival (spec "Shots"). The round is advanced to the arrival first, and the result
+    /// starts with that advance's events.
+    /// </summary>
+    public IReadOnlyList<RankedEvent> Shot(long arrivalUs, RankedShotClaim claim)
+    {
+        var events = new List<RankedEvent>(Advance(arrivalUs));
+        switch (Phase)
+        {
+            case RankedPhase.Countdown:
+                RecordShot(claim, arrivalUs, null, null, null, RankedRejectReasons.NotRunning, null, 0);
+                events.Add(Decided(claim, ShotStatus.Rejected, RankedRejectReasons.NotRunning));
+                break;
+            case RankedPhase.Running or RankedPhase.Ending:
+                Judge(arrivalUs, claim, events);
+                break;
+            default:
+                // The record is already built, so a shot after the end is answered but not recorded.
+                events.Add(Decided(claim, ShotStatus.Rejected, RankedRejectReasons.NotRunning));
+                break;
+        }
+
+        return events;
+    }
+
+    public IReadOnlyList<RankedEvent> Abort(RankedAbortReason reason, long nowUs)
+    {
+        _sim.Abort(AbortReason.Failure);
+        Phase = RankedPhase.Aborted;
+        _record = BuildRecord(RoundState.Aborted, reason.ToString(), nowUs);
+        return new RankedEvent[] { new RoundEndedEvent(_sim.Result, reason.ToString()) };
+    }
+
     private int RttTicks => RttMath.EstimateTicks(_pings, _pings.Count, _setup.Timing.PingWindow);
 
-    private void SpawnFirst(long nowUs, List<RankedEvent> events)
+    private int ClockAt(long nowUs) => _startTick + RankedTicks.FromMicroseconds(nowUs - _spawnUs);
+
+    private void SpawnFirst(long nowUs, List<RankedEvent> events) => StartTarget(_sim.TargetEvents[0], 0, nowUs, events);
+
+    private void StartTarget(TargetSpawn spawn, int startTick, long spawnUs, List<RankedEvent> events)
     {
-        TargetSpawn spawn = _sim.TargetEvents[0];
-        _feed = new ChaosMotion(spawn, Rules);
+        // A charged target appears startTick ticks into its life; changes in those ticks are part of the spawn state.
+        var feed = new ChaosMotion(spawn, Rules);
+        for (int i = 0; i < startTick; i++)
+        {
+            feed.Step();
+        }
+
+        _feed = feed;
         _targetId = spawn.Id;
-        _startTick = 0;
-        _feedClock = 0;
-        _spawnUs = nowUs;
-        _targets.Add(new RankedTargetRecord(spawn.Id, spawn.SpawnTick, _startTick, nowUs - _startUs));
-        events.Add(new TargetSpawnedEvent(spawn.Id, spawn.SpawnTick, _startTick, _feed.State));
+        _roundTickBase = spawn.SpawnTick;
+        _startTick = startTick;
+        _feedClock = startTick;
+        _spawnUs = spawnUs;
+        _targets.Add(new RankedTargetRecord(spawn.Id, spawn.SpawnTick, startTick, spawnUs - _startUs));
+        events.Add(new TargetSpawnedEvent(spawn.Id, spawn.SpawnTick, startTick, feed.State));
         Phase = RankedPhase.Running;
     }
 
     private void RunFeed(long nowUs, List<RankedEvent> events)
     {
         ChaosMotion feed = _feed!;
-        int end = Rules.DurationTicks - _startTick;
-        int clock = _startTick + RankedTicks.FromMicroseconds(nowUs - _spawnUs);
+        int end = Rules.DurationTicks - _roundTickBase;
+        int clock = ClockAt(nowUs);
 
         int limit = Math.Min(clock, end - 1);
         while (_feedClock < limit)
@@ -112,6 +161,96 @@ public sealed class RankedRound
             _record = BuildRecord(RoundState.Completed, null, nowUs);
         }
     }
+
+    private void Judge(long arrivalUs, RankedShotClaim claim, List<RankedEvent> events)
+    {
+        int clock = ClockAt(arrivalUs);
+        var facts = new ShotFacts(
+            claim.RoundId == _setup.RoundId,
+            claim.Sequence,
+            _lastSequence,
+            claim.TargetId,
+            _targetId,
+            claim.TargetTick,
+            _startTick,
+            clock,
+            _roundTickBase,
+            _setup.Timing.MaxAgeTicks,
+            Rules.DurationTicks);
+        if (facts.RoundMatches && claim.Sequence > _lastSequence)
+        {
+            _lastSequence = claim.Sequence;
+        }
+
+        int age = clock - claim.TargetTick;
+        string? failure = ShotChecks.FirstFailure(facts);
+        if (failure is not null)
+        {
+            RecordShot(claim, arrivalUs, clock, age, null, failure, null, 0);
+            events.Add(Decided(claim, ShotStatus.Rejected, failure));
+            return;
+        }
+
+        int window = _setup.Timing.Window(RttTicks);
+        int roundTick = _roundTickBase + claim.TargetTick;
+        ShotDecision decision = _sim.Submit(new AcceptedShot(claim.Sequence, roundTick, claim.X, claim.Y));
+        int charge = 0;
+        if (decision.Status == ShotStatus.Hit)
+        {
+            _hits++;
+            charge = Math.Max(0, age - window);
+        }
+        else if (decision.Status == ShotStatus.Miss)
+        {
+            _misses++;
+        }
+
+        RecordShot(claim, arrivalUs, clock, age, window, null, roundTick, charge);
+        events.Add(Decided(claim, decision.Status, decision.Reason is { } reason ? Camel(reason.ToString()) : null));
+        if (decision.Status == ShotStatus.Hit)
+        {
+            SpawnNext(roundTick, charge, arrivalUs, events);
+        }
+    }
+
+    private void SpawnNext(int hitTick, int charge, long arrivalUs, List<RankedEvent> events)
+    {
+        _sim.AdvanceTo(Math.Min(hitTick + 1, Rules.DurationTicks));
+        if (_sim.State == RoundState.Completed)
+        {
+            Phase = RankedPhase.Completed;
+            events.Add(new RoundEndedEvent(_sim.Result, null));
+            _record = BuildRecord(RoundState.Completed, null, arrivalUs);
+            return;
+        }
+
+        StartTarget(_sim.ActiveTarget!.Value, charge, arrivalUs, events);
+    }
+
+    private ShotDecidedEvent Decided(RankedShotClaim claim, ShotStatus status, string? reason) =>
+        new(claim.Sequence, status, reason, claim.TargetId, _hits, _misses);
+
+    /// <summary>A shot is passed to the simulation exactly when it has no ranked reject reason.</summary>
+    private void RecordShot(
+        RankedShotClaim claim, long arrivalUs, int? clock, int? age, int? window, string? reason, int? roundTick, int charge) =>
+        _shots.Add(new RankedShotRecord(
+            claim.Sequence,
+            claim.RoundId,
+            claim.TargetId,
+            claim.TargetTick,
+            claim.X,
+            claim.Y,
+            arrivalUs - _startUs,
+            clock,
+            age,
+            window,
+            _pings.Count,
+            reason is null,
+            reason,
+            roundTick,
+            charge));
+
+    private static string Camel(string name) => JsonNamingPolicy.CamelCase.ConvertName(name);
 
     private RankedRoundRecord BuildRecord(RoundState terminal, string? abortReason, long atUs)
     {
