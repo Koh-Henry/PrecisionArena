@@ -1,0 +1,17 @@
+<Project Sdk="Godot.NET.Sdk/4.7.2">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <EnableDynamicLoading>true</EnableDynamicLoading>
+    <Nullable>enable</Nullable>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <RootNamespace>PrecisionArena.Research.NativeBridge</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../managed/PaBridge.cs" Link="PaBridge.cs" />
+    <ProjectReference Include="../../../../shared/ClientCore/PrecisionArena.ClientCore.csproj" />
+  </ItemGroup>
+  <!-- The question "does a Godot export copy the DLL at all?": this item asks dotnet publish to; the export shows whether it lands in data_*/. -->
+  <ItemGroup Condition="Exists('../../../../artifacts/spikes/native_bridge/mt/pa_bridge.dll')">
+    <None Include="../../../../artifacts/spikes/native_bridge/mt/pa_bridge.dll" Link="pa_bridge.dll" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>
