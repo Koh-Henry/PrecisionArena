@@ -64,6 +64,12 @@ public static class RankedAudit
         m.Check("boardId", board, e.BoardId);
         m.Check("formatVersion", RankedEnvelope.CurrentFormatVersion, e.FormatVersion);
         m.Check("generatorVersion", RankedTargetSource.GeneratorVersion, e.GeneratorVersion);
+
+        // Ranked targets come from the round key; a seed would make the replay runner draw practice targets.
+        if (r.Replay.Seed is not null)
+        {
+            m.Add("replay.seed: ranked replays carry no seed");
+        }
     }
 
     /// <summary>The key's bytes when it is 64 lowercase hex characters, or null.</summary>

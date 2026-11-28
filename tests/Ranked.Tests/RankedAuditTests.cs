@@ -118,6 +118,10 @@ public class RankedAuditTests
         AssertCaught(Tamper.Envelope(Completed, e => e with { Timing = TimingRules.V1 with { CapTicks = 30 } }), "timing: not timing rules v1");
 
     [Fact]
+    public void A_replay_with_a_seed_is_caught() =>
+        AssertCaught(Tamper.Replay(Completed, r => r with { Seed = 5 }), "replay.seed: ranked replays carry no seed");
+
+    [Fact]
     public void The_mismatch_list_is_capped_at_100() =>
         Assert.Equal(
             100,
