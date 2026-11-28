@@ -1,3 +1,4 @@
+using System;
 using System.Text;
 using Xunit;
 
@@ -57,4 +58,51 @@ public sealed class RankedCodecTests
     [Fact]
     public void Nesting_deeper_than_the_limit_is_refused() =>
         Assert.False(RankedCodec.DecodeClient(Encoding.UTF8.GetBytes("""{"type":"pong","pingId":[[[[[1]]]]]}""")).Ok);
+}
+
+public sealed class RankedCodecHostileBytesTests
+{
+    private static byte[] Bytes(string prefix, byte[] middle, string suffix)
+    {
+        var head = Encoding.UTF8.GetBytes(prefix);
+        var tail = Encoding.UTF8.GetBytes(suffix);
+        var all = new byte[head.Length + middle.Length + tail.Length];
+        head.CopyTo(all, 0);
+        middle.CopyTo(all, head.Length);
+        tail.CopyTo(all, head.Length + middle.Length);
+        return all;
+    }
+
+    private static void AssertRefused(byte[] frame)
+    {
+        var client = RankedCodec.DecodeClient(frame);
+        var server = RankedCodec.DecodeServer(frame);
+        Assert.False(client.Ok);
+        Assert.False(server.Ok);
+    }
+
+    [Fact]
+    public void Invalid_utf8_inside_a_string_value_is_refused()
+    {
+        AssertRefused(Bytes("{\"type\":\"hello\",\"protocolVersion\":1,\"buildId\":\"a", new byte[] { 0xFF }, "b\",\"protectionStatus\":\"none\",\"steamId\":1,\"ticket\":\"ab\"}"));
+        AssertRefused(Bytes("{\"type\":\"error\",\"code\":\"busy\",\"message\":\"a", new byte[] { 0xC3, 0x28 }, "\"}"));
+    }
+
+    [Fact]
+    public void Invalid_utf8_inside_the_type_discriminator_is_refused()
+    {
+        AssertRefused(Bytes("""{"type":"po""", new byte[] { 0xFF, 0xFE }, """ng","pingId":3}"""));
+    }
+
+    [Fact]
+    public void Random_bytes_never_throw_and_are_refused()
+    {
+        var random = new Random(1);
+        for (var i = 0; i < 500; i++)
+        {
+            var frame = new byte[random.Next(1, 201)];
+            random.NextBytes(frame);
+            AssertRefused(frame);
+        }
+    }
 }
