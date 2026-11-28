@@ -45,6 +45,13 @@ public sealed class ChaosMotion
         _state = state;
     }
 
+    /// <summary>
+    /// Steps server-sent states without drawing: the game receives Chaos states from the server and never
+    /// generates motion itself. The timer is pinned so Step never reaches a change, which is what keeps it from drawing.
+    /// </summary>
+    public static ChaosMotion Follower(Ruleset rules, ChaosState state) =>
+        new(rules, state with { Timer = int.MaxValue }, 0);
+
     public ChaosState State => _state;
 
     public LogicalPoint Center => new((int)(_state.XQ8 >> 8), (int)(_state.YQ8 >> 8));
