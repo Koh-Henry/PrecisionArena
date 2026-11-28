@@ -20,6 +20,7 @@ public static class PayloadLimits
     public const int MaxYExclusive = 276480;
 
     public const string LocalPracticeOrigin = "LocalPractice";
+    public const string RankedOrigin = "Ranked";
     public const string CustomPracticeRulesetId = "custom_practice";
 
     private const string NullPayload = "null payload";
@@ -74,7 +75,7 @@ public static class PayloadLimits
     public static string? Validate(SessionResultDto? r) => r is null
         ? NullPayload
         : Text("Origin", r.Origin, MaxStringLength)
-            ?? (r.Origin != LocalPracticeOrigin ? "Origin must be LocalPractice" : null)
+            ?? (r.Origin is not (LocalPracticeOrigin or RankedOrigin) ? "Origin must be LocalPractice or Ranked" : null)
             ?? Text("Terminal", r.Terminal, MaxStringLength)
             ?? OptionalText("AbortReason", r.AbortReason, MaxStringLength)
             ?? Text("RulesHash", r.RulesHash, MaxStringLength)
