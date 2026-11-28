@@ -119,6 +119,9 @@ public sealed class RankedPayloadLimitsTests
         Assert.Equal("SteamId out of range", V(w with { SteamId = 0 }));
         Assert.Equal("ServerVersion out of range", V(w with { ServerVersion = "" }));
         Assert.Equal("ServerVersion out of range", V(w with { ServerVersion = Long65 }));
+        Assert.Equal("ServerVersion is null", V(w with { ServerVersion = null! }));
+        Assert.Null(V(w with { ServerVersion = new string('v', 64) }));
+        Assert.Null(V(w with { ServerVersion = "1.0.é" }));
         Assert.Equal("BoardId out of range", V(w with { BoardId = "" }));
         Assert.Equal("BoardId out of range", V(w with { BoardId = "bé" }));
         Assert.Equal("Timing is null", V(w with { Timing = null! }));

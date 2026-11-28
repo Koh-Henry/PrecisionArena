@@ -39,7 +39,7 @@ public static class RankedPayloadLimits
     {
         null => NullPayload,
         WelcomeMessage m => (m.SteamId == 0 ? "SteamId out of range" : null)
-            ?? Ascii("ServerVersion", m.ServerVersion, 1, PayloadLimits.MaxStringLength)
+            ?? Length("ServerVersion", m.ServerVersion, 1, PayloadLimits.MaxStringLength)
             ?? Ascii("BoardId", m.BoardId, 1, PayloadLimits.MaxStringLength)
             ?? ValidateTiming(m.Timing)
             ?? ValidateBest(m.Best),
@@ -139,6 +139,9 @@ public static class RankedPayloadLimits
 
     private static string? OptionalText(string name, string? value, int max) =>
         value is not null && value.Length > max ? $"{name} too long" : null;
+
+    private static string? Length(string name, string? value, int minLength, int maxLength) =>
+        value is null ? $"{name} is null" : value.Length < minLength || value.Length > maxLength ? $"{name} out of range" : null;
 
     private static string? Ascii(string name, string? value, int minLength, int maxLength)
     {
