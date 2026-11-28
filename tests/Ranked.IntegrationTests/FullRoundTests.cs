@@ -1,0 +1,31 @@
+using System.Linq;
+using System.Threading.Tasks;
+using PrecisionArena.Ranked.TestSupport;
+using Xunit;
+
+namespace PrecisionArena.Ranked.IntegrationTests;
+
+public class FullRoundTests
+{
+    [Fact(Timeout = 150_000)]
+    public async Task Two_bots_play_full_ranked_rounds_at_once_and_get_official_results()
+    {
+        await using var server = await TestServer.StartAsync();
+        var reports = await Task.WhenAll(
+            new RankedBot(server.Endpoint, 76561198000000001, new BotOptions(Seed: 1)).PlayRoundAsync(default),
+            new RankedBot(server.Endpoint, 76561198000000002, new BotOptions(Seed: 2)).PlayRoundAsync(default));
+        foreach (var r in reports)
+        {
+            Assert.Equal(("Ranked", "completed"), (r.Result.Origin, r.Result.Terminal));
+            Assert.Equal(100 * r.Result.Hits, r.Result.Score);
+            Assert.True(r.Result.Hits >= 60, $"hits {r.Result.Hits}");
+            Assert.Equal(r.ShotsFired, r.ShotsHit);          // loopback: every shot at the shown target is accepted
+            Assert.Empty(r.Rejections);
+            Assert.Equal(0, r.Display.LateChanges);
+        }
+
+        Assert.Equal(2, server.Store.Snapshot().Count);
+        Assert.Empty(StoredRounds.AuditFailures(server.Store));
+        Assert.Equal(reports.Select(r => r.Result.Score).Order(), server.Store.Snapshot().Select(x => x.Replay.Result.Score).Order());
+    }
+}

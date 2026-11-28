@@ -1,0 +1,141 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Threading;
+using System.Threading.Tasks;
+using PrecisionArena.ClientCore;
+using PrecisionArena.Protocol;
+
+namespace PrecisionArena.Ranked.TestSupport;
+
+/// <param name="AcquisitionMinMs">Shortest time from a target first showing to the bot's shot.</param>
+/// <param name="AcquisitionMaxMs">Longest time from a target first showing to the bot's shot.</param>
+/// <param name="FrameHz">How often the bot's thread pumps the session.</param>
+/// <param name="Seed">Seed of the acquisition-time draws.</param>
+public sealed record BotOptions(int AcquisitionMinMs = 250, int AcquisitionMaxMs = 600, int FrameHz = 240, int Seed = 1);
+
+/// <summary>What one bot round looked like from the game's side. <see cref="Rejections"/> counts rejected decisions by reason.</summary>
+public sealed record BotRoundReport(
+    SessionResultDto Result,
+    int ShotsFired,
+    int ShotsHit,
+    IReadOnlyDictionary<string, int> Rejections,
+    RankedDisplayStats Display,
+    TimeSpan WallTime);
+
+/// <summary>
+/// Plays one ranked round through the real game-side client on a dedicated frame thread, clicking each target's centre
+/// after a random acquisition time. It asserts nothing: it reports what it saw, and throws when the round fails.
+/// </summary>
+public sealed class RankedBot(RankedServerEndpoint endpoint, ulong steamId, BotOptions options)
+{
+    public Task<BotRoundReport> PlayRoundAsync(CancellationToken cancellationToken)
+    {
+        var completion = new TaskCompletionSource<BotRoundReport>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var thread = new Thread(() => Run(completion, cancellationToken)) { IsBackground = true, Name = $"ranked-bot-{steamId}" };
+        thread.Start();
+        return completion.Task;
+    }
+
+    private void Run(TaskCompletionSource<BotRoundReport> completion, CancellationToken cancellationToken)
+    {
+        try
+        {
+            completion.SetResult(Play(cancellationToken));
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            completion.SetCanceled(cancellationToken);
+        }
+        catch (Exception ex)
+        {
+            completion.SetException(ex);
+        }
+    }
+
+    private BotRoundReport Play(CancellationToken cancellationToken)
+    {
+        var wall = Stopwatch.StartNew();
+        var clock = new StopwatchClock();
+        using var transport = new WebSocketRankedTransport(clock);
+        using var connection = new RankedConnection(transport, clock);
+        connection.SignInAsync(endpoint, new FakeSteamIdentity(steamId), "ranked-bot", "none", cancellationToken).GetAwaiter().GetResult();
+        using var session = new RankedSessionClient(connection, clock);
+
+        var random = new Random(options.Seed);
+        var rejections = new Dictionary<string, int>();
+        var factory = new ShotRequestFactory();
+        SessionSnapshot? snapshot = null;
+        SessionResultDto? result = null;
+        SessionError? failure = null;
+        int shotsFired = 0;
+        int shotsHit = 0;
+        int shownId = -1;
+        long shownAtUs = 0;
+        long acquisitionUs = 0;
+        int shotId = -1;
+
+        session.StateChanged += s =>
+        {
+            snapshot = s;
+            if (factory.RoundId != s.RoundId)
+            {
+                factory.Reset(s.RoundId);
+            }
+
+            if (s.Targets.Count > 0 && s.Targets[0].Id != shownId)
+            {
+                shownId = s.Targets[0].Id;
+                shownAtUs = clock.NowMicroseconds;
+                acquisitionUs = random.Next(options.AcquisitionMinMs, options.AcquisitionMaxMs + 1) * 1000L;
+            }
+        };
+        session.ShotResolved += o =>
+        {
+            if (o.Status == RankedShotStatuses.Hit)
+            {
+                shotsHit++;
+            }
+            else if (o.Status == RankedShotStatuses.Rejected)
+            {
+                string reason = o.Reason ?? "unknown";
+                rejections[reason] = rejections.GetValueOrDefault(reason) + 1;
+            }
+        };
+        session.Completed += r => result = r;
+        session.Failed += e => failure ??= e;
+
+        session.Start(new SessionStartRequest { SchemaVersion = 1, RulesetId = "chaos_click_v1", InputCategory = "bot", CustomRules = null });
+
+        long frameUs = 1_000_000L / options.FrameHz;
+        long nextFrameUs = clock.NowMicroseconds;
+        while (result is null && failure is null)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            session.Pump();
+
+            if (snapshot is { Targets.Count: > 0 } s && s.Targets[0].Id != shotId && clock.NowMicroseconds - shownAtUs >= acquisitionUs)
+            {
+                VisibleTargetDto target = s.Targets[0];
+                shotId = target.Id;
+                shotsFired++;
+                session.SubmitShot(factory.Next(clock.NowMicroseconds, target.Cx, target.Cy, s.SnapshotId));
+            }
+
+            nextFrameUs += frameUs;
+            for (long wait = nextFrameUs - clock.NowMicroseconds; wait > 0; wait = nextFrameUs - clock.NowMicroseconds)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                Thread.Sleep(wait >= 1000 ? 1 : 0);
+            }
+        }
+
+        if (failure is { } error)
+        {
+            throw new InvalidOperationException($"The ranked round failed: {error.Code}: {error.Message}");
+        }
+
+        wall.Stop();
+        return new BotRoundReport(result!, shotsFired, shotsHit, rejections, session.Stats, wall.Elapsed);
+    }
+}
