@@ -235,12 +235,13 @@ public static class RankedAudit
             int charge = Math.Max(0, age - window);
             m.Check($"{p}.charge", charge, s.Charge);
 
-            // A hit that completes the round spawns no next target.
+            // The next target spawns when the hit arrived; a hit that completes the round spawns none.
             if (active + 1 < targets.Count)
             {
                 active++;
                 m.Check($"envelope.targets[{active}].startTick", charge, targets[active].StartTick);
                 m.Check($"envelope.targets[{active}].roundTick", roundTick + 1, targets[active].RoundTick);
+                m.Check($"envelope.targets[{active}].spawnUs", s.ArrivalUs, targets[active].SpawnUs);
             }
         }
 
