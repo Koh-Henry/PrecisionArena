@@ -137,7 +137,7 @@ A shot names its target and the target clock of the frame the player fired on: t
 
 1. The round id must be the connection's active round, and the sequence must be greater than the last one.
 2. The target id must be the server's active target. A shot at a target that was already hit, or doesn't exist yet, is rejected as stale.
-3. The shot's **age** is the target's server clock when the shot arrived, minus t. An age below 1 is rejected as future, and an age above W (below) is rejected as late.
+3. t must not be before the target's start tick (see "Older shots" below), or the shot is rejected as not shown. The shot's **age** is the target's server clock when the shot arrived, minus t. An age below 1 is rejected as future, and an age above MaxAge (60 ticks, 0.5 s) is rejected as late. A shot whose round tick B_k + t is 7200 or later is rejected as after the end.
 4. Otherwise the shot goes to `RoundSimulation` at round tick B_k + t. The simulation decides hit or miss against the server's own copy of the target at that tick.
 
 Shots rejected in steps 1–3 never reach the simulation, so they don't appear in the round's `ReplayRecord`. The ranked envelope records them with their reasons (see Replay and audit).
@@ -152,6 +152,13 @@ W = min(RTT_est + M + J, Cap), in ticks:
 
 An honest shot's age is about one round trip plus M, so it fits inside W.
 
+**Older shots (my call, added while planning).** An earlier draft rejected every shot older than W. That would have locked out every player whose round trip is above about 115 ms, because all of their shots would be older than the Cap. Instead, W limits how much time a hit can win, not which shots count:
+- A shot older than W but not older than MaxAge is still judged at its own tick t.
+- If it hits, the excess, age − W, is charged to the round clock. The next target's clock starts at that **start tick** instead of 0, so the target appears that many ticks into its life and those ticks count as round time.
+- A miss is never charged, because a late miss gains nothing.
+
+So a player above the Cap loses about (their round trip + M − Cap) per hit, as intended. The cheater bound is unchanged: backdating a hit past W costs exactly as much round time as it wins.
+
 **Timing rules v1 (my call):**
 
 | Value | Proposed | Notes |
@@ -159,6 +166,7 @@ An honest shot's age is about one round trip plus M, so it fits inside W.
 | M, render margin | 2 ticks (17 ms) | how far behind the spawn message the game shows a target |
 | J, jitter tolerance | 2 ticks | |
 | Cap | 18 ticks (150 ms) | full fairness for round trips up to about 115 ms |
+| MaxAge | 60 ticks (500 ms) | older shots are rejected as late |
 | RTT_est | largest of the last 8 ping samples | the server pings 4 times a second, so the estimate rises at once and falls within 2 s |
 
 These values are versioned together as the timing rules, recorded in every round and part of the board's key.
@@ -168,7 +176,7 @@ The game answers pings from its network task, not its frame loop, so frame time 
 ### The uncounted gap
 After a hit on target k, the server spawns target k+1 at the wall tick A when it processes the hit. On the player's screen, the wall time from the hit to target k+1 appearing is about the age of the hit shot, and W bounds that age.
 
-Round time skips the gap, because B_(k+1) continues from the hit tick. The credit per hit is therefore at most W: the clock stops between hit confirmation and the next target reaching the screen, capped by measured ping.
+Round time skips the gap, because B_(k+1) continues from the hit tick. Any part of the gap beyond W is charged back through the next target's start tick (above). The credit per hit is therefore at most W: the clock stops between hit confirmation and the next target reaching the screen, capped by measured ping.
 
 ```
 wall time ─────────────────────────────────────────────────────────────►
@@ -191,7 +199,7 @@ The owner can lower the Cap: the gain shrinks, and players above it lose a littl
 
 ### Round end
 Round time reaches 7200 when the active target's clock reads 7200 − B_k.
-1. The server waits W longer for shots still in flight.
+1. The server waits min(RTT_est + M + J, MaxAge) longer for shots still in flight. That's W without the Cap, so a player above the Cap doesn't lose their last shots.
 2. It advances the simulation to 7200, which completes the round.
 3. It sends `roundEnded`.
 
@@ -201,7 +209,7 @@ If a late-arriving hit moves the end (B_(k+1) < 7200), the round simply goes on.
 
 ### What the game is told about targets
 The game is never told the seed, the round key or a future spawn.
-- **At spawn:** the target id, B_k and the Chaos state (position, velocity and desired velocity, as Q8 integers).
+- **At spawn:** the target id, B_k, its start tick (0 unless a charge applies) and the Chaos state at that start tick (position, velocity and desired velocity, as Q8 integers).
 - **At each direction change or snap:** the target tick it happens on and the new state.
 - **In between:** Chaos motion is deterministic. It steers toward the desired velocity and bounces off the walls, with no random draws, so the game steps it locally with the shared `ChaosMotion` code. The game never needs the change timer. Today that works by constructing `ChaosMotion` from a state whose timer can't reach zero; the builder may add a clearer API to Simulation.
 - **What it reveals:** the game learns each change about M before showing it. The desired velocity also shows where the target is steering until the next change, at most 60 ticks. The roadmap accepts that current trajectory data reveals near-future motion (§5.2).
@@ -262,11 +270,11 @@ Practice targets come from SplitMix64, which the code labels "Not for security u
 | game → server | `leaderboard` | kind (top or friends), friendIds (≤ 250) | lobby only |
 | server → game | `welcome` | steamId, serverVersion, boardId, timing rules, best (score, misses, rank) or none | after the Steam check |
 | server → game | `roundStarting` | roundId, countdownMs (3000), rulesHash | after `startRound` |
-| server → game | `targetSpawned` | roundId, targetId, roundTick (B_k), state | at each spawn |
+| server → game | `targetSpawned` | roundId, targetId, roundTick (B_k), startTick, state | at each spawn |
 | server → game | `targetChanged` | roundId, targetId, targetTick, state | at each direction change or snap |
 | server → game | `shotDecided` | roundId, sequence, status (hit, miss, rejected), reason, targetId, hits, misses | for every shot |
 | server → game | `roundEnded` | roundId, terminal (completed or aborted), abortReason, score, hits, misses, accuracy, acquisition stats, newBest, rank | once per round |
-| server → game | `ping` | pingId | 4 times a second |
+| server → game | `ping` | pingId, rttMs (the server's current estimate, so the game can show the ping) | 4 times a second |
 | server → game | `leaderboardPage` | entries (rank, steamId, score, misses, achievedUtc), yourEntry | answer to `leaderboard` |
 | server → game | `error` | code, message | before closing, or for refused requests |
 
@@ -454,7 +462,7 @@ tests/
   - board ordering and ties
   - envelope round-trips
   - the audit catching each kind of tampering: a changed shot, a changed target, a changed timing decision, a missing round key
-- **Protocol tests:** each new DTO's validator, covering nulls, ranges, sizes and unknown members. Existing protocol and golden-fixture tests keep passing untouched.
+- **Protocol tests:** each new DTO's validator, covering nulls, ranges, sizes and unknown members. Existing protocol and golden-fixture tests keep passing untouched, except the one that asserts `Origin = "Ranked"` is refused. That rule is the one this design changes, so that test changes with it.
 - **Integration (`Ranked.IntegrationTests`):** loopback TLS with a test certificate, fake Steam, and a scripted bot driving `RankedSessionClient`. Cases:
   - a full round
   - stop, disconnect, replaced, malformed and rate-limited
@@ -469,7 +477,7 @@ tests/
   - This must hold on both Windows and Linux (roadmap §5.4). CI gains a Linux job for the engine-free and server tests.
 - **Network gate, the first milestone, before anything is built on the transport:**
   - **The bot:** it fires at the target as the game shows it, with acquisition times drawn from 250–600 ms, through a packet-level network emulator, for 20 rounds per profile.
-  - **"Round time lost"** is round time during which the game showed the target somewhere other than the server's position (a late change), plus any jumps of the target clock.
+  - **"Round time lost"** is round time during which the game showed the target somewhere other than the server's position (a late change), plus any jumps of the target clock. Start-tick charges come from the Cap, not from the transport, so the gate reports them separately and they don't count against the budget.
 
   | Profile | RTT | Loss | Jitter | Pass |
   |---|---|---|---|---|
