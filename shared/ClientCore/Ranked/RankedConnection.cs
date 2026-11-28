@@ -1,0 +1,255 @@
+using System;
+using System.Collections.Concurrent;
+using System.Threading;
+using System.Threading.Channels;
+using System.Threading.Tasks;
+using PrecisionArena.Protocol;
+
+namespace PrecisionArena.ClientCore;
+
+public enum RankedConnectionState
+{
+    Disconnected,
+    Connecting,
+    SigningIn,
+    Ready,
+    Closed,
+}
+
+/// <summary>
+/// Signs in to the ranked server and then carries messages for the frame loop. Pings are answered on the network
+/// task so a stalled frame loop cannot inflate the server RTT measurement; every other message is queued.
+/// </summary>
+public sealed class RankedConnection : IDisposable
+{
+    public static readonly TimeSpan SignInTimeout = TimeSpan.FromSeconds(15);
+
+    private readonly IRankedTransport _transport;
+    private readonly object _gate = new();
+    private readonly ConcurrentQueue<(RankedServerMessage Message, long ReceiptUs)> _inbox = new();
+    private readonly Channel<RankedClientMessage> _outbox = Channel.CreateUnbounded<RankedClientMessage>(new UnboundedChannelOptions { SingleReader = true });
+    private readonly CancellationTokenSource _lifetime = new();
+    private TaskCompletionSource<WelcomeMessage>? _welcome;
+    private ISteamIdentity? _identity;
+    private RankedConnectionState _state;
+    private WelcomeMessage? _welcomeMessage;
+    private string? _closeReason;
+    private int _lastRttMs;
+    private int _disposed;
+
+    public RankedConnection(IRankedTransport transport, ISessionClock clock)
+    {
+        ArgumentNullException.ThrowIfNull(clock);
+        _transport = transport;
+        _transport.Received += OnReceived;
+        _transport.Closed += OnClosed;
+    }
+
+    public RankedConnectionState State
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return _state;
+            }
+        }
+    }
+
+    public WelcomeMessage? Welcome
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return _welcomeMessage;
+            }
+        }
+    }
+
+    public int LastRttMs => Volatile.Read(ref _lastRttMs);
+
+    public string? CloseReason
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return _closeReason;
+            }
+        }
+    }
+
+    public async Task<WelcomeMessage> SignInAsync(RankedServerEndpoint endpoint, ISteamIdentity identity, string buildId, string protectionStatus, CancellationToken cancellationToken)
+    {
+        TaskCompletionSource<WelcomeMessage> welcome;
+        lock (_gate)
+        {
+            if (_state != RankedConnectionState.Disconnected)
+            {
+                throw new InvalidOperationException("The connection can sign in only once.");
+            }
+
+            _state = RankedConnectionState.Connecting;
+            _identity = identity;
+            welcome = _welcome = new TaskCompletionSource<WelcomeMessage>(TaskCreationOptions.RunContinuationsAsynchronously);
+        }
+
+        using var timeout = new CancellationTokenSource(SignInTimeout);
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timeout.Token);
+        try
+        {
+            try
+            {
+                await _transport.ConnectAsync(endpoint, linked.Token).ConfigureAwait(false);
+            }
+            catch (Exception e) when (e is not OperationCanceledException)
+            {
+                throw new RankedSignInException(RankedSignInException.ConnectionFailed, "Could not connect to the ranked server: " + e.Message);
+            }
+
+            lock (_gate)
+            {
+                if (_state == RankedConnectionState.Connecting)
+                {
+                    _state = RankedConnectionState.SigningIn;
+                }
+            }
+
+            _ = Task.Run(SendLoopAsync);
+            Post(new HelloMessage
+            {
+                ProtocolVersion = RankedProtocol.Version,
+                BuildId = buildId,
+                ProtectionStatus = protectionStatus,
+                SteamId = identity.SteamId,
+                Ticket = Convert.ToHexStringLower(identity.GetTicket()),
+            });
+            return await welcome.Task.WaitAsync(linked.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            Close("sign-in timed out");
+            throw new RankedSignInException(RankedSignInException.TimedOut, "The ranked server did not answer in time.");
+        }
+        catch (OperationCanceledException)
+        {
+            Close("sign-in cancelled");
+            throw;
+        }
+        catch (RankedSignInException e)
+        {
+            Close("sign-in failed: " + e.Code);
+            throw;
+        }
+    }
+
+    /// <summary>Never blocks: a background loop sends in order.</summary>
+    public void Post(RankedClientMessage message) => _outbox.Writer.TryWrite(message);
+
+    public bool TryDequeue(out RankedServerMessage message, out long receiptUs)
+    {
+        if (_inbox.TryDequeue(out var item))
+        {
+            message = item.Message;
+            receiptUs = item.ReceiptUs;
+            return true;
+        }
+
+        message = null!;
+        receiptUs = 0;
+        return false;
+    }
+
+    public void Dispose()
+    {
+        if (Interlocked.Exchange(ref _disposed, 1) != 0)
+        {
+            return;
+        }
+
+        Close("disposed");
+        _transport.Received -= OnReceived;
+        _transport.Closed -= OnClosed;
+        _lifetime.Cancel();
+        _transport.Dispose();
+        _lifetime.Dispose();
+    }
+
+    private void OnReceived(RankedServerMessage message, long receiptUs)
+    {
+        switch (message)
+        {
+            case PingMessage ping:
+                Volatile.Write(ref _lastRttMs, ping.RttMs);
+                Post(new PongMessage { PingId = ping.PingId });
+                return;
+            case WelcomeMessage welcome when SetReady(welcome):
+                _welcome?.TrySetResult(welcome);
+                return;
+            case ServerErrorMessage error when State == RankedConnectionState.SigningIn:
+                _welcome?.TrySetException(new RankedSignInException(error.Code, error.Message));
+                return;
+        }
+
+        _inbox.Enqueue((message, receiptUs));
+    }
+
+    private bool SetReady(WelcomeMessage welcome)
+    {
+        lock (_gate)
+        {
+            if (_state != RankedConnectionState.SigningIn)
+            {
+                return false;
+            }
+
+            _welcomeMessage = welcome;
+            _state = RankedConnectionState.Ready;
+            return true;
+        }
+    }
+
+    private void OnClosed(string reason)
+    {
+        Close(reason);
+        _welcome?.TrySetException(new RankedSignInException(RankedSignInException.ConnectionFailed, "The connection closed: " + reason));
+    }
+
+    private void Close(string reason)
+    {
+        ISteamIdentity? identity;
+        lock (_gate)
+        {
+            if (_state == RankedConnectionState.Closed)
+            {
+                return;
+            }
+
+            _state = RankedConnectionState.Closed;
+            _closeReason = reason;
+            identity = _identity;
+        }
+
+        _outbox.Writer.TryComplete();
+        identity?.CancelTicket();
+    }
+
+    private async Task SendLoopAsync()
+    {
+        try
+        {
+            await foreach (var message in _outbox.Reader.ReadAllAsync(_lifetime.Token).ConfigureAwait(false))
+            {
+                await _transport.SendAsync(message, _lifetime.Token).ConfigureAwait(false);
+            }
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        catch (Exception e)
+        {
+            OnClosed("send failed: " + e.Message);
+        }
+    }
+}

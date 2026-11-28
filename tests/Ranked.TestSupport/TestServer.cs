@@ -3,6 +3,7 @@ using System.Linq;
 using System.Security.Cryptography.X509Certificates;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Builder;
+using PrecisionArena.ClientCore;
 using PrecisionArena.Server;
 
 namespace PrecisionArena.Ranked.TestSupport;
@@ -24,6 +25,11 @@ public sealed class TestServer : IAsyncDisposable
     public int Port { get; }
 
     public X509Certificate2 Certificate { get; }
+
+    /// <summary>The certificate pin a client must hold to trust this server.</summary>
+    public string Pin => CertificatePin.Compute(Certificate);
+
+    public RankedServerEndpoint Endpoint => new("127.0.0.1", Port, Pin);
 
     public FakeIdentityVerifier Verifier { get; }
 
