@@ -110,6 +110,14 @@ public class RankedAuditTests
         AssertCaught(Tamper.Replay(Completed, r => r with { Ruleset = Ruleset.ChaosClickV1 with { TargetRadius = 30 } }), "ruleset: not chaos_click_v1");
 
     [Fact]
+    public void A_timing_rules_version_other_than_1_is_caught() =>
+        AssertCaught(Tamper.Envelope(Completed, e => e with { Timing = TimingRules.V1 with { Version = 2 } }), "timing: unknown version 2");
+
+    [Fact]
+    public void Timing_rules_v1_with_a_changed_cap_are_caught() =>
+        AssertCaught(Tamper.Envelope(Completed, e => e with { Timing = TimingRules.V1 with { CapTicks = 30 } }), "timing: not timing rules v1");
+
+    [Fact]
     public void The_mismatch_list_is_capped_at_100() =>
         Assert.Equal(
             100,

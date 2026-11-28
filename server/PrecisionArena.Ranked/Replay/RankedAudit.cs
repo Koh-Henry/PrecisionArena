@@ -48,6 +48,16 @@ public static class RankedAudit
             m.Add("ruleset: not chaos_click_v1");
         }
 
+        // The board is keyed by the timing version alone, so version 1 must mean v1's values.
+        if (e.Timing.Version != TimingRules.V1.Version)
+        {
+            m.Add($"timing: unknown version {e.Timing.Version}");
+        }
+        else if (e.Timing != TimingRules.V1)
+        {
+            m.Add("timing: not timing rules v1");
+        }
+
         // A board id keeps the first 16 characters of the rules hash, so a shorter hash names no board.
         string hash = r.Replay.RulesetHash;
         string? board = hash.Length >= 16 ? RankedBoard.IdFor(hash, e.GeneratorVersion, e.Timing.Version) : null;
