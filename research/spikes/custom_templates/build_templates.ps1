@@ -37,7 +37,8 @@ function Invoke-Vc([string]$command, [string]$key) {
 
 # 1. Engine source at the pinned tag.
 if (-not (Test-Path -LiteralPath $src)) { git clone --depth 1 --branch 4.7.2-stable https://github.com/godotengine/godot.git $src }
-$tag = (git -C $src describe --tags --exact-match).Trim()
+# E: records no file ownership, so git calls this checkout "dubious"; trust it for this one command only.
+$tag = (git -c "safe.directory=$($src.Replace('\', '/'))" -C $src describe --tags --exact-match).Trim()
 if ($tag -ne '4.7.2-stable') { throw "godot-src is at $tag, not 4.7.2-stable" }
 
 # 2. A key generated for this run; only its SHA-256 fingerprint leaves artifacts/spikes/keys/.
