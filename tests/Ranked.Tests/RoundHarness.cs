@@ -55,11 +55,11 @@ internal sealed class RoundHarness
 
     public int StartTick(int targetId) => _spawns[targetId].StartTick;
 
-    public IReadOnlyList<RankedEvent> AdvanceToClock(int targetId, int clock)
-    {
-        long now = SpawnUs(targetId) + RankedTicks.ToMicroseconds(clock - StartTick(targetId));
-        return Advance(now);
-    }
+    /// <summary>The first microsecond at which target <paramref name="targetId"/>'s server clock reads <paramref name="clock"/>.</summary>
+    public long TimeAtClock(int targetId, int clock) =>
+        SpawnUs(targetId) + RankedTicks.ToMicroseconds(clock - StartTick(targetId));
+
+    public IReadOnlyList<RankedEvent> AdvanceToClock(int targetId, int clock) => Advance(TimeAtClock(targetId, clock));
 
     /// <summary>
     /// Fires at the reference centre of target <paramref name="targetId"/> at target tick <paramref name="t"/>, moved
@@ -70,14 +70,13 @@ internal sealed class RoundHarness
     public IReadOnlyList<RankedEvent> ShotAt(int targetId, int t, int age, int dx = 0, long? roundId = null, int? sequence = null)
     {
         int k = _spawns.ContainsKey(targetId) ? targetId : _spawns.Keys.Max();
-        var (spawnUs, startTick, roundTick) = _spawns[k];
-        var motion = new ChaosMotion(Expected(k, roundTick), Ruleset.ChaosClickV1);
+        var motion = new ChaosMotion(Expected(k, _spawns[k].RoundTick), Ruleset.ChaosClickV1);
         for (int i = 0; i < t; i++)
         {
             motion.Step();
         }
 
-        long arrival = spawnUs + RankedTicks.ToMicroseconds(t + age - startTick);
+        long arrival = TimeAtClock(k, t + age);
         var claim = new RankedShotClaim(
             roundId ?? Round.RoundId,
             sequence ?? _nextSequence++,
