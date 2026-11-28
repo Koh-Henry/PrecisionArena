@@ -11,7 +11,8 @@ $targets = @(
     @{ Name = 'Simulation'; Project = 'tests/Simulation.Tests/PrecisionArena.Simulation.Tests.csproj'; Include = '[PrecisionArena.Simulation]*' },
     @{ Name = 'Protocol';   Project = 'tests/Protocol.Tests/PrecisionArena.Protocol.Tests.csproj';     Include = '[PrecisionArena.Protocol]*' },
     @{ Name = 'ClientCore'; Project = 'tests/ClientCore.Tests/PrecisionArena.ClientCore.Tests.csproj'; Include = '[PrecisionArena.ClientCore]*' },
-    @{ Name = 'DevTools';   Project = 'tests/DevTools.Tests/PrecisionArena.DevTools.Tests.csproj';     Include = '[PrecisionArena.DevTools]*' }
+    @{ Name = 'DevTools';   Project = 'tests/DevTools.Tests/PrecisionArena.DevTools.Tests.csproj';     Include = '[PrecisionArena.DevTools]*' },
+    @{ Name = 'Ranked';     Project = 'tests/Ranked.Tests/PrecisionArena.Ranked.Tests.csproj';     Include = '[PrecisionArena.Ranked]*' }
 )
 
 foreach ($t in $targets) {
