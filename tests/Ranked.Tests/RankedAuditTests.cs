@@ -106,7 +106,7 @@ public class RankedAuditTests
 
     [Fact]
     public void A_ruleset_other_than_chaos_click_v1_is_caught() =>
-        // A smaller radius keeps the replay structurally valid, so the replay runner reports instead of throwing.
+        // Still a valid Chaos ruleset, so the runner runs it and only the pin names the ruleset.
         AssertCaught(Tamper.Replay(Completed, r => r with { Ruleset = Ruleset.ChaosClickV1 with { TargetRadius = 30 } }), "ruleset: not chaos_click_v1");
 
     [Fact]
@@ -126,6 +126,17 @@ public class RankedAuditTests
     [Fact]
     public void A_replay_with_a_seed_is_caught() =>
         AssertCaught(Tamper.Replay(Completed, r => r with { Seed = 5 }), "replay.seed: ranked replays carry no seed");
+
+    [Theory]
+    [InlineData("unsupported", "replay: replaySchemaVersion: found 99, supported 1-2")]
+    [InlineData("invalid", "replay: targets[0].dir: must be 0 for chaos")]
+    public void A_replay_the_runner_refuses_is_reported_not_thrown(string change, string mismatch)
+    {
+        RankedRoundRecord tampered = change == "unsupported"
+            ? Tamper.Replay(Completed, r => r with { ReplaySchemaVersion = 99 })
+            : Tamper.Replay(Completed, r => r with { Targets = Tamper.At(r.Targets, 0, t => t with { Dir = 1 }) });
+        Assert.Contains(mismatch, RankedAudit.Verify(tampered).Mismatches);
+    }
 
     [Fact]
     public void The_mismatch_list_is_capped_at_100() =>

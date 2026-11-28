@@ -8,8 +8,8 @@ namespace PrecisionArena.Ranked;
 /// <summary>
 /// Audits a stored ranked round (spec "Replay and audit"). It pins the rules and the board, regenerates every target
 /// from the round key, and re-applies every recorded timing decision from the recorded numbers with the functions the
-/// round used, without re-estimating any clock. Then it re-runs the replay. A structurally invalid replay throws, as
-/// it does in <see cref="ReplayRunner"/>.
+/// round used, without re-estimating any clock. Then it re-runs the replay with <see cref="ReplayRunner"/>; a replay
+/// the runner refuses as unsupported or structurally invalid is reported as a mismatch, not thrown.
 /// </summary>
 public static class RankedAudit
 {
@@ -32,12 +32,25 @@ public static class RankedAudit
 
         CheckTargets(record, key, mismatches);
         CheckShots(record, mismatches);
-        foreach (string mismatch in ReplayRunner.Run(record.Replay).Mismatches)
+        foreach (string mismatch in RunReplay(record.Replay))
         {
             mismatches.Add("replay: " + mismatch);
         }
 
         return mismatches.Report();
+    }
+
+    /// <summary>The replay runner's mismatches, or the reason it refused to run the replay.</summary>
+    private static IReadOnlyList<string> RunReplay(ReplayRecord replay)
+    {
+        try
+        {
+            return ReplayRunner.Run(replay).Mismatches;
+        }
+        catch (Exception ex) when (ex is InvalidReplayException or UnsupportedReplayException)
+        {
+            return new[] { ex.Message };
+        }
     }
 
     private static void CheckPins(RankedRoundRecord r, Mismatches m)
