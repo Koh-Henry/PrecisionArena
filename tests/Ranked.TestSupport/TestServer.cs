@@ -1,0 +1,53 @@
+using System;
+using System.Linq;
+using System.Security.Cryptography.X509Certificates;
+using System.Threading.Tasks;
+using Microsoft.AspNetCore.Builder;
+using PrecisionArena.Server;
+
+namespace PrecisionArena.Ranked.TestSupport;
+
+/// <summary>The real ranked host, in process on 127.0.0.1 with a free port, a fresh certificate and the fake login.</summary>
+public sealed class TestServer : IAsyncDisposable
+{
+    private readonly WebApplication _app;
+
+    private TestServer(WebApplication app, int port, X509Certificate2 certificate, FakeIdentityVerifier verifier, InMemoryRoundStore store)
+    {
+        _app = app;
+        Port = port;
+        Certificate = certificate;
+        Verifier = verifier;
+        Store = store;
+    }
+
+    public int Port { get; }
+
+    public X509Certificate2 Certificate { get; }
+
+    public FakeIdentityVerifier Verifier { get; }
+
+    public InMemoryRoundStore Store { get; }
+
+    public static async Task<TestServer> StartAsync(FakeIdentityVerifier? verifier = null, Action<RankedServerOptions>? configure = null)
+    {
+        var options = new RankedServerOptions { ListenAddress = "127.0.0.1", Port = 0 };
+        configure?.Invoke(options);
+        verifier ??= new FakeIdentityVerifier();
+        var store = new InMemoryRoundStore();
+        var certificate = TestCertificates.CreateServer();
+        var app = RankedServerHost.Build(options, certificate, verifier, store);
+        await app.StartAsync();
+
+        // Port 0 binds a free port; the bound address is known only once the host has started.
+        int port = new Uri(app.Urls.Single()).Port;
+        return new TestServer(app, port, certificate, verifier, store);
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        await _app.StopAsync();
+        await _app.DisposeAsync();
+        Certificate.Dispose();
+    }
+}
