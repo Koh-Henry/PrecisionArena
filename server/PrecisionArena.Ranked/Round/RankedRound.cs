@@ -95,13 +95,35 @@ public sealed class RankedRound
         return events;
     }
 
+    /// <summary>
+    /// Aborts the round where it stands, without advancing it, keeping the exact reason. Nothing happens once the
+    /// round has ended.
+    /// </summary>
     public IReadOnlyList<RankedEvent> Abort(RankedAbortReason reason, long nowUs)
     {
-        _sim.Abort(AbortReason.Failure);
+        if (Phase is RankedPhase.Completed or RankedPhase.Aborted)
+        {
+            return Array.Empty<RankedEvent>();
+        }
+
+        string name = Name(reason);
+        _sim.Abort(ToSimulation(reason));
         Phase = RankedPhase.Aborted;
-        _record = BuildRecord(RoundState.Aborted, reason.ToString(), nowUs);
-        return new RankedEvent[] { new RoundEndedEvent(_sim.Result, reason.ToString()) };
+        _record = BuildRecord(RoundState.Aborted, name, nowUs);
+        return new RankedEvent[] { new RoundEndedEvent(_sim.Result, name) };
     }
+
+    /// <summary>The simulation's reason: restart, menu and focus loss map to themselves, and every other reason is a failure.</summary>
+    public static AbortReason ToSimulation(RankedAbortReason reason) => reason switch
+    {
+        RankedAbortReason.Restart => AbortReason.Restart,
+        RankedAbortReason.Menu => AbortReason.Menu,
+        RankedAbortReason.FocusLoss => AbortReason.FocusLoss,
+        _ => AbortReason.Failure,
+    };
+
+    /// <summary>The exact abort name, in camelCase: "restart" … "steamInvalid".</summary>
+    public static string Name(RankedAbortReason reason) => Camel(reason.ToString());
 
     private int RttTicks => RttMath.EstimateTicks(_pings, _pings.Count, _setup.Timing.PingWindow);
 
