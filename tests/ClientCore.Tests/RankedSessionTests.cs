@@ -34,6 +34,16 @@ public class RankedSessionTests
         Assert.Equal(d.ReferenceCentre(clock: 45), d.ShownCentre());
     }
 
+    [Fact]
+    public void A_change_is_late_by_its_receipt_time_even_without_a_pump_in_between()
+    {
+        var d = RankedSessionDriver.InRound().WithShownTarget(0);
+        d.Deliver(d.ChangedAt(tick: 40), atUs: d.UsAtClock(45));
+        d.PumpAtClock(46);
+        Assert.Equal((1, 5), (d.Session.Stats.LateChanges, d.Session.Stats.LateChangeTicks));
+        Assert.Equal(d.ReferenceCentre(clock: 46), d.ShownCentre());
+    }
+
     [Theory]
     [InlineData("static_click_v1", 1)]
     [InlineData("chaos_click_v1", 2)]
@@ -180,14 +190,20 @@ public class RankedSessionTests
     public void A_provisional_hit_hides_the_target_until_the_next_spawn()
     {
         var d = RankedSessionDriver.InRound().WithShownTarget(0);
+        d.PumpAtClock(90);
+        int earlierMiss = d.Shoot(d.Clock.NowMicroseconds, FarX, FarY);
         d.PumpAtClock(100);
         int sequence = d.ShootAtShownCentre();
         d.PumpAtClock(100);
         Assert.Empty(d.LastSnapshot.Targets);
+
+        // The earlier shot's miss says nothing about the provisional hit, and clicks meanwhile aren't sent.
         d.Shoot(d.UsAtClock(105), FarX, FarY);
+        d.Deliver(RankedSessionDriver.Decided(earlierMiss, RankedShotStatuses.Miss, hits: 0, misses: 1), d.UsAtClock(108));
         d.PumpAtClock(110);
         Assert.Empty(d.LastSnapshot.Targets);
-        Assert.Equal(ShotReasons.NoTarget, Assert.Single(d.Log.Shots).Reason);
+        Assert.Equal(new[] { (string?)null, ShotReasons.NoTarget }, d.Log.Shots.Select(o => o.Reason));
+        Assert.Equal(new[] { earlierMiss, sequence }, d.SentSoFar().OfType<ShotMessage>().Select(s => s.Sequence));
 
         long receipt = d.UsAtClock(112);
         d.Deliver(RankedSessionDriver.Decided(sequence, RankedShotStatuses.Hit, hits: 1, misses: 0), receipt);
@@ -411,6 +427,18 @@ public class RankedSessionTests
         d.PumpAtClock(10);
         var error = Assert.Single(d.Log.Errors);
         Assert.Equal((RankedErrorCodes.RateLimited, "slow down"), (error.Code, error.Message));
+        Assert.Equal((SessionPhase.Aborted, SessionStates.Aborted), (d.Session.Phase, d.LastSnapshot.State));
+    }
+
+    [Fact]
+    public void An_outbound_value_that_fails_validation_aborts_the_round_as_an_internal_error()
+    {
+        var d = RankedSessionDriver.InRound().WithShownTarget(0);
+        d.Log.Clear();
+        d.Deliver(RankedSessionDriver.Decided(1, RankedShotStatuses.Rejected, hits: 0, misses: 0, reason: new string('x', 65)), d.UsAtClock(10));
+        d.PumpAtClock(10);
+        Assert.Equal(new[] { "state", "failed" }, d.Log.All.Select(e => e.Kind));
+        Assert.Equal(SessionErrorCodes.InternalError, Assert.Single(d.Log.Errors).Code);
         Assert.Equal((SessionPhase.Aborted, SessionStates.Aborted), (d.Session.Phase, d.LastSnapshot.State));
     }
 
