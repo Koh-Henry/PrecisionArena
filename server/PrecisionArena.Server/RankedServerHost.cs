@@ -57,6 +57,7 @@ public static class RankedServerHost
             socket,
             services.GetRequiredService<RankedServerOptions>(),
             services.GetRequiredService<IIdentityVerifier>(),
+            services.GetRequiredService<IRoundStore>(),
             services.GetRequiredService<RoundScheduler>(),
             services.GetRequiredService<ILogger<PlayerConnection>>());
         await connection.RunAsync(services.GetRequiredService<IHostApplicationLifetime>().ApplicationStopping, context.RequestAborted);

@@ -1,19 +1,23 @@
 using System;
+using System.Buffers.Binary;
 using System.Collections.Generic;
 using System.Net.WebSockets;
 using System.Reflection;
+using System.Security.Cryptography;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
 using PrecisionArena.Protocol;
 using PrecisionArena.Ranked;
+using PrecisionArena.Simulation;
 
 namespace PrecisionArena.Server;
 
 /// <summary>
-/// One player's WebSocket. Every piece of state is guarded by <see cref="_gate"/>, which the receive loop, the
-/// verification and the scheduler's <see cref="OnTick"/> all take; it is never held across an await. Frames go
-/// out through the <see cref="Outbox"/>, which the <see cref="SocketPump"/>'s send loop drains to the socket one at a time.
+/// One player's WebSocket and their active round. Every piece of state, the round included, is guarded by
+/// <see cref="_gate"/>, which the receive loop, the verification and the scheduler's <see cref="OnTick"/> all take; it
+/// is never held across an await. Frames go out through the <see cref="Outbox"/>, which the <see cref="SocketPump"/>'s
+/// send loop drains to the socket one at a time.
 /// </summary>
 internal sealed class PlayerConnection : ITickable, IFrameSink
 {
@@ -24,6 +28,7 @@ internal sealed class PlayerConnection : ITickable, IFrameSink
     private readonly SocketPump _pump;
     private readonly RankedServerOptions _options;
     private readonly IIdentityVerifier _verifier;
+    private readonly IRoundStore _store;
     private readonly RoundScheduler _scheduler;
     private readonly ILogger<PlayerConnection> _logger;
     private readonly Outbox _outbox;
@@ -35,6 +40,7 @@ internal sealed class PlayerConnection : ITickable, IFrameSink
     // Guarded by _gate.
     private ConnectionState _state = ConnectionState.AwaitingHello;
     private ulong? _steamId;
+    private ClientClaims? _claims;
     private bool _accepted;
     private Task? _verification;
     private readonly RttEstimator _rtt = new(Timing.PingWindow);
@@ -42,13 +48,16 @@ internal sealed class PlayerConnection : ITickable, IFrameSink
     private long _nextPingId;
     private long _nextPingUs;
     private long _lastPongUs;
+    private RankedRound? _round;
     private WebSocketCloseStatus _closeStatus;
     private string _closeReason = "";
 
-    public PlayerConnection(WebSocket socket, RankedServerOptions options, IIdentityVerifier verifier, RoundScheduler scheduler, ILogger<PlayerConnection> logger)
+    public PlayerConnection(
+        WebSocket socket, RankedServerOptions options, IIdentityVerifier verifier, IRoundStore store, RoundScheduler scheduler, ILogger<PlayerConnection> logger)
     {
         _options = options;
         _verifier = verifier;
+        _store = store;
         _scheduler = scheduler;
         _logger = logger;
         _outbox = new Outbox(options.OutboxCapacity);
@@ -115,6 +124,8 @@ internal sealed class PlayerConnection : ITickable, IFrameSink
                 _logger.LogError(e, "A tick failed for player {SteamId}", _steamId);
                 FailLocked(RankedErrorCodes.InternalError, "internal error");
             }
+
+            CloseIfOverflowedLocked();
         }
     }
 
@@ -137,6 +148,11 @@ internal sealed class PlayerConnection : ITickable, IFrameSink
             }
 
             PostLocked(new PingMessage { PingId = pingId, RttMs = (int)(_rtt.EstimateUs / 1000) });
+        }
+
+        if (_round is { } round)
+        {
+            AfterRoundCallLocked(round, round.Advance(nowUs));
         }
     }
 
@@ -182,6 +198,8 @@ internal sealed class PlayerConnection : ITickable, IFrameSink
                 _logger.LogError(e, "Handling a message failed for player {SteamId}", _steamId);
                 FailLocked(RankedErrorCodes.InternalError, "internal error");
             }
+
+            CloseIfOverflowedLocked();
         }
     }
 
@@ -201,6 +219,7 @@ internal sealed class PlayerConnection : ITickable, IFrameSink
         }
 
         _state = ConnectionState.Verifying;
+        _claims = new ClientClaims(hello.BuildId, hello.ProtectionStatus, hello.ProtocolVersion);
         byte[] ticket = Convert.FromHexString(hello.Ticket);
         ulong steamId = hello.SteamId;
 
@@ -215,9 +234,56 @@ internal sealed class PlayerConnection : ITickable, IFrameSink
             case HelloMessage:
                 FailLocked(RankedErrorCodes.ProtocolViolation, "already signed in");
                 break;
+            case StartRoundMessage:
+                OnStartRoundLocked(arrivalUs);
+                break;
+            case ShotMessage shot:
+                OnShotLocked(shot, arrivalUs);
+                break;
+            case StopRoundMessage stop:
+                OnStopRoundLocked(stop, arrivalUs);
+                break;
             case PongMessage pong:
                 OnPongLocked(pong, arrivalUs);
                 break;
+        }
+    }
+
+    private void OnStartRoundLocked(long arrivalUs)
+    {
+        if (_round is not null)
+        {
+            PostLocked(new ServerErrorMessage { Code = RankedErrorCodes.Busy, Message = "a round is already running" });
+            return;
+        }
+
+        long roundId = NewRoundId();
+        var setup = new RankedRoundSetup(
+            roundId, RankedTargetSource.NewRoundKey(), _steamId!.Value, RankedBoard.CurrentId, Timing, _claims!, [.. _rtt.Recent]);
+        _round = new RankedRound(setup, arrivalUs);
+        PostLocked(RoundMessages.Starting(roundId));
+    }
+
+    private void OnShotLocked(ShotMessage shot, long arrivalUs)
+    {
+        if (_round is not { } round)
+        {
+            // No round, so nothing records it: the decision names the shot's own round.
+            PostLocked(RoundMessages.ToMessage(
+                shot.RoundId, new ShotDecidedEvent(shot.Sequence, ShotStatus.Rejected, RankedRejectReasons.NotRunning, shot.TargetId, 0, 0)));
+            return;
+        }
+
+        var claim = new RankedShotClaim(shot.RoundId, shot.Sequence, shot.TargetId, shot.TargetTick, shot.X, shot.Y);
+        AfterRoundCallLocked(round, round.Shot(arrivalUs, claim));
+    }
+
+    /// <summary>A stop for any round but the active one is ignored: an honest client can race the round's end.</summary>
+    private void OnStopRoundLocked(StopRoundMessage stop, long arrivalUs)
+    {
+        if (_round is { } round && round.RoundId == stop.RoundId)
+        {
+            AfterRoundCallLocked(round, round.Abort(StopReason(stop.Reason), arrivalUs));
         }
     }
 
@@ -230,8 +296,72 @@ internal sealed class PlayerConnection : ITickable, IFrameSink
             return;
         }
 
-        _rtt.Add(new PingSample(sentUs, arrivalUs));
+        var sample = new PingSample(sentUs, arrivalUs);
+        _rtt.Add(sample);
+        _round?.NotePing(sample);
         _lastPongUs = arrivalUs;
+    }
+
+    /// <summary>
+    /// Takes what one <see cref="RankedRound"/> call returned, once it has returned: a round that has just ended is
+    /// cleared and saved, exactly once, and then the call's events go out in order.
+    /// </summary>
+    private void AfterRoundCallLocked(RankedRound round, IReadOnlyList<RankedEvent> events)
+    {
+        if (round.Phase is RankedPhase.Completed or RankedPhase.Aborted)
+        {
+            _round = null;
+            _store.Save(round.Record);
+        }
+
+        foreach (RankedEvent e in events)
+        {
+            PostLocked(RoundMessages.ToMessage(round.RoundId, e));
+        }
+    }
+
+    /// <summary>Aborts the active round as the connection closes. It never throws, so the close always finishes.</summary>
+    private void AbortRoundLocked(RankedAbortReason reason)
+    {
+        if (_round is not { } round)
+        {
+            return;
+        }
+
+        try
+        {
+            AfterRoundCallLocked(round, round.Abort(reason, ServerClock.NowUs));
+        }
+        catch (Exception e)
+        {
+            _round = null;
+            _logger.LogError(e, "Aborting round {RoundId} of player {SteamId} failed", round.RoundId, _steamId);
+        }
+    }
+
+    private static RankedAbortReason StopReason(string reason) => reason switch
+    {
+        RankedStopReasons.Restart => RankedAbortReason.Restart,
+        RankedStopReasons.Menu => RankedAbortReason.Menu,
+        RankedStopReasons.FocusLoss => RankedAbortReason.FocusLoss,
+        RankedStopReasons.DisplayChange => RankedAbortReason.DisplayChange,
+        _ => throw new ArgumentOutOfRangeException(nameof(reason), reason, "The codec admits only the known stop reasons."),
+    };
+
+    /// <summary>Why closing aborts the round: a protocol violation or the server stopping, and otherwise a lost connection.</summary>
+    private static RankedAbortReason CloseReason(string? errorCode) => errorCode switch
+    {
+        RankedErrorCodes.ProtocolViolation => RankedAbortReason.ProtocolViolation,
+        RankedErrorCodes.ServerShutdown => RankedAbortReason.ServerShutdown,
+        _ => RankedAbortReason.ConnectionLost,
+    };
+
+    /// <summary>A random round id in [0, 2^63).</summary>
+    private static long NewRoundId()
+    {
+        Span<byte> bytes = stackalloc byte[sizeof(long)];
+        RandomNumberGenerator.Fill(bytes);
+        return BinaryPrimitives.ReadInt64LittleEndian(bytes) & long.MaxValue;
     }
 
     private async Task VerifyAsync(ulong steamId, byte[] ticket)
@@ -274,6 +404,8 @@ internal sealed class PlayerConnection : ITickable, IFrameSink
             {
                 FailLocked(RankedErrorCodes.AuthFailed, failure);
             }
+
+            CloseIfOverflowedLocked();
         }
     }
 
@@ -304,9 +436,16 @@ internal sealed class PlayerConnection : ITickable, IFrameSink
         _logger.LogInformation("Player {SteamId} signed in", steamId);
     }
 
-    private void PostLocked(RankedServerMessage message)
+    /// <summary>
+    /// Posting never closes the connection. When a post overflows the outbox, <see cref="CloseIfOverflowedLocked"/>
+    /// closes it once the handler has finished, so a close never falls between a round call and the posting of its events.
+    /// </summary>
+    private void PostLocked(RankedServerMessage message) => _outbox.TryPost(RankedCodec.Encode(message));
+
+    /// <summary>Ends every handler that posts: a client that stopped reading is lost, and its round is aborted.</summary>
+    private void CloseIfOverflowedLocked()
     {
-        if (!_outbox.TryPost(RankedCodec.Encode(message)))
+        if (_outbox.Overflowed)
         {
             LoseLocked("the outbox overflowed");
         }
@@ -348,6 +487,7 @@ internal sealed class PlayerConnection : ITickable, IFrameSink
         _state = ConnectionState.Closed;
         _closeStatus = status;
         _closeReason = errorCode is null ? $"connection lost: {detail}" : $"{errorCode}: {detail}";
+        AbortRoundLocked(CloseReason(errorCode));
         if (errorCode is not null)
         {
             string message = detail.Length > PayloadLimits.MaxMessageLength ? detail[..PayloadLimits.MaxMessageLength] : detail;
