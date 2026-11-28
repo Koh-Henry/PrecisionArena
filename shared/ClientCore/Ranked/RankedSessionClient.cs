@@ -17,8 +17,13 @@ public sealed class RankedSessionClient : ISessionClient
 
     private static readonly Ruleset Rules = Ruleset.ChaosClickV1;
 
+    // A Failed handler that throws is not reported through Failed again, which could loop.
+    private static readonly Action<Exception> IgnoreFault = _ => { };
+
     private readonly RankedConnection _connection;
     private readonly ISessionClock _clock;
+    private readonly Func<bool> _isDisposed;
+    private readonly Action<Exception> _reportFault;
     private readonly Queue<ShotRequest> _shots = new();
     private readonly Dictionary<int, SentShot> _sent = new();
     private readonly List<object> _pendingEvents = new();
@@ -52,6 +57,14 @@ public sealed class RankedSessionClient : ISessionClient
         ArgumentNullException.ThrowIfNull(clock);
         _connection = connection;
         _clock = clock;
+        _isDisposed = () => _disposed;
+        _reportFault = ex =>
+        {
+            if (!_disposed)
+            {
+                _pendingEvents.Add(SessionErrors.HandlerFault(ex));
+            }
+        };
     }
 
     public event Action<SessionSnapshot>? StateChanged;
@@ -83,19 +96,19 @@ public sealed class RankedSessionClient : ISessionClient
             ?? (request.RulesetId == RulesetCatalog.ChaosClickV1Id ? null : "Ranked rounds use chaos_click_v1");
         if (invalid is not null)
         {
-            _pendingEvents.Add(Error(SessionErrorCodes.InvalidRequest, invalid));
+            _pendingEvents.Add(SessionErrors.Create(SessionErrorCodes.InvalidRequest, invalid));
             return;
         }
 
         if (_connection.State != RankedConnectionState.Ready || _connection.Welcome is not { } welcome)
         {
-            _pendingEvents.Add(Error(SessionErrorCodes.NotSignedIn, "Sign in to the ranked server before starting a round."));
+            _pendingEvents.Add(SessionErrors.Create(SessionErrorCodes.NotSignedIn, "Sign in to the ranked server before starting a round."));
             return;
         }
 
         if (InProgress || _stopPending is not null)
         {
-            _pendingEvents.Add(Error(SessionErrorCodes.Busy, "A ranked round is already starting, running or stopping."));
+            _pendingEvents.Add(SessionErrors.Create(SessionErrorCodes.Busy, "A ranked round is already starting, running or stopping."));
             return;
         }
 
@@ -225,15 +238,6 @@ public sealed class RankedSessionClient : ISessionClient
         _pendingSnapshot = null;
     }
 
-    private static SessionError Error(string code, string message) => new()
-    {
-        Code = code,
-        Message = message.Length <= PayloadLimits.MaxMessageLength ? message : message[..PayloadLimits.MaxMessageLength],
-    };
-
-    private static T Checked<T>(T dto, string? problem) =>
-        problem is null ? dto : throw new InvalidOperationException($"outbound {typeof(T).Name}: {problem}");
-
     private static ChaosState ToState(ChaosStateDto s) => new(s.X, s.Y, s.Vx, s.Vy, s.Dx, s.Dy, 0);
 
     /// <summary>True for a message of the current round while it is under way; anything else is a finished round's.</summary>
@@ -307,7 +311,7 @@ public sealed class RankedSessionClient : ISessionClient
             Hits = m.Hits,
             Misses = m.Misses,
         };
-        _pendingEvents.Add(Checked(outcome, PayloadLimits.Validate(outcome)));
+        _pendingEvents.Add(SessionErrors.Checked(outcome, PayloadLimits.Validate(outcome)));
 
         bool hit = m.Status == RankedShotStatuses.Hit;
         if (known && sent.Provisional != hit)
@@ -346,7 +350,7 @@ public sealed class RankedSessionClient : ISessionClient
             MedianAcquisitionTicks = m.MedianAcquisitionTicks,
             MeanAcquisitionTicksX1000 = m.MeanAcquisitionTicksX1000,
         };
-        _pendingEvents.Add(Checked(result, PayloadLimits.Validate(result)));
+        _pendingEvents.Add(SessionErrors.Checked(result, PayloadLimits.Validate(result)));
         Phase = m.Terminal == RankedTerminals.Completed ? SessionPhase.Completed : SessionPhase.Aborted;
     }
 
@@ -392,18 +396,18 @@ public sealed class RankedSessionClient : ISessionClient
     private void Reject(ShotRequest r, string reason)
     {
         ShotOutcomeDto outcome = SessionMapper.Rejected(r, reason, _tick, _hits, _misses);
-        _pendingEvents.Add(Checked(outcome, PayloadLimits.Validate(outcome)));
+        _pendingEvents.Add(SessionErrors.Checked(outcome, PayloadLimits.Validate(outcome)));
     }
 
     private void Abort(string code, string message)
     {
-        _pendingEvents.Add(Error(code, message));
+        _pendingEvents.Add(SessionErrors.Create(code, message));
         Phase = SessionPhase.Aborted;
     }
 
     private void Fail(Exception ex)
     {
-        _pendingEvents.Add(Error(SessionErrorCodes.InternalError, ex.GetType().Name));
+        _pendingEvents.Add(SessionErrors.Create(SessionErrorCodes.InternalError, ex.GetType().Name));
         if (InProgress)
         {
             Phase = SessionPhase.Aborted;
@@ -480,13 +484,12 @@ public sealed class RankedSessionClient : ISessionClient
             Misses = _misses,
             Expired = 0,
         };
-        _pendingSnapshot = Checked(snapshot, PayloadLimits.Validate(snapshot));
+        _pendingSnapshot = SessionErrors.Checked(snapshot, PayloadLimits.Validate(snapshot));
     }
 
     /// <summary>
     /// Raises staged events: the snapshot, then decisions, results and errors in the order they arose. Commands issued by
-    /// handlers are flushed by the same loop. Each subscriber is invoked on its own, so one that throws neither skips the
-    /// others nor escapes into the caller's frame.
+    /// handlers are flushed by the same loop.
     /// </summary>
     private void Flush()
     {
@@ -507,7 +510,7 @@ public sealed class RankedSessionClient : ISessionClient
 
                 if (snapshot is not null)
                 {
-                    Raise(StateChanged, snapshot, reportFault: true);
+                    SessionEvents.Raise(StateChanged, snapshot, _isDisposed, _reportFault);
                 }
 
                 foreach (object e in events)
@@ -515,14 +518,13 @@ public sealed class RankedSessionClient : ISessionClient
                     switch (e)
                     {
                         case ShotOutcomeDto outcome:
-                            Raise(ShotResolved, outcome, reportFault: true);
+                            SessionEvents.Raise(ShotResolved, outcome, _isDisposed, _reportFault);
                             break;
                         case SessionResultDto result:
-                            Raise(Completed, result, reportFault: true);
+                            SessionEvents.Raise(Completed, result, _isDisposed, _reportFault);
                             break;
                         case SessionError error:
-                            // A Failed handler that throws is not reported through Failed again, which could loop.
-                            Raise(Failed, error, reportFault: false);
+                            SessionEvents.Raise(Failed, error, _isDisposed, IgnoreFault);
                             break;
                     }
                 }
@@ -531,45 +533,6 @@ public sealed class RankedSessionClient : ISessionClient
         finally
         {
             _flushing = false;
-        }
-    }
-
-    private void Raise<T>(Action<T>? handlers, T value, bool reportFault)
-    {
-        if (handlers is null)
-        {
-            return;
-        }
-
-        if (handlers.HasSingleTarget)
-        {
-            Invoke(handlers, value, reportFault);
-            return;
-        }
-
-        foreach (Delegate handler in handlers.GetInvocationList())
-        {
-            if (_disposed)
-            {
-                return;
-            }
-
-            Invoke((Action<T>)handler, value, reportFault);
-        }
-    }
-
-    private void Invoke<T>(Action<T> handler, T value, bool reportFault)
-    {
-        try
-        {
-            handler(value);
-        }
-        catch (Exception ex)
-        {
-            if (reportFault && !_disposed)
-            {
-                _pendingEvents.Add(Error(SessionErrorCodes.InternalError, $"An event handler threw {ex.GetType().Name}."));
-            }
         }
     }
 
