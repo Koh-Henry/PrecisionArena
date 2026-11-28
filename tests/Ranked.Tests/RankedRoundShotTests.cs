@@ -18,6 +18,20 @@ public class RankedRoundShotTests
         return motion.State;
     }
 
+    private static LogicalPoint ReferenceCentre(int id, int roundTick, int steps)
+    {
+        var motion = new ChaosMotion(RoundHarness.Expected(id, roundTick), Ruleset.ChaosClickV1);
+        for (int i = 0; i < steps; i++)
+        {
+            motion.Step();
+        }
+
+        return motion.Center;
+    }
+
+    private static RankedShotClaim CornerMiss(int sequence, int targetTick) =>
+        new(42, sequence, 0, targetTick, 0, ArenaConstants.HudHeight * ArenaConstants.SubunitsPerUnit);
+
     private static ShotDecidedEvent Decided(IReadOnlyList<RankedEvent> events) => events.OfType<ShotDecidedEvent>().Single();
 
     private static RankedEnvelope EnvelopeAfterAbort(RoundHarness h)
@@ -101,6 +115,47 @@ public class RankedRoundShotTests
         var events = h.Round.Shot(arrival, new RankedShotClaim(42, 0, 0, 100, 0, ArenaConstants.HudHeight * ArenaConstants.SubunitsPerUnit));
         Assert.Equal(feed, events.Take(feed.Count));
         Assert.Equal(new ShotDecidedEvent(0, ShotStatus.Miss, null, 0, 0, 1), Assert.Single(events.Skip(feed.Count)));
+    }
+
+    [Fact]
+    public void A_shot_processed_after_a_later_advance_is_judged_at_that_later_time()
+    {
+        // The host's scheduler can advance the round to clock 112 before the receive loop hands over a shot that
+        // arrived at clock 106. The round never goes back, so the shot is judged, and recorded, at clock 112.
+        var h = RoundHarness.Running();
+        long arrival = h.SpawnUs(0) + RankedTicks.ToMicroseconds(106);
+        long later = h.SpawnUs(0) + RankedTicks.ToMicroseconds(112);
+        h.Round.Advance(later);
+
+        LogicalPoint centre = ReferenceCentre(0, 0, 100);
+        var events = h.Round.Shot(arrival, new RankedShotClaim(42, 0, 0, 100, centre.X, centre.Y));
+        Assert.Equal(ShotStatus.Hit, Decided(events).Status);
+
+        // Age 12 against W = 8 charges 4, and target 1 spawns at the later time.
+        h.Round.Abort(RankedAbortReason.Restart, later);
+        var envelope = h.Round.Record.Envelope;
+        var shot = envelope.Shots[^1];
+        Assert.Equal((later - RoundHarness.StartUs, 112, 12, 4), (shot.ArrivalUs, shot.ServerClock, shot.Age, shot.Charge));
+        Assert.Equal(new RankedTargetRecord(1, 101, 4, later - RoundHarness.StartUs), envelope.Targets[1]);
+    }
+
+    [Fact]
+    public void A_shot_whose_own_advance_ends_the_round_follows_the_round_end_and_is_not_recorded()
+    {
+        var h = RoundHarness.Running();
+        var twin = RoundHarness.Running();
+        long missUs = h.SpawnUs(0) + RankedTicks.ToMicroseconds(106);
+        h.Round.Shot(missUs, CornerMiss(0, 100));
+        twin.Round.Shot(missUs, CornerMiss(0, 100));
+
+        // Clock 7300 is past the deadline 7200 + 8, so the shot's own advance completes the round first.
+        long arrival = h.SpawnUs(0) + RankedTicks.ToMicroseconds(7300);
+        var feed = twin.Round.Advance(arrival);
+        Assert.IsType<RoundEndedEvent>(feed[^1]);
+
+        var events = h.Round.Shot(arrival, CornerMiss(1, 7290));
+        Assert.Equal(feed.Append(new ShotDecidedEvent(1, ShotStatus.Rejected, "notRunning", 0, 0, 1)), events);
+        Assert.Single(h.Round.Record.Envelope.Shots);
     }
 
     [Fact]

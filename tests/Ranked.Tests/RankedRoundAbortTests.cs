@@ -49,6 +49,16 @@ public class RankedRoundAbortTests
     }
 
     [Fact]
+    public void An_abort_processed_after_a_later_advance_ends_at_that_later_time()
+    {
+        var h = RoundHarness.Running();
+        long later = h.SpawnUs(0) + RankedTicks.ToMicroseconds(200);
+        h.Round.Advance(later);
+        h.Round.Abort(RankedAbortReason.ConnectionLost, later - 100_000);
+        Assert.Equal(later - RoundHarness.StartUs, h.Round.Record.Envelope.End.AtUs);
+    }
+
+    [Fact]
     public void Abort_after_completion_changes_nothing()
     {
         var h = RoundHarness.Running();

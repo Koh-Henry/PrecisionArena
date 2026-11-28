@@ -8,6 +8,8 @@ namespace PrecisionArena.Ranked;
 /// <summary>
 /// Server-side ranked round. Wraps <see cref="RoundSimulation"/> in round ticks while each target keeps its own
 /// target clock, measured from when the server spawned it. Not thread-safe: the host serializes calls.
+/// Time never runs backwards: a call made with a time earlier than one the round has already seen acts, and is
+/// recorded, at the latest time seen.
 /// </summary>
 public sealed class RankedRound
 {
@@ -30,6 +32,7 @@ public sealed class RankedRound
     private long _spawnUs;
     private int _deadline;
     private int _lastSequence = -1;
+    private long _latestUs = long.MinValue;
     private int _hits;
     private int _misses;
     private RankedRoundRecord? _record;
@@ -56,6 +59,7 @@ public sealed class RankedRound
 
     public IReadOnlyList<RankedEvent> Advance(long nowUs)
     {
+        nowUs = NotBefore(nowUs);
         var events = new List<RankedEvent>();
         if (Phase == RankedPhase.Countdown && nowUs >= _startUs + CountdownUs)
         {
@@ -76,6 +80,7 @@ public sealed class RankedRound
     /// </summary>
     public IReadOnlyList<RankedEvent> Shot(long arrivalUs, RankedShotClaim claim)
     {
+        arrivalUs = NotBefore(arrivalUs);
         var events = new List<RankedEvent>(Advance(arrivalUs));
         switch (Phase)
         {
@@ -101,6 +106,7 @@ public sealed class RankedRound
     /// </summary>
     public IReadOnlyList<RankedEvent> Abort(RankedAbortReason reason, long nowUs)
     {
+        nowUs = NotBefore(nowUs);
         if (Phase is RankedPhase.Completed or RankedPhase.Aborted)
         {
             return Array.Empty<RankedEvent>();
@@ -126,6 +132,12 @@ public sealed class RankedRound
     public static string Name(RankedAbortReason reason) => Camel(reason.ToString());
 
     private int RttTicks => RttMath.EstimateTicks(_pings, _pings.Count, _setup.Timing.PingWindow);
+
+    /// <summary>
+    /// The later of timeUs and the latest time seen, which it becomes. The host's scheduler can advance the round
+    /// before the receive loop hands over a shot that arrived earlier; that shot is then judged at the later time.
+    /// </summary>
+    private long NotBefore(long timeUs) => _latestUs = Math.Max(timeUs, _latestUs);
 
     private int ClockAt(long nowUs) => _startTick + RankedTicks.FromMicroseconds(nowUs - _spawnUs);
 
