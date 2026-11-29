@@ -17,6 +17,8 @@ public sealed record GateReport(
     int RttP50Ms,
     int RttP95Ms,
     int AuditFailures,
+    int StoredRecords,
+    IReadOnlyList<string> FailedRounds,
     bool EmulatorApplied,
     bool Passed);
 
@@ -24,11 +26,12 @@ public static class GateScoring
 {
     private const double TicksPerSecond = 120.0;
 
-    public static GateReport Score(GateProfile profile, IReadOnlyList<BotRoundReport> rounds, IReadOnlyList<RankedRoundRecord> records)
+    public static GateReport Score(GateProfile profile, IReadOnlyList<BotRoundReport> rounds, IReadOnlyList<RankedRoundRecord> records, IReadOnlyList<string>? failedRounds = null)
     {
         ArgumentNullException.ThrowIfNull(profile);
         ArgumentNullException.ThrowIfNull(rounds);
         ArgumentNullException.ThrowIfNull(records);
+        failedRounds ??= [];
 
         int fired = rounds.Sum(r => r.ShotsFired);
         int accepted = rounds.Sum(r => r.ShotsHit);   // shots unresolved at round end are not hits, so they count as not accepted
@@ -54,12 +57,14 @@ public static class GateScoring
         bool emulatorApplied = rttsUs.Length > 0 && p50 >= 0.7 * profile.RttMs && p50 <= 1.5 * profile.RttMs;
         bool passed = emulatorApplied
             && auditFailures == 0
+            && failedRounds.Count == 0
+            && records.Count == rounds.Count   // a round without a stored record would escape the audit and the RTT sampling
             && acceptedPercent >= profile.MinAcceptedPercent
             && meanLost <= profile.MaxLostSecondsPerRound;
 
         return new GateReport(
             profile.Name, rounds.Count, fired, accepted, acceptedPercent, meanLost, maxLost, meanCharged,
-            rejections, p50, p95, auditFailures, emulatorApplied, passed);
+            rejections, p50, p95, auditFailures, records.Count, failedRounds, emulatorApplied, passed);
     }
 
     /// <summary>Nearest-rank percentile of sorted microsecond samples, in whole milliseconds.</summary>
