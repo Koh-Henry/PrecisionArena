@@ -75,6 +75,13 @@ public sealed class RankedBot(RankedServerEndpoint endpoint, ulong steamId, BotO
         long acquisitionUs = 0;
         int shotId = -1;
 
+        // Starts a showing: the acquisition time is drawn afresh and measured from now.
+        void ShowAgain()
+        {
+            shownAtUs = clock.NowMicroseconds;
+            acquisitionUs = random.Next(options.AcquisitionMinMs, options.AcquisitionMaxMs + 1) * 1000L;
+        }
+
         session.StateChanged += s =>
         {
             snapshot = s;
@@ -86,8 +93,7 @@ public sealed class RankedBot(RankedServerEndpoint endpoint, ulong steamId, BotO
             if (s.Targets.Count > 0 && s.Targets[0].Id != shownId)
             {
                 shownId = s.Targets[0].Id;
-                shownAtUs = clock.NowMicroseconds;
-                acquisitionUs = random.Next(options.AcquisitionMinMs, options.AcquisitionMaxMs + 1) * 1000L;
+                ShowAgain();
             }
         };
         session.ShotResolved += o =>
@@ -95,11 +101,20 @@ public sealed class RankedBot(RankedServerEndpoint endpoint, ulong steamId, BotO
             if (o.Status == RankedShotStatuses.Hit)
             {
                 shotsHit++;
+                return;
             }
-            else if (o.Status == RankedShotStatuses.Rejected)
+
+            if (o.Status == RankedShotStatuses.Rejected)
             {
                 string reason = o.Reason ?? "unknown";
                 rejections[reason] = rejections.GetValueOrDefault(reason) + 1;
+            }
+
+            // A miss or rejection leaves the same target shown, and a player would shoot at it again: one shot per showing.
+            if (shotId == shownId)
+            {
+                shotId = -1;
+                ShowAgain();
             }
         };
         session.Completed += r => result = r;
