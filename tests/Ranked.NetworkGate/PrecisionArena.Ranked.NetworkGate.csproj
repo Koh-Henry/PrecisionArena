@@ -4,14 +4,21 @@
     <TargetFramework>net10.0</TargetFramework>
     <InvariantGlobalization>true</InvariantGlobalization>
     <RootNamespace>PrecisionArena.Ranked.NetworkGate</RootNamespace>
-    <!--
-      The server is an executable project that reaches this one twice, once built for the runtime and once without it, so a
-      RID-specific publish sees two copies of its deps.json and runtimeconfig.json. Neither copy is used: this program's own are.
-    -->
-    <ErrorOnDuplicatePublishOutputFiles>false</ErrorOnDuplicatePublishOutputFiles>
   </PropertyGroup>
   <!-- The network gate runner: no packages, so no lock file. -->
   <ItemGroup>
     <ProjectReference Include="../Ranked.TestSupport/PrecisionArena.Ranked.TestSupport.csproj" />
   </ItemGroup>
+  <!--
+    The server is an executable project that reaches a runtime-specific publish twice, built with and without the runtime
+    identifier, so its deps.json and runtimeconfig.json are published from both bin folders (NETSDK1152). Neither is used:
+    this program's own are. Only the copies from the non-runtime-specific build are dropped.
+  -->
+  <Target Name="DropDuplicateServerHostFiles" BeforeTargets="_HandleFileConflictsForPublish" Condition="'$(RuntimeIdentifier)' != ''">
+    <ItemGroup>
+      <_ServerHostFile Include="@(ResolvedFileToPublish)"
+                       Condition="$([System.String]::Copy('%(FullPath)').Contains('PrecisionArena.Server\bin')) And ('%(Extension)' == '.json') And !$([System.String]::Copy('%(FullPath)').Contains('$(RuntimeIdentifier)'))" />
+      <ResolvedFileToPublish Remove="@(_ServerHostFile)" />
+    </ItemGroup>
+  </Target>
 </Project>
