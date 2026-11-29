@@ -18,6 +18,8 @@ public static class Program
 {
     private const string Usage = "usage: NetworkGate --profile A|B|C [--rounds 20] [--parallel 4] [--out <file>] | --netem A|B|C";
 
+    private static readonly TimeSpan RoundTimeout = TimeSpan.FromSeconds(180);
+
     private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true, PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
 
     public static async Task<int> Main(string[] args)
@@ -51,7 +53,7 @@ public static class Program
             CultureInfo.InvariantCulture,
             $"profile {report.Profile}: {(report.Passed ? "PASS" : "FAIL")} rounds {report.Rounds} accepted {report.AcceptedPercent:F3}% "
             + $"lost mean {report.MeanLostSecondsPerRound:F3}s max {report.MaxLostSecondsPerRound:F3}s charged mean {report.MeanChargedSecondsPerRound:F3}s "
-            + $"rtt p50 {report.RttP50Ms}ms p95 {report.RttP95Ms}ms audit failures {report.AuditFailures} emulator applied {report.EmulatorApplied}"));
+            + $"rtt p50 {report.RttP50Ms}ms p95 {report.RttP95Ms}ms audit failures {report.AuditFailures} failed rounds {report.FailedRounds.Count} records {report.StoredRecords} emulator applied {report.EmulatorApplied}"));
         return report.Passed ? 0 : 1;
     }
 
@@ -59,13 +61,21 @@ public static class Program
     {
         await using TestServer server = await TestServer.StartAsync();
         using var limiter = new SemaphoreSlim(arguments.Parallel);
-        Task<BotRoundReport>[] bots = Enumerable.Range(0, arguments.Rounds).Select(async i =>
+        Task<(BotRoundReport? Report, string? Failure)>[] bots = Enumerable.Range(0, arguments.Rounds).Select(async i =>
         {
             await limiter.WaitAsync();
             try
             {
+                // A hung round is cut off, and any failure counts against the profile instead of ending the whole run.
+                using var timeout = new CancellationTokenSource(RoundTimeout);
                 var options = new BotOptions(Seed: 1000 + i);
-                return await new RankedBot(server.Endpoint, 76561198100000000UL + (ulong)i, options).PlayRoundAsync(default);
+                BotRoundReport report = await new RankedBot(server.Endpoint, 76561198100000000UL + (ulong)i, options).PlayRoundAsync(timeout.Token);
+                return (report, (string?)null);
+            }
+            catch (Exception ex)
+            {
+                string reason = ex is OperationCanceledException ? $"timed out after {RoundTimeout.TotalSeconds:F0}s" : ex.Message;
+                return ((BotRoundReport?)null, $"round {i}: {reason}");
             }
             finally
             {
@@ -73,8 +83,10 @@ public static class Program
             }
         }).ToArray();
 
-        BotRoundReport[] rounds = await Task.WhenAll(bots);
-        return GateScoring.Score(arguments.Profile, rounds, server.Store.Snapshot());
+        var results = await Task.WhenAll(bots);
+        BotRoundReport[] rounds = results.Where(r => r.Report is not null).Select(r => r.Report!).ToArray();
+        string[] failures = results.Where(r => r.Failure is not null).Select(r => r.Failure!).ToArray();
+        return GateScoring.Score(arguments.Profile, rounds, server.Store.Snapshot(), failures);
     }
 
     private sealed record Arguments(GateProfile Profile, bool NetemOnly, int Rounds, int Parallel, string? Out);
