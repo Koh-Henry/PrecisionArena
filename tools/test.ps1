@@ -41,3 +41,8 @@ foreach ($t in $plain) {
         2>&1 | Tee-Object -FilePath (Join-Path $logs "test-$($t.Name).log")
     if ($LASTEXITCODE -ne 0) { [Console]::Error.WriteLine("$($t.Name) tests failed ($LASTEXITCODE)"); exit $LASTEXITCODE }
 }
+
+# The network gate runner is not run here (it needs WSL and netem), but it must keep compiling.
+dotnet build (Join-Path $root 'tests/Ranked.NetworkGate/PrecisionArena.Ranked.NetworkGate.csproj') --no-restore `
+    2>&1 | Tee-Object -FilePath (Join-Path $logs 'build-NetworkGate.log')
+if ($LASTEXITCODE -ne 0) { [Console]::Error.WriteLine("NetworkGate build failed ($LASTEXITCODE)"); exit $LASTEXITCODE }
