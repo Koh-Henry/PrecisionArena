@@ -121,6 +121,19 @@ public class GateScoringTests
     }
 
     [Fact]
+    public void Provisional_mismatches_and_dropped_shots_are_summed_but_never_fail_the_gate()
+    {
+        BotRoundReport a = Round(1000, 1000, 0) with { Display = new RankedDisplayStats(0, 0, 0, 2, 5) };
+        BotRoundReport b = Round(1000, 1000, 0) with { Display = new RankedDisplayStats(0, 0, 0, 1, 0) };
+
+        GateReport report = GateScoring.Score(A, [a, b], [Stored(), Stored()]);
+
+        Assert.Equal(3, report.ProvisionalMismatches);
+        Assert.Equal(5, report.DroppedShots);
+        Assert.True(report.Passed);
+    }
+
+    [Fact]
     public void Rejections_are_summed_across_rounds()
     {
         BotRoundReport a = Round(10, 9, 0) with { Rejections = new Dictionary<string, int> { ["tooOld"] = 1 } };

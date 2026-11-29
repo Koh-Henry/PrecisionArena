@@ -53,6 +53,7 @@ public static class Program
             CultureInfo.InvariantCulture,
             $"profile {report.Profile}: {(report.Passed ? "PASS" : "FAIL")} rounds {report.Rounds} accepted {report.AcceptedPercent:F3}% "
             + $"lost mean {report.MeanLostSecondsPerRound:F3}s max {report.MaxLostSecondsPerRound:F3}s charged mean {report.MeanChargedSecondsPerRound:F3}s "
+            + $"provisional mismatches {report.ProvisionalMismatches} dropped shots {report.DroppedShots} "
             + $"rtt p50 {report.RttP50Ms}ms p95 {report.RttP95Ms}ms audit failures {report.AuditFailures} failed rounds {report.FailedRounds.Count} records {report.StoredRecords} emulator applied {report.EmulatorApplied}"));
         return report.Passed ? 0 : 1;
     }

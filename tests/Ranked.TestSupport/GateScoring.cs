@@ -13,6 +13,8 @@ public sealed record GateReport(
     double MeanLostSecondsPerRound,
     double MaxLostSecondsPerRound,
     double MeanChargedSecondsPerRound,
+    int ProvisionalMismatches,
+    int DroppedShots,
     IReadOnlyDictionary<string, int> Rejections,
     int RttP50Ms,
     int RttP95Ms,
@@ -42,6 +44,9 @@ public static class GateScoring
         double maxLost = lost.Length == 0 ? 0 : lost.Max();
         double meanCharged = rounds.Count == 0 ? 0 : rounds.Average(r => r.Display.ChargedTicks / TicksPerSecond);
 
+        int mismatches = rounds.Sum(r => r.Display.ProvisionalMismatches);
+        int dropped = rounds.Sum(r => r.Display.DroppedShots);
+
         var rejections = new SortedDictionary<string, int>(StringComparer.Ordinal);
         foreach (KeyValuePair<string, int> rejection in rounds.SelectMany(r => r.Rejections))
         {
@@ -63,7 +68,7 @@ public static class GateScoring
             && meanLost <= profile.MaxLostSecondsPerRound;
 
         return new GateReport(
-            profile.Name, rounds.Count, fired, accepted, acceptedPercent, meanLost, maxLost, meanCharged,
+            profile.Name, rounds.Count, fired, accepted, acceptedPercent, meanLost, maxLost, meanCharged, mismatches, dropped,
             rejections, p50, p95, auditFailures, records.Count, failedRounds, emulatorApplied, passed);
     }
 
