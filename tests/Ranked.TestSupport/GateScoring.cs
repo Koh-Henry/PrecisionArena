@@ -12,17 +12,33 @@ public sealed record GateReport(
     double AcceptedPercent,
     double MeanLostSecondsPerRound,
     double MaxLostSecondsPerRound,
+    int ClockJumps,
+    double MeanJumpSecondsPerRound,
     double MeanChargedSecondsPerRound,
     int ProvisionalMismatches,
     int DroppedShots,
     IReadOnlyDictionary<string, int> Rejections,
     int RttP50Ms,
     int RttP95Ms,
+    GateShotAges ShotAges,
     int AuditFailures,
     int StoredRecords,
     IReadOnlyList<string> FailedRounds,
     bool EmulatorApplied,
     bool Passed);
+
+/// <summary>
+/// How old the server found shots, in ticks, over the shots it either passed or rejected as late. An all-late target is
+/// one whose every such shot was late: its displayed clock ran behind by more than MaxAge, so it could not be hit.
+/// </summary>
+public sealed record GateShotAges(
+    int P50Ticks,
+    int P95Ticks,
+    int MaxTicks,
+    int LateShots,
+    int AllLateTargets,
+    int LateShotsOnAllLateTargets,
+    IReadOnlyList<int> AllLateTargetMinAges);
 
 public static class GateScoring
 {
@@ -39,9 +55,12 @@ public static class GateScoring
         int accepted = rounds.Sum(r => r.ShotsHit);   // shots unresolved at round end are not hits, so they count as not accepted
         double acceptedPercent = fired == 0 ? 0 : 100.0 * accepted / fired;
 
-        double[] lost = rounds.Select(r => r.Display.LateChangeTicks / TicksPerSecond).ToArray();
+        // Round time lost (spec): time a late change left the target in the wrong place, plus the target clock's jumps.
+        double[] lost = rounds.Select(r => (r.Display.LateChangeTicks + r.Display.ClockJumpTicks) / TicksPerSecond).ToArray();
         double meanLost = lost.Length == 0 ? 0 : lost.Average();
         double maxLost = lost.Length == 0 ? 0 : lost.Max();
+        int jumps = rounds.Sum(r => r.Display.ClockJumps);
+        double meanJump = rounds.Count == 0 ? 0 : rounds.Average(r => r.Display.ClockJumpTicks / TicksPerSecond);
         double meanCharged = rounds.Count == 0 ? 0 : rounds.Average(r => r.Display.ChargedTicks / TicksPerSecond);
 
         int mismatches = rounds.Sum(r => r.Display.ProvisionalMismatches);
@@ -68,9 +87,31 @@ public static class GateScoring
             && meanLost <= profile.MaxLostSecondsPerRound;
 
         return new GateReport(
-            profile.Name, rounds.Count, fired, accepted, acceptedPercent, meanLost, maxLost, meanCharged, mismatches, dropped,
-            rejections, p50, p95, auditFailures, records.Count, failedRounds, emulatorApplied, passed);
+            profile.Name, rounds.Count, fired, accepted, acceptedPercent, meanLost, maxLost, jumps, meanJump, meanCharged, mismatches, dropped,
+            rejections, p50, p95, ShotAges(records), auditFailures, records.Count, failedRounds, emulatorApplied, passed);
     }
+
+    private static GateShotAges ShotAges(IReadOnlyList<RankedRoundRecord> records)
+    {
+        var aged = records
+            .SelectMany(r => r.Envelope.Shots.Select(s => (Round: r.Envelope.RoundId, Shot: s)))
+            .Where(x => x.Shot.Age is not null && (x.Shot.Passed || x.Shot.Reason == RankedRejectReasons.Late))
+            .Select(x => (x.Round, x.Shot.TargetId, Age: x.Shot.Age!.Value, Late: !x.Shot.Passed))
+            .ToArray();
+        int[] sorted = aged.Select(x => x.Age).Order().ToArray();
+        var allLate = aged.GroupBy(x => (x.Round, x.TargetId)).Where(g => g.All(x => x.Late)).ToArray();
+        return new GateShotAges(
+            Percentile(sorted, 0.50),
+            Percentile(sorted, 0.95),
+            sorted.Length == 0 ? 0 : sorted[^1],
+            aged.Count(x => x.Late),
+            allLate.Length,
+            allLate.Sum(g => g.Count()),
+            allLate.Select(g => g.Min(x => x.Age)).Order().ToArray());
+    }
+
+    private static int Percentile(int[] sorted, double fraction) =>
+        sorted.Length == 0 ? 0 : sorted[Math.Max(1, (int)Math.Ceiling(fraction * sorted.Length)) - 1];
 
     /// <summary>Nearest-rank percentile of sorted microsecond samples, in whole milliseconds.</summary>
     private static int PercentileMs(long[] sortedUs, double fraction)

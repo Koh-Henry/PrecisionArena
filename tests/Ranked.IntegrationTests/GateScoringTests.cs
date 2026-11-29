@@ -161,6 +161,55 @@ public class GateScoringTests
         Assert.Equal(190, report.RttP95Ms);
     }
 
+    [Fact]
+    public void Clock_jumps_count_as_round_time_lost_alongside_late_changes()
+    {
+        BotRoundReport round = Round(1000, 1000, lateTicks: 6) with { Display = new RankedDisplayStats(1, 6, 0, 0, 0, 2, 6) };
+
+        GateReport report = GateScoring.Score(B, [round], [WithRtt(Stored(), 100_000)]);
+
+        Assert.Equal(0.1, report.MeanLostSecondsPerRound, 9);
+        Assert.Equal(2, report.ClockJumps);
+        Assert.Equal(0.05, report.MeanJumpSecondsPerRound, 9);
+    }
+
+    [Fact]
+    public void Shot_ages_show_targets_whose_every_shot_was_late()
+    {
+        RankedRoundRecord record = Stored();
+        RankedRoundRecord shaped = record with
+        {
+            Envelope = record.Envelope with
+            {
+                Shots =
+                [
+                    AgedShot(0, targetId: 0, age: 14, late: false),
+                    AgedShot(1, targetId: 0, age: 15, late: false),
+                    AgedShot(2, targetId: 1, age: 75, late: true),
+                    AgedShot(3, targetId: 1, age: 70, late: true),
+                    AgedShot(4, targetId: 2, age: 13, late: false),
+                    AgedShot(5, targetId: 2, age: 65, late: true),
+                    Rejected(6, targetId: 3, RankedRejectReasons.Stale),
+                ],
+            },
+        };
+
+        GateShotAges ages = GateScoring.Score(A, [Round(10, 10, 0)], [shaped]).ShotAges;
+
+        Assert.Equal((15, 75, 75), (ages.P50Ticks, ages.P95Ticks, ages.MaxTicks));
+        Assert.Equal(3, ages.LateShots);
+        Assert.Equal(1, ages.AllLateTargets);
+        Assert.Equal(2, ages.LateShotsOnAllLateTargets);
+        Assert.Equal(new[] { 70 }, ages.AllLateTargetMinAges);
+    }
+
+    private static RankedShotRecord AgedShot(int sequence, int targetId, int age, bool late) =>
+        new(sequence, 1, targetId, 100, 0, 0, 1_000_000, 100 + age, age, late ? null : 14, 8, !late,
+            late ? RankedRejectReasons.Late : null, late ? null : 100, 0);
+
+    private static RankedShotRecord Rejected(int sequence, int targetId, string reason) =>
+        new(sequence, 1, targetId, 100, 0, 0, 1_000_000, 900, 800, null, 8, false, reason, null, 0);
+
     private static RankedRoundRecord Stored()
     {
         string dir = AppContext.BaseDirectory;
