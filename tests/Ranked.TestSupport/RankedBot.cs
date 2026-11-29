@@ -122,7 +122,7 @@ public sealed class RankedBot(RankedServerEndpoint endpoint, ulong steamId, BotO
                 session.SubmitShot(factory.Next(clock.NowMicroseconds, target.Cx, target.Cy, s.SnapshotId));
             }
 
-            nextFrameUs += frameUs;
+            nextFrameUs = Math.Max(nextFrameUs + frameUs, clock.NowMicroseconds);
             for (long wait = nextFrameUs - clock.NowMicroseconds; wait > 0; wait = nextFrameUs - clock.NowMicroseconds)
             {
                 cancellationToken.ThrowIfCancellationRequested();
