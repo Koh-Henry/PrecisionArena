@@ -11,6 +11,9 @@
     <ProjectReference Include="../Ranked.TestSupport/PrecisionArena.Ranked.TestSupport.csproj" />
   </ItemGroup>
   <ItemGroup>
+    <None Include="../fixtures/ranked_rounds/*.json" LinkBase="fixtures/ranked_rounds" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+  <ItemGroup>
     <PackageReference Include="coverlet.msbuild" Version="[10.1.1]">
       <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
       <PrivateAssets>all</PrivateAssets>
