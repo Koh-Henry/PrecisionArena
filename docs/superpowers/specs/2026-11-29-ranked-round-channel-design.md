@@ -1,5 +1,5 @@
 # Ranked Round Channel: Design
-2026-11-29 · PrecisionArena · Workstream P2 · Status: draft
+2026-11-29 · PrecisionArena · Workstream P2 · Status: approved by the owner 2026-11-29
 
 This design amends the ranked foundation design (`2026-11-27-ranked-foundation-design.md`, "the foundation spec"). Where the two differ, this one wins. Approach A's server stays. What changes is how a round's messages travel: over UDP, encrypted with DTLS from an existing library, with every message repeated until it is acknowledged. WSS stays for sign-in, the lobby and the leaderboard, and carries rounds whenever UDP can't.
 
