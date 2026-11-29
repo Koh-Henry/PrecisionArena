@@ -13,4 +13,4 @@ $repo = "/mnt/$drive" + $full.Substring(2).Replace('\', '/')
 
 Write-Host ''
 Write-Host 'Published. Run the gate yourself (it needs root and iproute2 (tc) in the distro; nothing here installs them):'
-Write-Host "wsl -d Ubuntu -u root -- bash $repo/tools/network_gate.sh all $repo/artifacts/gate/linux-x64 $repo/artifacts/gate/reports"
+Write-Host "wsl -d Ubuntu -u root -- bash `"$repo/tools/network_gate.sh`" all `"$repo/artifacts/gate/linux-x64`" `"$repo/artifacts/gate/reports`""
