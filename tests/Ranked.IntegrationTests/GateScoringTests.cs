@@ -123,8 +123,8 @@ public class GateScoringTests
     [Fact]
     public void Provisional_mismatches_and_dropped_shots_are_summed_but_never_fail_the_gate()
     {
-        BotRoundReport a = Round(1000, 1000, 0) with { Display = new RankedDisplayStats(0, 0, 0, 2, 5) };
-        BotRoundReport b = Round(1000, 1000, 0) with { Display = new RankedDisplayStats(0, 0, 0, 1, 0) };
+        BotRoundReport a = Round(1000, 1000, 0) with { Display = new RankedDisplayStats(0, 0, 0, 2, 5, 0, 0) };
+        BotRoundReport b = Round(1000, 1000, 0) with { Display = new RankedDisplayStats(0, 0, 0, 1, 0, 0, 0) };
 
         GateReport report = GateScoring.Score(A, [a, b], [Stored(), Stored()]);
 
@@ -186,6 +186,6 @@ public class GateScoringTests
         fired,
         hit,
         new Dictionary<string, int>(),
-        new RankedDisplayStats(0, lateTicks, chargedTicks, 0, 0),
+        new RankedDisplayStats(0, lateTicks, chargedTicks, 0, 0, 0, 0),
         TimeSpan.FromSeconds(60));
 }

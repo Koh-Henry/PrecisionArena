@@ -5,9 +5,10 @@ using PrecisionArena.Simulation;
 namespace PrecisionArena.ClientCore;
 
 /// <summary>
-/// The ranked target on screen. Its displayed clock reads <see cref="StartTick"/> at <see cref="AnchorUs"/> and counts
-/// up at 120 ticks/s. Its motion is the server's latest state, stepped with <see cref="ChaosMotion.Follower"/>, and it
-/// keeps the centre for every clock it has stepped through, so a click can be judged at the clock it was fired on.
+/// The ranked target on screen from <see cref="ShownUs"/>. Its displayed clock reads <see cref="StartTick"/> at
+/// <see cref="AnchorUs"/> and counts up at 120 ticks/s; <see cref="MoveClock"/> can move the anchor earlier, which makes
+/// the clock jump forward. Its motion is the server's latest state, stepped with <see cref="ChaosMotion.Follower"/>, and
+/// it keeps the centre for every clock it has stepped through, so a click can be judged at the clock it was fired on.
 /// </summary>
 internal sealed class DisplayedTarget
 {
@@ -16,14 +17,18 @@ internal sealed class DisplayedTarget
     // Index i holds the centre at clock StartTick + i.
     private readonly List<LogicalPoint> _centres = new();
     private readonly Dictionary<int, ChaosState> _pending = new();
+
+    // Every anchor in the order they took effect: from FromUs on, the clock reads StartTick at AnchorUs.
+    private readonly List<(long FromUs, long AnchorUs)> _anchors = new();
     private ChaosMotion _follower;
 
-    public DisplayedTarget(int id, int roundTickBase, int startTick, ChaosState state, long anchorUs)
+    public DisplayedTarget(int id, int roundTickBase, int startTick, ChaosState state, long shownUs)
     {
         Id = id;
         RoundTickBase = roundTickBase;
         StartTick = startTick;
-        AnchorUs = anchorUs;
+        ShownUs = shownUs;
+        _anchors.Add((long.MinValue, shownUs));
         EndClock = Rules.DurationTicks - roundTickBase;
         SteppedClock = startTick;
         _follower = ChaosMotion.Follower(Rules, state);
@@ -38,7 +43,10 @@ internal sealed class DisplayedTarget
     public int StartTick { get; }
 
     /// <summary>When the target is first shown: the spawn's receipt plus the render margin.</summary>
-    public long AnchorUs { get; }
+    public long ShownUs { get; }
+
+    /// <summary>The latest anchor, where the clock reads <see cref="StartTick"/>: <see cref="ShownUs"/> until the clock is moved.</summary>
+    public long AnchorUs => _anchors[^1].AnchorUs;
 
     /// <summary>E = 7200 − B, the clock at which round time reaches the end. Stepping stops at E − 1.</summary>
     public int EndClock { get; }
@@ -49,8 +57,31 @@ internal sealed class DisplayedTarget
     /// <summary>The centre at <see cref="SteppedClock"/>.</summary>
     public LogicalPoint Centre => _centres[^1];
 
-    /// <summary>The displayed clock at <paramref name="us"/>, which must not be before the anchor.</summary>
-    public int ClockAt(long us) => checked(StartTick + (int)TickMath.ToTick(us - AnchorUs, Rules.TickRate));
+    /// <summary>
+    /// The displayed clock at <paramref name="us"/>, which must not be before <see cref="ShownUs"/>, read on the anchor in
+    /// effect then: a click from before a jump keeps the clock the screen showed.
+    /// </summary>
+    public int ClockAt(long us) => checked(StartTick + (int)TickMath.ToTick(us - AnchorAt(us), Rules.TickRate));
+
+    /// <summary>
+    /// From <paramref name="fromUs"/> on, the clock reads <see cref="StartTick"/> at <paramref name="anchorUs"/>, so it jumps
+    /// forward. Returns the ticks it gained where the jump shows: at <paramref name="fromUs"/>, or at <see cref="ShownUs"/>
+    /// when that is later. An anchor no earlier than the current one changes nothing, so the clock never runs backwards.
+    /// </summary>
+    public int MoveClock(long fromUs, long anchorUs)
+    {
+        (long lastFromUs, long currentUs) = _anchors[^1];
+        if (anchorUs >= currentUs)
+        {
+            return 0;
+        }
+
+        long from = Math.Max(fromUs, lastFromUs);
+        long shownAt = Math.Max(from, ShownUs);
+        int before = ClockAt(shownAt);
+        _anchors.Add((from, anchorUs));
+        return ClockAt(shownAt) - before;
+    }
 
     /// <summary>Steps forward to <paramref name="clock"/>, but never past E − 1, applying each kept change at its tick.</summary>
     public void StepTo(int clock)
@@ -106,5 +137,18 @@ internal sealed class DisplayedTarget
         SteppedClock = targetTick;
         StepTo(stepped);
         return stepped - targetTick;
+    }
+
+    private long AnchorAt(long us)
+    {
+        for (int i = _anchors.Count - 1; i > 0; i--)
+        {
+            if (us >= _anchors[i].FromUs)
+            {
+                return _anchors[i].AnchorUs;
+            }
+        }
+
+        return _anchors[0].AnchorUs;
     }
 }

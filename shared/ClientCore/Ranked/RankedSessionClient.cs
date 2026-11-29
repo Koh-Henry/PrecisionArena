@@ -36,6 +36,7 @@ public sealed class RankedSessionClient : ISessionClient
     // A stop made before the server named the round, sent once its roundStarting arrives.
     private string? _stopPending;
     private long _marginUs;
+    private long _jitterUs;
     private long _now;
     private long _snapshotId;
     private int _tick;
@@ -46,6 +47,8 @@ public sealed class RankedSessionClient : ISessionClient
     private int _chargedTicks;
     private int _mismatches;
     private int _dropped;
+    private int _clockJumps;
+    private int _clockJumpTicks;
 
     // The target's latest hidden period, [from, until) in µs: from a provisional hit's callback or a decided hit's
     // receipt, until the receipt of the decision that overturns a provisional hit. Until is MaxValue while it lasts.
@@ -83,7 +86,7 @@ public sealed class RankedSessionClient : ISessionClient
     /// <summary>The server's id for the round; <see cref="NoRound"/> from <see cref="Start"/> until its roundStarting.</summary>
     public long RoundId { get; private set; } = NoRound;
 
-    public RankedDisplayStats Stats => new(_lateChanges, _lateChangeTicks, _chargedTicks, _mismatches, _dropped);
+    public RankedDisplayStats Stats => new(_lateChanges, _lateChangeTicks, _chargedTicks, _mismatches, _dropped, _clockJumps, _clockJumpTicks);
 
     private bool InProgress => Phase is SessionPhase.Preparing or SessionPhase.Countdown or SessionPhase.Running or SessionPhase.Finalizing;
 
@@ -117,8 +120,9 @@ public sealed class RankedSessionClient : ISessionClient
             return;
         }
 
-        // ceil(M × 1e6 / 120): the render margin is never shorter than M whole ticks.
-        _marginUs = ((welcome.Timing.RenderMarginTicks * TickMath.MicrosecondsPerSecond) + Rules.TickRate - 1) / Rules.TickRate;
+        // The render margin is never shorter than M whole ticks.
+        _marginUs = TicksToUs(welcome.Timing.RenderMarginTicks);
+        _jitterUs = TicksToUs(welcome.Timing.JitterTicks);
         RoundId = NoRound;
         _rulesHash = string.Empty;
         _target = null;
@@ -131,6 +135,8 @@ public sealed class RankedSessionClient : ISessionClient
         _chargedTicks = 0;
         _mismatches = 0;
         _dropped = 0;
+        _clockJumps = 0;
+        _clockJumpTicks = 0;
         _hiddenFromUs = _hiddenUntilUs = long.MaxValue;
         Phase = SessionPhase.Preparing;
         _connection.Post(new StartRoundMessage());
@@ -285,7 +291,8 @@ public sealed class RankedSessionClient : ISessionClient
                 Phase = SessionPhase.Running;
                 break;
             case TargetChangedMessage m when Live(m.RoundId) && _target is { } target && target.Id == m.TargetId:
-                if (receiptUs >= target.AnchorUs)
+                MoveClockIfBehind(target, m.TargetTick, receiptUs);
+                if (receiptUs >= target.ShownUs)
                 {
                     target.StepTo(target.ClockAt(receiptUs));
                 }
@@ -306,6 +313,25 @@ public sealed class RankedSessionClient : ISessionClient
                 break;
         }
     }
+
+    /// <summary>
+    /// The server sends a change when its own clock reaches the change's tick, so the game should get it about M ticks
+    /// before showing that tick. Got further ahead than M + J, the change shows that this target's clock started late
+    /// (its spawn was held up, by a lost packet say), and every shot at it would arrive that much older. The clock then
+    /// jumps forward to where the change puts it (spec "Target clocks"); the jump counts as round time lost.
+    /// </summary>
+    private void MoveClockIfBehind(DisplayedTarget target, int changeTick, long receiptUs)
+    {
+        long anchorUs = receiptUs + _marginUs - TicksToUs(changeTick - target.StartTick);
+        if (anchorUs < target.AnchorUs - _jitterUs)
+        {
+            _clockJumps++;
+            _clockJumpTicks += target.MoveClock(receiptUs, anchorUs);
+        }
+    }
+
+    /// <summary>ceil(ticks × 1e6 / 120): the shortest time that is <paramref name="ticks"/> whole ticks, for ticks of 0 or more.</summary>
+    private static long TicksToUs(long ticks) => ((ticks * TickMath.MicrosecondsPerSecond) + Rules.TickRate - 1) / Rules.TickRate;
 
     /// <summary>Raises the server's decision and reconciles the game's provisional view with it as of its receipt.</summary>
     private void OnDecided(ShotDecidedMessage m, long receiptUs)
@@ -402,7 +428,7 @@ public sealed class RankedSessionClient : ISessionClient
 
         // Judged as the screen was at the click: a later decision that showed the target again doesn't count.
         long at = r.CallbackTimestampUs;
-        if (_target is not { } target || at < target.AnchorUs || (at >= _hiddenFromUs && at < _hiddenUntilUs))
+        if (_target is not { } target || at < target.ShownUs || (at >= _hiddenFromUs && at < _hiddenUntilUs))
         {
             _dropped++;
             Reject(r, ShotReasons.NoTarget);
@@ -464,7 +490,7 @@ public sealed class RankedSessionClient : ISessionClient
     /// </summary>
     private void Step()
     {
-        if (Phase != SessionPhase.Running || _target is not { } target || _now < target.AnchorUs)
+        if (Phase != SessionPhase.Running || _target is not { } target || _now < target.ShownUs)
         {
             return;
         }
@@ -488,7 +514,7 @@ public sealed class RankedSessionClient : ISessionClient
     private void StageSnapshot()
     {
         VisibleTargetDto? shown = null;
-        if (Phase == SessionPhase.Running && _target is { } target && !Hidden && _now >= target.AnchorUs)
+        if (Phase == SessionPhase.Running && _target is { } target && !Hidden && _now >= target.ShownUs)
         {
             shown = new VisibleTargetDto
             {

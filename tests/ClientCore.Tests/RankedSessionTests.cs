@@ -44,6 +44,65 @@ public class RankedSessionTests
         Assert.Equal(d.ReferenceCentre(clock: 46), d.ShownCentre());
     }
 
+    [Fact]
+    public void A_change_that_arrives_far_ahead_of_its_tick_moves_the_target_clock_forward()
+    {
+        // The server sent the change at its clock 40, so the spawn reached the game 28 ticks later than this change did.
+        var d = RankedSessionDriver.InRound().WithShownTarget(0);
+        d.PumpAtClock(10);
+        d.Deliver(d.ChangedAt(tick: 40), atUs: d.UsAtClock(10));
+        d.PumpAtClock(10);
+        Assert.Equal(38, d.LastSnapshot.Tick);
+        Assert.Equal(d.ReferenceCentre(clock: 38), d.ShownCentre());
+        Assert.Equal((1, 28), (d.Session.Stats.ClockJumps, d.Session.Stats.ClockJumpTicks));
+
+        d.PumpAt(d.UsAtClock(10) + RankedSessionDriver.MarginUs);
+        Assert.Equal(40, d.LastSnapshot.Tick);
+        Assert.Equal(d.ReferenceCentre(clock: 40), d.ShownCentre());
+        Assert.Equal(0, d.Session.Stats.LateChanges);
+    }
+
+    [Theory]
+    [InlineData(36, 0, 0)]   // 4 ticks ahead is M + J: within the jitter allowance
+    [InlineData(35, 1, 3)]
+    public void The_target_clock_moves_only_when_a_change_is_more_than_the_jitter_allowance_ahead(int receiptClock, int jumps, int jumpTicks)
+    {
+        var d = RankedSessionDriver.InRound().WithShownTarget(0);
+        d.Deliver(d.ChangedAt(tick: 40), atUs: d.UsAtClock(receiptClock));
+        d.PumpAtClock(receiptClock);
+        Assert.Equal((jumps, jumpTicks), (d.Session.Stats.ClockJumps, d.Session.Stats.ClockJumpTicks));
+        Assert.Equal(receiptClock + jumpTicks, d.LastSnapshot.Tick);
+    }
+
+    [Fact]
+    public void A_click_before_the_clock_moved_is_sent_at_the_clock_it_was_fired_on()
+    {
+        var d = RankedSessionDriver.InRound().WithShownTarget(0);
+        d.PumpAtClock(9);
+        long receipt = d.UsAtClock(10);
+        d.Deliver(d.ChangedAt(tick: 40), atUs: receipt);
+        d.Shoot(receipt - 1, FarX, FarY);
+        d.Shoot(receipt, FarX, FarY);
+        d.PumpAt(receipt + 1_000);
+        Assert.Equal(new[] { 9, 38 }, d.SentSoFar().OfType<ShotMessage>().Select(s => s.TargetTick));
+    }
+
+    [Fact]
+    public void A_change_received_with_its_spawn_starts_the_target_at_that_change()
+    {
+        // Held up behind a lost packet, the spawn arrived together with a change the server sent at its clock 40.
+        var d = RankedSessionDriver.InRound();
+        d.Deliver(d.Spawned(targetId: 0, roundTick: 0, startTick: 0), RankedSessionDriver.SpawnUs);
+        d.Deliver(d.ChangedAt(tick: 40), RankedSessionDriver.SpawnUs);
+        d.PumpAt(RankedSessionDriver.SpawnUs);
+        Assert.Empty(d.LastSnapshot.Targets);
+
+        d.PumpAt(d.AnchorUs);
+        Assert.Equal(40, d.LastSnapshot.Tick);
+        Assert.Equal(d.ReferenceCentre(clock: 40), d.ShownCentre());
+        Assert.Equal((1, 40), (d.Session.Stats.ClockJumps, d.Session.Stats.ClockJumpTicks));
+    }
+
     [Theory]
     [InlineData("static_click_v1", 1)]
     [InlineData("chaos_click_v1", 2)]
@@ -111,7 +170,8 @@ public class RankedSessionTests
     {
         var d = RankedSessionDriver.InRound().WithShownTarget(0);
         Assert.NotEqual(d.UnchangedCentre(40), d.ReferenceCentre(40));
-        d.Deliver(d.ChangedAt(tick: 40), atUs: d.UsAtClock(30));
+        // M + J = 4 ticks ahead: the earliest a change can arrive without showing that the target clock started late.
+        d.Deliver(d.ChangedAt(tick: 40), atUs: d.UsAtClock(36));
         d.PumpAtClock(39);
         Assert.Equal(d.ReferenceCentre(clock: 39), d.ShownCentre());
         d.PumpAtClock(40);
