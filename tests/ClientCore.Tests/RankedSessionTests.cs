@@ -417,6 +417,22 @@ public class RankedSessionTests
     }
 
     [Fact]
+    public void A_round_with_another_rules_hash_is_aborted_and_stopped()
+    {
+        var d = RankedSessionDriver.SignedIn();
+        d.Session.Start(RankedSessionDriver.Request());
+        d.PumpAt(0);
+
+        d.Deliver(d.Starting() with { RulesHash = "not-the-chaos-click-v1-hash" }, atUs: 5_000);
+        d.PumpAt(5_000);
+
+        Assert.Equal(SessionErrorCodes.RulesMismatch, Assert.Single(d.Log.Errors).Code);
+        Assert.Equal(SessionPhase.Aborted, d.Session.Phase);
+        var stop = Assert.Single(d.SentSoFar().OfType<StopRoundMessage>());
+        Assert.Equal((RankedSessionDriver.RoundId, "restart"), (stop.RoundId, stop.Reason));
+    }
+
+    [Fact]
     public void Stop_while_preparing_stops_the_round_once_the_server_names_it()
     {
         var d = RankedSessionDriver.SignedIn();

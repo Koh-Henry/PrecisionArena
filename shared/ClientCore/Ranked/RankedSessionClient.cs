@@ -16,6 +16,7 @@ public sealed class RankedSessionClient : ISessionClient
     public const long NoRound = -1;
 
     private static readonly Ruleset Rules = Ruleset.ChaosClickV1;
+    private static readonly string ExpectedRulesHash = RulesetHash.Compute(Rules);
 
     // A Failed handler that throws is not reported through Failed again, which could loop.
     private static readonly Action<Exception> IgnoreFault = _ => { };
@@ -254,6 +255,14 @@ public sealed class RankedSessionClient : ISessionClient
             case RoundStartingMessage m when Phase == SessionPhase.Preparing:
                 RoundId = m.RoundId;
                 _rulesHash = m.RulesHash;
+                if (m.RulesHash != ExpectedRulesHash)
+                {
+                    // The server's round would not play by the rules this game shows, so end it rather than run it on.
+                    _connection.Post(new StopRoundMessage { RoundId = m.RoundId, Reason = "restart" });
+                    Abort(SessionErrorCodes.RulesMismatch, "The server's round uses different rules than this game.");
+                    break;
+                }
+
                 Phase = SessionPhase.Countdown;
                 break;
             case RoundStartingMessage m when _stopPending is { } reason:
