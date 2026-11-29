@@ -62,6 +62,11 @@ public sealed class RoundScheduler : IHostedService
     private void Run()
     {
         bool raised = WindowsTimerResolution.TryRaise();
+        if (!raised && OperatingSystem.IsWindows())
+        {
+            _logger.LogWarning("Raising the Windows timer resolution failed, so target changes may be sent up to ~16 ms late");
+        }
+
         try
         {
             while (!_stopping)
