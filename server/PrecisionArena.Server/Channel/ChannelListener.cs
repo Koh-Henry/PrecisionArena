@@ -45,6 +45,9 @@ public static class ChannelCloseReasons
 
     /// <summary>The listener was disposed.</summary>
     public const string Stopped = "stopped";
+
+    /// <summary>A new handshake from the same address and port passed the cookie exchange, so it takes the endpoint over.</summary>
+    public const string Replaced = "replaced";
 }
 
 /// <summary>
@@ -54,6 +57,11 @@ public static class ChannelCloseReasons
 public sealed class ChannelListener : IDisposable
 {
     private const int PollMicroseconds = 100_000;
+
+    // DTLS 1.2: a record header is type (1), version (2), epoch (2), sequence (6) and length (2); a handshake header is
+    // msg_type (1), length (3), message_seq (2), fragment_offset (3) and fragment_length (3).
+    private const int RecordHeaderBytes = 13;
+    private const int HandshakeHeaderBytes = 12;
 
     // Room for bursts from every session while the receive thread catches up; the OS may cap it lower.
     private const int ReceiveBufferBytes = 1 << 20;
@@ -245,6 +253,20 @@ public sealed class ChannelListener : IDisposable
 
         if (known is not null)
         {
+            // A ClientHello at an established session's endpoint may be that address and port reconnecting (RFC 6347
+            // §4.2.8): the OS reusing a port, or a NAT keeping its mapping. It goes through the cookie exchange like any
+            // new hello, and replacing a session adds none, so the session limits don't apply. A session still
+            // handshaking keeps its hellos: BouncyCastle handles retransmitted ones itself.
+            if (known.IsEstablished && length <= ChannelLimits.UdpPayloadLimit && IsClientHello(buffer.AsSpan(0, length)))
+            {
+                if (Verify(socket, remote, buffer, length) is { } reconnection)
+                {
+                    Begin(socket, remote, reconnection, replacing: known);
+                }
+
+                return;
+            }
+
             known.OnArrival(buffer.AsSpan(0, length), arrivalUs);
             return;
         }
@@ -255,26 +277,34 @@ public sealed class ChannelListener : IDisposable
             return;
         }
 
-        // Either a HelloVerifyRequest goes back and nothing is kept, or the cookie checks out and a session begins.
-        DtlsRequest? request;
+        if (Verify(socket, remote, buffer, length) is { } request)
+        {
+            Begin(socket, remote, request, replacing: null);
+        }
+    }
+
+    /// <summary>
+    /// The cookie exchange: either a HelloVerifyRequest goes back and nothing is kept (null), or the cookie checks out,
+    /// which proves the sender receives at that address and port.
+    /// </summary>
+    private DtlsRequest? Verify(Socket socket, IPEndPoint remote, byte[] buffer, int length)
+    {
         try
         {
-            request = _verifier.VerifyRequest(ClientId(remote), buffer, 0, length, new EndpointSender(socket, remote));
+            return _verifier.VerifyRequest(ClientId(remote), buffer, 0, length, new EndpointSender(socket, remote));
         }
         catch (Exception e)
         {
             // The verifier lets some malformed hellos escape as exceptions other than IOException (a reserved
             // version, say). It's still only a bad datagram, and logging it louder would let anyone flood the log.
             _logger.LogDebug(e, "Dropped a malformed round channel datagram from {Remote}", remote);
-            return;
+            return null;
         }
+    }
 
-        if (request is null)
-        {
-            return;
-        }
-
-        // Only this thread adds sessions, so the limits checked above still hold.
+    /// <summary>Starts a session from a verified request. Only this thread adds sessions, so limits checked earlier still hold.</summary>
+    private void Begin(Socket socket, IPEndPoint remote, DtlsRequest request, ChannelSession? replacing)
+    {
         var session = new ChannelSession(this, _credentials, _sink, _logger, socket, remote, request, _options.MaxDatagramsPerSecond);
         lock (_gate)
         {
@@ -283,12 +313,27 @@ public sealed class ChannelListener : IDisposable
                 return;
             }
 
-            _sessions.Add(remote, session);
+            _sessions[remote] = session;
             _running.Add(session);
+        }
+
+        if (replacing is not null)
+        {
+            // Only now that the map points at the new session: the old one's removal then can't evict it.
+            _logger.LogInformation("Round channel session {Remote} was replaced by a new handshake from the same endpoint", remote);
+            replacing.Replace();
         }
 
         session.Start();
     }
+
+    /// <summary>A record of type handshake in epoch 0 carrying a ClientHello. The headers' bounds are checked before reading.</summary>
+    private static bool IsClientHello(ReadOnlySpan<byte> datagram) =>
+        datagram.Length >= RecordHeaderBytes + HandshakeHeaderBytes
+        && datagram[0] == ContentType.handshake
+        && datagram[3] == 0
+        && datagram[4] == 0
+        && datagram[RecordHeaderBytes] == HandshakeType.client_hello;
 
     private int CountFromLocked(IPAddress address)
     {

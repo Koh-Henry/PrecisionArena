@@ -36,6 +36,7 @@ public sealed class ChannelSession
     private bool _arrivalsFull;
 
     private DtlsTransport? _dtls;
+    private volatile bool _established;
     private volatile string? _closeReason;
 
     internal ChannelSession(
@@ -104,6 +105,20 @@ public sealed class ChannelSession
     public void Close(string reason)
     {
         ArgumentNullException.ThrowIfNull(reason);
+        Close(reason, abort: false);
+    }
+
+    /// <summary>True once the handshake has finished and the session is open.</summary>
+    internal bool IsEstablished => _established;
+
+    /// <summary>
+    /// Closes the session as <see cref="ChannelCloseReasons.Replaced"/>. The endpoint now belongs to a new handshake, so no
+    /// DTLS close goes to it: the transport is stopped at once and the session's thread ends without sending.
+    /// </summary>
+    internal void Replace() => Close(ChannelCloseReasons.Replaced, abort: true);
+
+    private void Close(string reason, bool abort)
+    {
         bool handshaking;
         lock (_gate)
         {
@@ -117,9 +132,9 @@ public sealed class ChannelSession
         }
 
         _listener.Remove(this);
-        if (handshaking)
+        if (handshaking || abort)
         {
-            // No DTLS close to send yet: failing the transport ends the handshake at once.
+            // Failing the transport ends a handshake at once, and drops anything an established session would send.
             _transport.Abort();
         }
     }
@@ -175,6 +190,7 @@ public sealed class ChannelSession
                 if (established)
                 {
                     EstablishedUs = ServerClock.NowUs;
+                    _established = true;
                 }
             }
 

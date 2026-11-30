@@ -10,6 +10,7 @@ using System.Security.Cryptography.X509Certificates;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Logging.Abstractions;
+using Org.BouncyCastle.Tls;
 using PrecisionArena.ClientCore;
 using PrecisionArena.ClientCore.Channel;
 using PrecisionArena.Ranked.TestSupport;
@@ -267,6 +268,104 @@ public sealed class ChannelListenerTests : IDisposable
 
         await _sink.WaitForAsync(() => _listener.SessionCount == 0, Patience);
         Assert.Empty(_sink.Established);
+    }
+
+    /// <summary>A game socket on a port the test picks (0 for any), connected to the listener.</summary>
+    private Socket GameSocket(int localPort)
+    {
+        var socket = new Socket(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp);
+        socket.Bind(new IPEndPoint(IPAddress.Loopback, localPort));
+        socket.Connect(new IPEndPoint(IPAddress.Loopback, _listener.Port));
+        return socket;
+    }
+
+    private Task<DtlsTransport> HandshakeFrom(Socket socket) =>
+        Task.Run(() => ChannelDtlsClient.Connect(new SocketDatagramTransport(socket), Pin));
+
+    private static byte[] ReceiveRecord(DtlsTransport transport)
+    {
+        var buffer = new byte[2048];
+        var clock = Stopwatch.StartNew();
+        while (clock.Elapsed < Patience)
+        {
+            var length = transport.Receive(buffer, 0, buffer.Length, 100);
+            if (length >= 0)
+            {
+                return buffer.AsSpan(0, length).ToArray();
+            }
+        }
+
+        throw new TimeoutException("No record arrived.");
+    }
+
+    /// <summary>One datagram each way on <paramref name="session"/>, whose game end is <paramref name="game"/>.</summary>
+    private async Task AssertCarriesDataAsync(ChannelSession session, DtlsTransport game)
+    {
+        var before = _sink.Datagrams.Count;
+        var up = RandomBytes(50);
+        game.Send(up, 0, up.Length);
+        await _sink.WaitForAsync(() => _sink.Datagrams.Count == before + 1, Patience);
+        var (from, datagram, _) = _sink.Datagrams[before];
+        Assert.Same(session, from);
+        Assert.Equal(up, datagram);
+
+        var down = RandomBytes(50);
+        session.Send(down);
+        Assert.Equal(down, ReceiveRecord(game));
+    }
+
+    [Fact]
+    public async Task A_new_handshake_from_an_endpoint_with_an_open_session_replaces_it()
+    {
+        // The first game handshakes, then vanishes without a DTLS close, so its session stays open.
+        int port;
+        using (var first = GameSocket(0))
+        {
+            port = ((IPEndPoint)first.LocalEndPoint!).Port;
+            await HandshakeFrom(first).WaitAsync(Patience);
+            await _sink.WaitForAsync(() => _sink.Established.Count == 1, Patience);
+        }
+
+        var stale = _sink.Established[0];
+
+        // A new game on the same address and port, as after a port reuse or a NAT keeping its mapping.
+        using var second = GameSocket(port);
+        var game = await HandshakeFrom(second).WaitAsync(TimeSpan.FromSeconds(2));
+
+        await _sink.WaitForAsync(() => _sink.Established.Count == 2 && _sink.Closed.Count == 1, Patience);
+        var (closed, reason) = Assert.Single(_sink.Closed);
+        Assert.Same(stale, closed);
+        Assert.Equal(ChannelCloseReasons.Replaced, reason);
+        var fresh = _sink.Established[1];
+        Assert.Equal(stale.Remote, fresh.Remote);
+        Assert.Equal(1, _listener.SessionCount);
+        await AssertCarriesDataAsync(fresh, game);
+    }
+
+    [Fact]
+    public async Task A_hello_without_a_cookie_at_an_established_endpoint_leaves_its_session_open()
+    {
+        using var socket = GameSocket(0);
+        var game = await HandshakeFrom(socket).WaitAsync(Patience);
+        await _sink.WaitForAsync(() => _sink.Established.Count == 1, Patience);
+        var session = _sink.Established[0];
+
+        // A ClientHello from the session's own endpoint, sent raw past DTLS, as a spoofer would send it.
+        socket.Send(await CaptureClientHelloAsync());
+
+        // It is answered like any unverified hello: one HelloVerifyRequest, read here before DTLS sees it.
+        var reply = new byte[2048];
+        Assert.True(socket.Poll(TimeSpan.FromSeconds(1), SelectMode.SelectRead), "The hello got no reply.");
+        var length = socket.Receive(reply);
+        Assert.True(length > 13, $"The {length}-byte reply has no handshake header.");
+        Assert.Equal(ContentType.handshake, reply[0]);
+        Assert.Equal(HandshakeType.hello_verify_request, reply[13]);
+
+        await Task.Delay(200);
+        Assert.Empty(_sink.Closed);
+        Assert.Single(_sink.Established);
+        Assert.Equal(1, _listener.SessionCount);
+        await AssertCarriesDataAsync(session, game);
     }
 
     /// <summary>
