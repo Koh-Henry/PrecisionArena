@@ -27,7 +27,9 @@ public sealed class ChannelCredentials
 
         using var key = certificate.GetECDsaPrivateKey()
             ?? throw new ArgumentException("The channel needs an ECDSA P-256 key, and the certificate has none.", nameof(certificate));
-        if (!key.ExportParameters(false).Curve.Oid.FriendlyName!.Equals("nistP256", StringComparison.OrdinalIgnoreCase))
+        // Compare the curve's OID value: the friendly name differs by platform (nistP256 on Windows, ECDSA_P256 on Linux).
+        var curveOid = key.ExportParameters(false).Curve.Oid?.Value;
+        if (curveOid != ECCurve.NamedCurves.nistP256.Oid.Value)
         {
             throw new ArgumentException("The channel needs an ECDSA P-256 key.", nameof(certificate));
         }

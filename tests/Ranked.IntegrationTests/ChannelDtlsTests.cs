@@ -189,12 +189,17 @@ public class ChannelDtlsTests
         Assert.Equal(Count, (await clientSeen).Count);
     }
 
-    [Fact]
-    public void Credentials_refuse_a_key_that_is_not_ecdsa_p256()
+    [Theory]
+    [InlineData("rsa2048")]
+    [InlineData("p384")]
+    public void Credentials_refuse_a_key_that_is_not_ecdsa_p256(string kind)
     {
-        using var rsa = RSA.Create(2048);
-        var request = new X509CertRequest("CN=localhost", rsa, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
         var now = DateTimeOffset.UtcNow;
+        using RSA? rsa = kind == "rsa2048" ? RSA.Create(2048) : null;
+        using ECDsa? ecdsa = kind == "p384" ? ECDsa.Create(ECCurve.NamedCurves.nistP384) : null;
+        var request = rsa is not null
+            ? new X509CertRequest("CN=localhost", rsa, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1)
+            : new X509CertRequest("CN=localhost", ecdsa!, HashAlgorithmName.SHA256);
         using var certificate = request.CreateSelfSigned(now.AddHours(-1), now.AddDays(1));
 
         var error = Assert.Throws<ArgumentException>(() => ChannelCredentials.FromCertificate(certificate));
