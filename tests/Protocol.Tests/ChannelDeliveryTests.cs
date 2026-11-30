@@ -129,7 +129,7 @@ public sealed class ChannelDeliveryTests
     }
 
     [Fact]
-    public void A_duplicate_makes_the_receiver_acknowledge_again()
+    public void A_duplicate_makes_the_receiver_acknowledge_again_after_a_resend_interval()
     {
         var receiver = new ChannelDelivery();
         var datagram = Frame(0, (0, 1));
@@ -137,9 +137,30 @@ public sealed class ChannelDeliveryTests
         receiver.Poll(200);
         Assert.Null(receiver.Poll(300));
         receiver.Receive(datagram, 400);
-        var again = receiver.Poll(500);
+        var due = 200 + ChannelLimits.ResendIntervalUs;
+        Assert.Equal(due, receiver.NextPollUs);
+        Assert.Null(receiver.Poll(due - 1));
+        var again = receiver.Poll(due);
         Assert.NotNull(again);
         Assert.Equal(1u, ChannelFrame.Decode(again).Acknowledged);
+        Assert.Equal(long.MaxValue, receiver.NextPollUs);
+    }
+
+    [Theory]
+    [InlineData(25, 50), InlineData(16, 16)]
+    public void Two_busy_ends_stay_under_the_flood_limit(int aEveryMs, int bEveryMs)
+    {
+        var link = new LossyLink(30_000);
+        link.Run(10_000_000, now =>
+        {
+            if (now % (aEveryMs * 1000L) == 0)
+                link.A.TryEnqueue(Msg((int)(now / 1000)), out _);
+            if (now % (bEveryMs * 1000L) == 0)
+                link.B.TryEnqueue(Msg((int)(now / 1000)), out _);
+        });
+        foreach (var sent in new[] { link.SentAToBAt, link.SentBToAAt })
+            for (var second = 1; second < 10; second++)
+                Assert.True(sent.Count(t => t >= second * 1_000_000L && t < (second + 1) * 1_000_000L) < 150, $"second {second}");
     }
 
     [Fact]

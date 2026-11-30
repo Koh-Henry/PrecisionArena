@@ -27,6 +27,7 @@ public sealed class ChannelDelivery
     private readonly SortedDictionary<uint, (byte[] Payload, long ArrivalUs)> _held = [];
     private uint _carriedUpTo;
     private bool _acknowledgementOwed;
+    private bool _acknowledgementUrgent;
     private long _lastSendUs;
 
     /// <summary>Messages enqueued so far; the next sequence number.</summary>
@@ -51,9 +52,10 @@ public sealed class ChannelDelivery
     {
         get
         {
-            if (_acknowledgementOwed || HasUncarried())
+            if (_acknowledgementUrgent || HasUncarried())
                 return long.MinValue;
-            return _unacknowledged.Count > 0 ? _lastSendUs + ChannelLimits.ResendIntervalUs : long.MaxValue;
+            // A duplicate-only acknowledgement waits a resend interval, so two busy ends cannot bounce datagrams.
+            return _unacknowledged.Count > 0 || _acknowledgementOwed ? _lastSendUs + ChannelLimits.ResendIntervalUs : long.MaxValue;
         }
     }
 
@@ -100,6 +102,7 @@ public sealed class ChannelDelivery
             {
                 _held.Add(message.Sequence, (message.Payload, arrivalUs));
                 _acknowledgementOwed = true;
+                _acknowledgementUrgent = true;
             }
         }
 
@@ -114,16 +117,15 @@ public sealed class ChannelDelivery
 
     public byte[]? Poll(long nowUs)
     {
-        var batch = NextBatch();
-        var carriesNew = batch.Count > 0 && batch[^1].Sequence >= _carriedUpTo;
-        var resendDue = _unacknowledged.Count > 0 && nowUs - _lastSendUs >= ChannelLimits.ResendIntervalUs;
-        if (!carriesNew && !_acknowledgementOwed && !resendDue)
+        if (nowUs < NextPollUs)
             return null;
+        var batch = NextBatch();
 
         var datagram = ChannelFrame.Encode(Received, batch);
         if (batch.Count > 0 && batch[^1].Sequence + 1 > _carriedUpTo)
             _carriedUpTo = batch[^1].Sequence + 1;
         _acknowledgementOwed = false;
+        _acknowledgementUrgent = false;
         _lastSendUs = nowUs;
         return datagram;
     }

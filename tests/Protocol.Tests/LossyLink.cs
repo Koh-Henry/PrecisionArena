@@ -27,7 +27,10 @@ internal sealed class LossyLink
     public List<ChannelDelivered> DeliveredToA { get; } = [];
     public List<ChannelDelivered> DeliveredToB { get; } = [];
 
-    public void Run(long untilUs)
+    public List<long> SentAToBAt { get; } = [];
+    public List<long> SentBToAAt { get; } = [];
+
+    public void Run(long untilUs, Action<long>? onStep = null)
     {
         for (; NowUs <= untilUs; NowUs += 1000)
         {
@@ -40,10 +43,17 @@ internal sealed class LossyLink
                     throw new InvalidOperationException(receipt.Error);
                 (due.ToB ? DeliveredToB : DeliveredToA).AddRange(receipt.Delivered);
             }
-            if (A.Poll(NowUs) is { } fromA && !_dropAToB(_sentAToB++))
+            onStep?.Invoke(NowUs);
+            if (A.Poll(NowUs) is { } fromA && Record(SentAToBAt) && !_dropAToB(_sentAToB++))
                 _inFlight.Add((NowUs + _delayUs, true, fromA));
-            if (B.Poll(NowUs) is { } fromB && !_dropBToA(_sentBToA++))
+            if (B.Poll(NowUs) is { } fromB && Record(SentBToAAt) && !_dropBToA(_sentBToA++))
                 _inFlight.Add((NowUs + _delayUs, false, fromB));
         }
+    }
+
+    private bool Record(List<long> log)
+    {
+        log.Add(NowUs);
+        return true;
     }
 }
