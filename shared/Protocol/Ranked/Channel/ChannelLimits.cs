@@ -24,6 +24,9 @@ public static class ChannelLimits
     public const int HandshakeTimeoutMs = 5000;
     public const int HandshakeResendMs = 250;
 
+    /// <summary>How long a handshake datagram that arrived ahead of its predecessor waits for it before the gap counts as lost.</summary>
+    public const int HandshakeReorderHoldMs = 30;
+
     /// <summary>How long after <c>bind</c> the connection may still switch to the channel.</summary>
     public const int SwitchWindowMs = 10_000;
 
