@@ -9,6 +9,12 @@ public static class ChannelLimits
     /// <summary>Largest single message.</summary>
     public const int MaxMessageBytes = 1100;
 
+    /// <summary>
+    /// A non-closing <c>error</c> sent on the round channel carries at most this many characters; the server
+    /// truncates to it. Closing errors stay on WSS, where the validator allows 256.
+    /// </summary>
+    public const int MaxChannelErrorMessageLength = 128;
+
     /// <summary>How long an unacknowledged message waits before it is sent again: two ticks.</summary>
     public const long ResendIntervalUs = 16_667;
 

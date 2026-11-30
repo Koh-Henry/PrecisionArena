@@ -124,17 +124,25 @@ public sealed class RankedCodecHostileBytesTests
             new RoundStartingMessage { RoundId = long.MaxValue, CountdownMs = 10000, RulesHash = RankedSamples.Hash64 },
             new TargetSpawnedMessage { RoundId = long.MaxValue, TargetId = int.MaxValue, RoundTick = 7199, StartTick = 240, State = max },
             new TargetChangedMessage { RoundId = long.MaxValue, TargetId = int.MaxValue, TargetTick = 7199, State = max },
-            new ShotDecidedMessage { RoundId = long.MaxValue, Sequence = int.MaxValue, Status = RankedShotStatuses.Rejected, Reason = new string('r', PayloadLimits.MaxStringLength), TargetId = int.MaxValue, Hits = int.MaxValue, Misses = int.MaxValue },
-            new RoundEndedMessage { RoundId = long.MaxValue, Terminal = RankedTerminals.Aborted, AbortReason = new string('r', PayloadLimits.MaxStringLength), Score = int.MaxValue, Hits = int.MaxValue, Misses = int.MaxValue, Expired = int.MaxValue, Rejected = int.MaxValue, AccuracyBasisPoints = 10000, MedianAcquisitionTicks = int.MaxValue, MeanAcquisitionTicksX1000 = long.MaxValue, NewBest = true, Rank = int.MaxValue },
+            new ShotDecidedMessage { RoundId = long.MaxValue, Sequence = int.MaxValue, Status = RankedShotStatuses.Rejected, Reason = new string('<', PayloadLimits.MaxStringLength), TargetId = int.MaxValue, Hits = int.MaxValue, Misses = int.MaxValue },
+            new RoundEndedMessage { RoundId = long.MaxValue, Terminal = RankedTerminals.Aborted, AbortReason = new string('<', PayloadLimits.MaxStringLength), Score = int.MaxValue, Hits = int.MaxValue, Misses = int.MaxValue, Expired = int.MaxValue, Rejected = int.MaxValue, AccuracyBasisPoints = 10000, MedianAcquisitionTicks = int.MaxValue, MeanAcquisitionTicksX1000 = long.MaxValue, NewBest = true, Rank = int.MaxValue },
             new PingMessage { PingId = long.MaxValue, RttMs = 60000 },
             new BoundMessage(),
-            new ServerErrorMessage { Code = RankedErrorCodes.ProtocolViolation, Message = new string('m', PayloadLimits.MaxMessageLength) },
+            new ServerErrorMessage { Code = RankedErrorCodes.ProtocolViolation, Message = new string('<', ChannelLimits.MaxChannelErrorMessageLength) },
         };
         foreach (var m in messages)
         {
             Assert.Null(RankedPayloadLimits.Validate(m));
             Assert.InRange(RankedCodec.Encode(m).Length, 1, ChannelLimits.MaxMessageBytes);
         }
+    }
+
+    [Fact]
+    public void A_full_length_error_message_of_escaped_characters_would_not_fit_in_one_channel_message()
+    {
+        var m = new ServerErrorMessage { Code = RankedErrorCodes.ProtocolViolation, Message = new string('<', PayloadLimits.MaxMessageLength) };
+        Assert.Null(RankedPayloadLimits.Validate(m));
+        Assert.True(RankedCodec.Encode(m).Length > ChannelLimits.MaxMessageBytes);
     }
 
     [Fact]
