@@ -268,4 +268,190 @@ public sealed class ChannelListenerTests : IDisposable
         await _sink.WaitForAsync(() => _listener.SessionCount == 0, Patience);
         Assert.Empty(_sink.Established);
     }
+
+    /// <summary>
+    /// A UDP relay between one link and the listener. It drops the server's first <c>dropFinalFlights</c> final flights,
+    /// so the game retransmits its own and the established server resends from its receive thread. Until
+    /// <see cref="PassApplicationData"/>, it also drops the server's application records, which the game can't read
+    /// before its handshake ends. Any server datagram carrying <c>marker</c> in the clear is counted as a leak and dropped.
+    /// </summary>
+    private sealed class Relay : IDisposable
+    {
+        private const byte ChangeCipherSpec = 20;
+        private const byte ApplicationData = 23;
+
+        private readonly Socket _gameSide = new(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp);
+        private readonly Socket _serverSide = new(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp);
+        private readonly byte[] _marker;
+        private readonly int _dropFinalFlights;
+        private readonly Thread _up;
+        private readonly Thread _down;
+        private volatile EndPoint? _game;
+        private volatile bool _passApplicationData;
+        private volatile bool _stopping;
+        private int _finalFlights;
+        private int _leaks;
+
+        public Relay(int serverPort, byte[] marker, int dropFinalFlights)
+        {
+            _marker = marker;
+            _dropFinalFlights = dropFinalFlights;
+            foreach (var socket in new[] { _gameSide, _serverSide })
+            {
+                if (OperatingSystem.IsWindows())
+                {
+                    socket.IOControl(unchecked((int)0x9800000C), new byte[4], null);
+                }
+
+                socket.ReceiveBufferSize = 4 << 20;
+                socket.Bind(new IPEndPoint(IPAddress.Loopback, 0));
+            }
+
+            _serverSide.Connect(new IPEndPoint(IPAddress.Loopback, serverPort));
+            _up = new Thread(() => Pump(_gameSide, Up)) { IsBackground = true, Name = "Relay up" };
+            _down = new Thread(() => Pump(_serverSide, Down)) { IsBackground = true, Name = "Relay down" };
+            _up.Start();
+            _down.Start();
+        }
+
+        public int Port => ((IPEndPoint)_gameSide.LocalEndPoint!).Port;
+
+        /// <summary>Server datagrams that began with a ChangeCipherSpec: the final flight, sent or resent.</summary>
+        public int FinalFlights => Volatile.Read(ref _finalFlights);
+
+        public int Leaks => Volatile.Read(ref _leaks);
+
+        public void PassApplicationData() => _passApplicationData = true;
+
+        public void Dispose()
+        {
+            _stopping = true;
+            _up.Join();
+            _down.Join();
+            _gameSide.Dispose();
+            _serverSide.Dispose();
+        }
+
+        private void Pump(Socket from, Action<byte[], EndPoint> forward)
+        {
+            var buffer = new byte[ushort.MaxValue];
+            while (!_stopping)
+            {
+                try
+                {
+                    if (!from.Poll(100_000, SelectMode.SelectRead))
+                    {
+                        continue;
+                    }
+
+                    EndPoint sender = new IPEndPoint(IPAddress.Any, 0);
+                    var length = from.ReceiveFrom(buffer, ref sender);
+                    forward(buffer.AsSpan(0, length).ToArray(), sender);
+                }
+                catch (SocketException)
+                {
+                    // A reset for a link that has gone, or a send that failed: the relay is as lossy as UDP.
+                }
+            }
+        }
+
+        private void Up(byte[] datagram, EndPoint sender)
+        {
+            _game = sender;
+            _serverSide.Send(datagram);
+        }
+
+        private void Down(byte[] datagram, EndPoint sender)
+        {
+            if (datagram.AsSpan().IndexOf(_marker) >= 0)
+            {
+                Interlocked.Increment(ref _leaks);
+                return;
+            }
+
+            if (datagram[0] == ChangeCipherSpec && Interlocked.Increment(ref _finalFlights) <= _dropFinalFlights)
+            {
+                return;
+            }
+
+            if ((datagram[0] == ApplicationData && !_passApplicationData) || _game is not { } game)
+            {
+                return;
+            }
+
+            _gameSide.SendTo(datagram, game);
+        }
+    }
+
+    private static byte[] MarkedRecord(byte[] marker, int index)
+    {
+        var record = new byte[marker.Length + sizeof(int)];
+        marker.CopyTo(record, 0);
+        BitConverter.TryWriteBytes(record.AsSpan(marker.Length), index);
+        return record;
+    }
+
+    [Fact]
+    public async Task Records_sent_while_the_server_resends_its_final_flight_go_out_encrypted_and_arrive()
+    {
+        const int DroppedFinalFlights = 3;
+        // Paced under the flood limit: game records count toward it, and Sleep(5) is 5 ms once the timer resolution is raised.
+        const int Count = 100;
+        const int PaceMs = 5;
+        var marker = "¥ plaintext marker ¥"u8.ToArray();
+        using var relay = new Relay(_listener.Port, marker, DroppedFinalFlights);
+        using var cancellation = new CancellationTokenSource(Patience);
+        var connecting = ChannelLink.ConnectAsync("127.0.0.1", relay.Port, Pin, _clock, cancellation.Token);
+
+        // The server is established once it has sent its final flight. While the game keeps retransmitting because
+        // that flight is dropped, the server's receive thread resends it, and another thread sends records throughout.
+        await _sink.WaitForAsync(() => _sink.Established.Count == 1, Patience);
+        var session = _sink.Established[0];
+        var sendingDuringResends = true;
+        var sender = Task.Run(() =>
+        {
+            for (var i = 0; Volatile.Read(ref sendingDuringResends); i++)
+            {
+                session.Send(MarkedRecord(marker, -1 - i));
+            }
+        });
+
+        var link = await connecting;
+        _links.Add(link);
+        Volatile.Write(ref sendingDuringResends, false);
+        await sender.WaitAsync(Patience);
+
+        Assert.True(relay.FinalFlights > DroppedFinalFlights, $"The server sent its final flight {relay.FinalFlights} times.");
+        Assert.Equal(0, relay.Leaks);
+
+        relay.PassApplicationData();
+        var received = new Received();
+        received.Start(link);
+        var down = Task.Run(() =>
+        {
+            for (var i = 0; i < Count; i++)
+            {
+                session.Send(MarkedRecord(marker, i));
+                Thread.Sleep(PaceMs);
+            }
+        });
+        var up = Task.Run(() =>
+        {
+            for (var i = 0; i < Count; i++)
+            {
+                link.Send(MarkedRecord(marker, i));
+                Thread.Sleep(PaceMs);
+            }
+        });
+        await Task.WhenAll(down, up).WaitAsync(Patience);
+
+        await _sink.WaitForAsync(() => _sink.Datagrams.Count == Count, Patience);
+        await _sink.WaitForAsync(() => received.Datagrams.Count == Count, Patience);
+        int Index(byte[] record) => BitConverter.ToInt32(record, marker.Length);
+        Assert.Equal(Enumerable.Range(0, Count), _sink.Datagrams.Select(d => Index(d.Datagram)).Order());
+        Assert.Equal(Enumerable.Range(0, Count), received.Datagrams.Select(d => Index(d.Datagram)).Order());
+        Assert.Equal(0, relay.Leaks);
+        Assert.Empty(_sink.Closed);
+        Assert.Empty(received.Closed);
+    }
 }

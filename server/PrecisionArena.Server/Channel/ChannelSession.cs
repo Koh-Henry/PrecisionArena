@@ -12,11 +12,13 @@ namespace PrecisionArena.Server;
 
 /// <summary>
 /// One game's DTLS session on the round channel, keyed by its address and port. Its thread runs the handshake, then
-/// receives; sends come from callers under the session's lock.
+/// receives; sends come from callers. After the handshake, sends and DTLS receives both run under the session's lock,
+/// so BouncyCastle only ever sees one thread at a time.
 /// </summary>
 public sealed class ChannelSession
 {
     private const int ReceiveWaitMs = 100;
+    private const int LockedReceiveWaitMs = 1;
     private const long FloodWindowUs = 1_000_000;
 
     private readonly ChannelListener _listener;
@@ -165,6 +167,7 @@ public sealed class ChannelSession
         try
         {
             var dtls = ChannelDtlsServer.Accept(_credentials, _transport, _request);
+            _transport.StopBlocking();
             lock (_gate)
             {
                 _dtls = dtls;
@@ -196,12 +199,40 @@ public sealed class ChannelSession
         }
     }
 
+    /// <summary>
+    /// A DTLS receive can also write (it resends the final flight when the game retransmits its own, and answers alerts),
+    /// and BouncyCastle doesn't guard its write epoch across threads. So <see cref="Send"/> and the receive never run at
+    /// once: the wait for a datagram happens outside the lock, and DTLS runs under it only once a datagram is queued.
+    /// </summary>
     private void Receive(DtlsTransport dtls)
     {
         var buffer = new byte[ChannelLimits.UdpPayloadLimit];
         while (_closeReason is null)
         {
-            var length = dtls.Receive(buffer, 0, buffer.Length, ReceiveWaitMs);
+            if (_transport.IsClosed)
+            {
+                // DTLS closes the transport when the game's close_notify arrives.
+                Close(ChannelCloseReasons.Closed);
+                return;
+            }
+
+            if (!_transport.WaitForDatagram(ReceiveWaitMs))
+            {
+                continue;
+            }
+
+            int length;
+            lock (_gate)
+            {
+                if (_closeReason is not null)
+                {
+                    return;
+                }
+
+                // The transport no longer blocks, so DTLS spins at most until this deadline; 0 would mean forever.
+                length = dtls.Receive(buffer, 0, buffer.Length, LockedReceiveWaitMs);
+            }
+
             if (_closeReason is not null)
             {
                 return;
@@ -210,11 +241,6 @@ public sealed class ChannelSession
             if (length >= 0)
             {
                 _sink.OnDatagram(this, buffer.AsSpan(0, length).ToArray(), _transport.LastArrivalUs);
-            }
-            else if (_transport.IsClosed)
-            {
-                // DTLS closes the transport when the game's close_notify arrives.
-                Close(ChannelCloseReasons.Closed);
             }
         }
     }
@@ -271,6 +297,7 @@ internal sealed class PeerDatagramTransport : DatagramTransport
     private readonly Queue<(byte[] Datagram, long ArrivalUs)> _queue = new();
     private volatile bool _closed;
     private volatile bool _aborted;
+    private volatile bool _nonBlocking;
 
     public PeerDatagramTransport(Socket socket, IPEndPoint remote)
     {
@@ -325,18 +352,55 @@ internal sealed class PeerDatagramTransport : DatagramTransport
 
     public int Receive(byte[] buf, int off, int len, int waitMillis) => Receive(buf.AsSpan(off, len), waitMillis);
 
+    /// <summary>
+    /// After the handshake DTLS only runs under the session's lock, so from then on a receive takes what is queued and
+    /// never waits.
+    /// </summary>
+    public void StopBlocking() => _nonBlocking = true;
+
+    /// <summary>Waits, outside any lock, until a datagram is queued. False on timeout or once the transport has ended.</summary>
+    public bool WaitForDatagram(int waitMillis)
+    {
+        lock (_queueGate)
+        {
+            var deadline = Environment.TickCount64 + waitMillis;
+            while (_queue.Count == 0)
+            {
+                var remaining = deadline - Environment.TickCount64;
+                if (IsClosed || remaining <= 0)
+                {
+                    return false;
+                }
+
+                Monitor.Wait(_queueGate, (int)remaining);
+            }
+
+            return true;
+        }
+    }
+
     public int Receive(Span<byte> buffer, int waitMillis)
     {
         (byte[] Datagram, long ArrivalUs) next;
         lock (_queueGate)
         {
-            // A waitMillis of 0 means wait forever, as BouncyCastle's DatagramReceiver defines it. Once DTLS has closed
-            // the transport nothing more is queued, but the wait still runs out: a closed transport returning at once
-            // would make DTLS spin until its own timeout.
+            // During the handshake a waitMillis of 0 means wait forever, as BouncyCastle's DatagramReceiver defines it.
+            // Once DTLS has closed the transport nothing more is queued, but the wait still runs out: a closed transport
+            // returning at once would make DTLS spin until its own timeout.
             var deadline = waitMillis > 0 ? Environment.TickCount64 + waitMillis : long.MaxValue;
             while (_queue.Count == 0)
             {
-                if (_aborted || (_closed && waitMillis <= 0))
+                if (_aborted)
+                {
+                    throw new IOException("The round channel session has ended.");
+                }
+
+                if (_nonBlocking)
+                {
+                    return -1;
+                }
+
+                if (_closed && waitMillis <= 0)
                 {
                     throw new IOException("The round channel session has ended.");
                 }

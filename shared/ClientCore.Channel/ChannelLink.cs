@@ -11,11 +11,13 @@ namespace PrecisionArena.ClientCore.Channel;
 
 /// <summary>
 /// The game's DTLS link to the server's round channel, over one connected UDP socket. After <see cref="Start"/>, datagrams
-/// arrive on the link's own thread with the session clock's time their UDP datagram arrived.
+/// arrive on the link's own thread with the session clock's time their UDP datagram arrived. Sends and DTLS receives
+/// both run under the link's lock, so BouncyCastle only ever sees one thread at a time.
 /// </summary>
 public sealed class ChannelLink : IDisposable
 {
     private const int ReceiveWaitMs = 100;
+    private const int LockedReceiveWaitMs = 1;
 
     private readonly UdpDatagramTransport _transport;
     private readonly DtlsTransport _dtls;
@@ -30,6 +32,7 @@ public sealed class ChannelLink : IDisposable
     {
         _transport = transport;
         _dtls = dtls;
+        _transport.StopBlocking();
     }
 
     /// <summary>The link's own address and port: the server sees it as the session's remote end.</summary>
@@ -173,6 +176,11 @@ public sealed class ChannelLink : IDisposable
         }
     }
 
+    /// <summary>
+    /// A DTLS receive can also write (it answers alerts), and BouncyCastle doesn't guard its write epoch across threads.
+    /// So <see cref="Send"/> and the receive never run at once: the wait for a datagram happens outside the lock, and DTLS
+    /// runs under it only once a datagram is there.
+    /// </summary>
     private void Run(Action<byte[], long> received)
     {
         var buffer = new byte[ChannelLimits.UdpPayloadLimit];
@@ -181,7 +189,36 @@ public sealed class ChannelLink : IDisposable
         {
             while (true)
             {
-                var length = _dtls.Receive(buffer, 0, buffer.Length, ReceiveWaitMs);
+                if (_disposed)
+                {
+                    return;
+                }
+
+                if (_transport.IsClosed)
+                {
+                    // DTLS closes the transport when the server's close_notify arrives; a failed send aborts it.
+                    var failure = Volatile.Read(ref _sendFailure);
+                    reason = failure is null ? "closed by the server" : "failed: " + failure.Message;
+                    break;
+                }
+
+                if (!_transport.WaitForDatagram(ReceiveWaitMs))
+                {
+                    continue;
+                }
+
+                int length;
+                lock (_gate)
+                {
+                    if (_ended)
+                    {
+                        return;
+                    }
+
+                    // The transport no longer blocks, so DTLS spins at most until this deadline; 0 would mean forever.
+                    length = _dtls.Receive(buffer, 0, buffer.Length, LockedReceiveWaitMs);
+                }
+
                 if (_disposed)
                 {
                     return;
@@ -190,12 +227,6 @@ public sealed class ChannelLink : IDisposable
                 if (length >= 0)
                 {
                     received(buffer.AsSpan(0, length).ToArray(), _transport.LastArrivalUs);
-                }
-                else if (_transport.IsClosed)
-                {
-                    // DTLS closes the transport when the server's close_notify arrives.
-                    reason = "closed by the server";
-                    break;
                 }
             }
         }

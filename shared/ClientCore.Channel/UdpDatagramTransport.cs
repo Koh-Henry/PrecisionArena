@@ -24,6 +24,7 @@ internal sealed class UdpDatagramTransport : DatagramTransport
     private readonly ISessionClock _clock;
     private int _closed;
     private volatile bool _aborted;
+    private volatile bool _nonBlocking;
 
     private UdpDatagramTransport(Socket socket, ISessionClock clock)
     {
@@ -66,9 +67,43 @@ internal sealed class UdpDatagramTransport : DatagramTransport
 
     public int Receive(byte[] buf, int off, int len, int waitMillis) => Receive(buf.AsSpan(off, len), waitMillis);
 
+    /// <summary>
+    /// After the handshake DTLS only runs under the link's lock, so from then on a receive takes what has arrived and
+    /// never waits.
+    /// </summary>
+    public void StopBlocking() => _nonBlocking = true;
+
+    /// <summary>Waits, outside any lock, until a datagram is ready to read. False on timeout or once closed.</summary>
+    public bool WaitForDatagram(int waitMillis)
+    {
+        if (IsClosed)
+        {
+            return false;
+        }
+
+        try
+        {
+            return _socket.Poll(waitMillis * 1000, SelectMode.SelectRead);
+        }
+        catch (Exception e) when ((e is SocketException or ObjectDisposedException) && IsClosed)
+        {
+            return false;
+        }
+    }
+
     public int Receive(Span<byte> buffer, int waitMillis)
     {
-        // A waitMillis of 0 means wait forever, as BouncyCastle's DatagramReceiver defines it.
+        if (_aborted)
+        {
+            throw new IOException("The channel link is closed.");
+        }
+
+        if (_nonBlocking)
+        {
+            return IsClosed ? -1 : PollOnce(buffer, 0);
+        }
+
+        // During the handshake a waitMillis of 0 means wait forever, as BouncyCastle's DatagramReceiver defines it.
         var deadline = waitMillis > 0 ? Environment.TickCount64 + waitMillis : long.MaxValue;
         while (true)
         {
@@ -86,33 +121,44 @@ internal sealed class UdpDatagramTransport : DatagramTransport
             var slice = (int)Math.Min(remaining, PollSliceMs);
             if (IsClosed)
             {
-                // DTLS closed us on the server's close_notify. Nothing more arrives, but the wait still runs out,
-                // because DTLS keeps calling until it does and a closed transport returning at once would make it spin.
+                // DTLS closed us. Nothing more arrives, but the wait still runs out, because DTLS keeps calling until it
+                // does and a closed transport returning at once would make it spin.
                 Thread.Sleep(slice);
                 continue;
             }
 
-            try
+            var length = PollOnce(buffer, slice);
+            if (length >= 0)
             {
-                if (!_socket.Poll(slice * 1000, SelectMode.SelectRead))
-                {
-                    continue;
-                }
-
-                var length = _socket.Receive(buffer);
-                LastArrivalUs = _clock.NowMicroseconds;
                 return length;
             }
-            catch (SocketException e) when (e.SocketErrorCode is SocketError.ConnectionReset or SocketError.ConnectionRefused or SocketError.MessageSize)
+        }
+    }
+
+    /// <summary>One poll of up to <paramref name="pollMs"/>, then one read: the length, or −1 if nothing arrived or it was lost.</summary>
+    private int PollOnce(Span<byte> buffer, int pollMs)
+    {
+        try
+        {
+            if (!_socket.Poll(pollMs * 1000, SelectMode.SelectRead))
             {
-                // An ICMP port-unreachable for an earlier send (a reset on Windows, refused on Linux), or an oversized
-                // datagram: either way, a lost datagram.
                 return -1;
             }
-            catch (Exception e) when ((e is SocketException or ObjectDisposedException) && IsClosed)
-            {
-                // Closed under the poll; the next pass decides.
-            }
+
+            var length = _socket.Receive(buffer);
+            LastArrivalUs = _clock.NowMicroseconds;
+            return length;
+        }
+        catch (SocketException e) when (e.SocketErrorCode is SocketError.ConnectionReset or SocketError.ConnectionRefused or SocketError.MessageSize)
+        {
+            // An ICMP port-unreachable for an earlier send (a reset on Windows, refused on Linux), or an oversized
+            // datagram: either way, a lost datagram.
+            return -1;
+        }
+        catch (Exception e) when ((e is SocketException or ObjectDisposedException) && IsClosed)
+        {
+            // Closed under the poll; the caller's next look decides.
+            return -1;
         }
     }
 
