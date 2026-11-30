@@ -257,6 +257,33 @@ public class HandshakeTests
     }
 
     [Fact]
+    public async Task A_client_that_stops_answering_keep_alive_pings_is_closed()
+    {
+        // The pong timeout is out of reach, so only the WebSocket keep-alive can close it.
+        await using var server = await TestServer.StartAsync(configure: o =>
+        {
+            o.KeepAliveIntervalMs = 200;
+            o.KeepAliveTimeoutMs = 500;
+            o.PongTimeoutMs = 60_000;
+        });
+        using var socket = new ClientWebSocket();
+        socket.Options.RemoteCertificateValidationCallback = (_, _, _, _) => true;
+        socket.Options.KeepAliveInterval = TimeSpan.Zero;
+        await socket.ConnectAsync(new Uri($"wss://127.0.0.1:{server.Port}{RankedProtocol.Path}"), default);
+
+        // A ClientWebSocket answers ping frames only while it reads, and this one never reads.
+        await socket.SendAsync(RankedCodec.Encode(Hello(Player, FakeIdentityVerifier.TicketFor(Player))), WebSocketMessageType.Text, true, default);
+
+        var watch = Stopwatch.StartNew();
+        while (!server.Verifier.Ended.Contains(Player) && watch.Elapsed < TimeSpan.FromSeconds(3))
+        {
+            await Task.Delay(10);
+        }
+
+        Assert.Equal([Player], server.Verifier.Ended);
+    }
+
+    [Fact]
     public async Task A_pong_for_a_ping_never_sent_closes_with_protocolViolation()
     {
         await using var server = await TestServer.StartAsync();
