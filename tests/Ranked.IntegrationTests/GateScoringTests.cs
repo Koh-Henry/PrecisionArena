@@ -225,6 +225,29 @@ public class GateScoringTests
         },
     };
 
+    [Fact]
+    public void Handshakes_pass_only_when_every_one_finished_within_five_seconds()
+    {
+        Assert.True(GateScoring.ScoreHandshakes("A", [100, 200, 4999], []).Passed);
+
+        HandshakeReport missing = GateScoring.ScoreHandshakes("A", [100, null], ["attempt 1: timed out"]);
+        Assert.False(missing.Passed);
+        Assert.Equal(1, missing.Completed);
+        Assert.Equal(2, missing.Attempts);
+
+        Assert.False(GateScoring.ScoreHandshakes("A", [100, 5001], []).Passed);
+    }
+
+    [Fact]
+    public void Handshake_percentiles_use_nearest_rank()
+    {
+        HandshakeReport report = GateScoring.ScoreHandshakes("B", Enumerable.Range(1, 20).Select(i => (int?)i).ToArray(), []);
+
+        Assert.Equal(10, report.P50Ms);
+        Assert.Equal(19, report.P95Ms);
+        Assert.Equal(20, report.MaxMs);
+    }
+
     private static BotRoundReport Round(int fired, int hit, int lateTicks, int chargedTicks = 0) => new(
         new SessionResultDto
         {

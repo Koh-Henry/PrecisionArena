@@ -16,7 +16,7 @@ namespace PrecisionArena.Ranked.NetworkGate;
 /// </summary>
 public static class Program
 {
-    private const string Usage = "usage: NetworkGate --profile A|B|C [--rounds 20] [--parallel 4] [--out <file>] | --netem A|B|C";
+    private const string Usage = "usage: NetworkGate --profile A|B|C [--rounds 20 | --handshakes <n>] [--parallel 4] [--out <file>] | --netem A|B|C";
 
     private static readonly TimeSpan RoundTimeout = TimeSpan.FromSeconds(180);
 
@@ -37,17 +37,24 @@ public static class Program
             return 0;
         }
 
-        GateReport report = await RunAsync(parsed);
-        if (parsed.Out is { } path)
+        if (parsed.Handshakes is { } handshakes)
         {
-            string? directory = Path.GetDirectoryName(Path.GetFullPath(path));
-            if (!string.IsNullOrEmpty(directory))
+            HandshakeReport handshakeReport = await HandshakeRun.RunAsync(parsed.Profile.Name, handshakes, parsed.Parallel);
+            await WriteReportAsync(parsed.Out, handshakeReport);
+            Console.WriteLine(string.Create(
+                CultureInfo.InvariantCulture,
+                $"handshakes {handshakeReport.Profile}: {(handshakeReport.Passed ? "PASS" : "FAIL")} completed {handshakeReport.Completed}/{handshakeReport.Attempts} "
+                + $"p50 {handshakeReport.P50Ms}ms p95 {handshakeReport.P95Ms}ms max {handshakeReport.MaxMs}ms"));
+            foreach (string failure in handshakeReport.Failures)
             {
-                Directory.CreateDirectory(directory);
+                Console.Error.WriteLine(failure);
             }
 
-            await File.WriteAllTextAsync(path, JsonSerializer.Serialize(report, JsonOptions) + "\n");
+            return handshakeReport.Passed ? 0 : 1;
         }
+
+        GateReport report = await RunAsync(parsed);
+        await WriteReportAsync(parsed.Out, report);
 
         Console.WriteLine(string.Create(
             CultureInfo.InvariantCulture,
@@ -56,6 +63,22 @@ public static class Program
             + $"provisional mismatches {report.ProvisionalMismatches} dropped shots {report.DroppedShots} "
             + $"rtt p50 {report.RttP50Ms}ms p95 {report.RttP95Ms}ms audit failures {report.AuditFailures} failed rounds {report.FailedRounds.Count} records {report.StoredRecords} emulator applied {report.EmulatorApplied}"));
         return report.Passed ? 0 : 1;
+    }
+
+    private static async Task WriteReportAsync<T>(string? path, T report)
+    {
+        if (path is null)
+        {
+            return;
+        }
+
+        string? directory = Path.GetDirectoryName(Path.GetFullPath(path));
+        if (!string.IsNullOrEmpty(directory))
+        {
+            Directory.CreateDirectory(directory);
+        }
+
+        await File.WriteAllTextAsync(path, JsonSerializer.Serialize(report, JsonOptions) + "\n");
     }
 
     private static async Task<GateReport> RunAsync(Arguments arguments)
@@ -90,7 +113,7 @@ public static class Program
         return GateScoring.Score(arguments.Profile, rounds, server.Store.Snapshot(), failures);
     }
 
-    private sealed record Arguments(GateProfile Profile, bool NetemOnly, int Rounds, int Parallel, string? Out);
+    private sealed record Arguments(GateProfile Profile, bool NetemOnly, int Rounds, int? Handshakes, int Parallel, string? Out);
 
     private static bool TryParse(string[] args, [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out Arguments? parsed, [System.Diagnostics.CodeAnalysis.NotNullWhen(false)] out string? problem)
     {
@@ -99,13 +122,14 @@ public static class Program
         string? profileName = null;
         bool netem = false;
         int rounds = 20;
+        int? handshakes = null;
         int parallel = 4;
         string? output = null;
 
         for (int i = 0; i < args.Length; i++)
         {
             string name = args[i];
-            if (name is not ("--profile" or "--rounds" or "--parallel" or "--out" or "--netem") || i + 1 >= args.Length)
+            if (name is not ("--profile" or "--rounds" or "--handshakes" or "--parallel" or "--out" or "--netem") || i + 1 >= args.Length)
             {
                 problem = $"bad argument: {name}";
                 return false;
@@ -127,6 +151,9 @@ public static class Program
                 case "--rounds" when int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out int r) && r > 0:
                     rounds = r;
                     break;
+                case "--handshakes" when int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out int h) && h > 0:
+                    handshakes = h;
+                    break;
                 case "--parallel" when int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out int p) && p > 0:
                     parallel = p;
                     break;
@@ -143,7 +170,7 @@ public static class Program
             return false;
         }
 
-        parsed = new Arguments(profile, netem, rounds, parallel, output);
+        parsed = new Arguments(profile, netem, rounds, handshakes, parallel, output);
         return true;
     }
 }

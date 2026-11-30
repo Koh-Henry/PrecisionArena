@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using PrecisionArena.Protocol;
 
 namespace PrecisionArena.Ranked.TestSupport;
 
@@ -39,6 +40,14 @@ public sealed record GateShotAges(
     int AllLateTargets,
     int LateShotsOnAllLateTargets,
     IReadOnlyList<int> AllLateTargetMinAges);
+
+/// <summary>
+/// One profile's DTLS handshake run. A handshake that never finished counts against Completed and has no duration.
+/// </summary>
+public sealed record HandshakeReport(string Profile, int Attempts, int Completed, int P50Ms, int P95Ms, int MaxMs, IReadOnlyList<string> Failures)
+{
+    public bool Passed => Completed == Attempts && MaxMs <= ChannelLimits.HandshakeTimeoutMs;
+}
 
 public static class GateScoring
 {
@@ -89,6 +98,18 @@ public static class GateScoring
         return new GateReport(
             profile.Name, rounds.Count, fired, accepted, acceptedPercent, meanLost, maxLost, jumps, meanJump, meanCharged, mismatches, dropped,
             rejections, p50, p95, ShotAges(records), auditFailures, records.Count, failedRounds, emulatorApplied, passed);
+    }
+
+    /// <summary>Scores handshake durations in milliseconds; a null duration is a failed handshake. Percentiles are nearest-rank over the completed ones.</summary>
+    public static HandshakeReport ScoreHandshakes(string profile, IReadOnlyList<int?> durationsMs, IReadOnlyList<string> failures)
+    {
+        ArgumentNullException.ThrowIfNull(profile);
+        ArgumentNullException.ThrowIfNull(durationsMs);
+        ArgumentNullException.ThrowIfNull(failures);
+
+        int[] sorted = durationsMs.Where(d => d.HasValue).Select(d => d!.Value).Order().ToArray();
+        return new HandshakeReport(
+            profile, durationsMs.Count, sorted.Length, Percentile(sorted, 0.50), Percentile(sorted, 0.95), sorted.Length == 0 ? 0 : sorted[^1], failures);
     }
 
     private static GateShotAges ShotAges(IReadOnlyList<RankedRoundRecord> records)
