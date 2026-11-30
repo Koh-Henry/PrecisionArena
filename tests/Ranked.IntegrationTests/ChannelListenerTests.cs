@@ -369,32 +369,25 @@ public sealed class ChannelListenerTests : IDisposable
     }
 
     /// <summary>
-    /// A UDP relay between one link and the listener. It drops the server's first <c>dropFinalFlights</c> final flights,
-    /// so the game retransmits its own and the established server resends from its receive thread. Until
-    /// <see cref="PassApplicationData"/>, it also drops the server's application records, which the game can't read
-    /// before its handshake ends. Any server datagram carrying <c>marker</c> in the clear is counted as a leak and dropped.
+    /// A UDP relay between one link and the listener. Each datagram goes through the direction's shaper, which returns
+    /// what to forward now: nothing to drop or hold it, several to release held ones. Each direction runs on its own
+    /// thread, so a shaper's state needs no lock.
     /// </summary>
     private sealed class Relay : IDisposable
     {
-        private const byte ChangeCipherSpec = 20;
-        private const byte ApplicationData = 23;
-
         private readonly Socket _gameSide = new(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp);
         private readonly Socket _serverSide = new(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp);
-        private readonly byte[] _marker;
-        private readonly int _dropFinalFlights;
+        private readonly Func<byte[], IEnumerable<byte[]>> _fromGame;
+        private readonly Func<byte[], IEnumerable<byte[]>> _fromServer;
         private readonly Thread _up;
         private readonly Thread _down;
         private volatile EndPoint? _game;
-        private volatile bool _passApplicationData;
         private volatile bool _stopping;
-        private int _finalFlights;
-        private int _leaks;
 
-        public Relay(int serverPort, byte[] marker, int dropFinalFlights)
+        public Relay(int serverPort, Func<byte[], IEnumerable<byte[]>> fromGame, Func<byte[], IEnumerable<byte[]>> fromServer)
         {
-            _marker = marker;
-            _dropFinalFlights = dropFinalFlights;
+            _fromGame = fromGame;
+            _fromServer = fromServer;
             foreach (var socket in new[] { _gameSide, _serverSide })
             {
                 if (OperatingSystem.IsWindows())
@@ -414,13 +407,6 @@ public sealed class ChannelListenerTests : IDisposable
         }
 
         public int Port => ((IPEndPoint)_gameSide.LocalEndPoint!).Port;
-
-        /// <summary>Server datagrams that began with a ChangeCipherSpec: the final flight, sent or resent.</summary>
-        public int FinalFlights => Volatile.Read(ref _finalFlights);
-
-        public int Leaks => Volatile.Read(ref _leaks);
-
-        public void PassApplicationData() => _passApplicationData = true;
 
         public void Dispose()
         {
@@ -457,29 +443,36 @@ public sealed class ChannelListenerTests : IDisposable
         private void Up(byte[] datagram, EndPoint sender)
         {
             _game = sender;
-            _serverSide.Send(datagram);
+            foreach (var forwarded in _fromGame(datagram))
+            {
+                _serverSide.Send(forwarded);
+            }
         }
 
         private void Down(byte[] datagram, EndPoint sender)
         {
-            if (datagram.AsSpan().IndexOf(_marker) >= 0)
-            {
-                Interlocked.Increment(ref _leaks);
-                return;
-            }
-
-            if (datagram[0] == ChangeCipherSpec && Interlocked.Increment(ref _finalFlights) <= _dropFinalFlights)
+            if (_game is not { } game)
             {
                 return;
             }
 
-            if ((datagram[0] == ApplicationData && !_passApplicationData) || _game is not { } game)
+            foreach (var forwarded in _fromServer(datagram))
             {
-                return;
+                _gameSide.SendTo(forwarded, game);
             }
-
-            _gameSide.SendTo(datagram, game);
         }
+    }
+
+    /// <summary>The first record's content type and epoch, and its message type if it is an epoch-0 handshake record.</summary>
+    private static (int Type, int Epoch, int Message) FirstRecord(byte[] datagram)
+    {
+        if (datagram.Length < 14)
+        {
+            return (-1, -1, -1);
+        }
+
+        var epoch = (datagram[3] << 8) | datagram[4];
+        return (datagram[0], epoch, datagram[0] == ContentType.handshake && epoch == 0 ? datagram[13] : -1);
     }
 
     private static byte[] MarkedRecord(byte[] marker, int index)
@@ -498,7 +491,30 @@ public sealed class ChannelListenerTests : IDisposable
         const int Count = 100;
         const int PaceMs = 5;
         var marker = "¥ plaintext marker ¥"u8.ToArray();
-        using var relay = new Relay(_listener.Port, marker, DroppedFinalFlights);
+
+        // The server's first final flights are dropped, so the game retransmits its own and the established server
+        // resends from its receive thread. Until the game has finished, the server's application records are dropped
+        // too, since the game can't read them yet. A server datagram carrying the marker in the clear is a leak.
+        var finalFlights = 0;
+        var leaks = 0;
+        var passApplicationData = false;
+        IEnumerable<byte[]> FromServer(byte[] datagram)
+        {
+            if (datagram.AsSpan().IndexOf(marker) >= 0)
+            {
+                Interlocked.Increment(ref leaks);
+                return [];
+            }
+
+            if (datagram[0] == ContentType.change_cipher_spec && Interlocked.Increment(ref finalFlights) <= DroppedFinalFlights)
+            {
+                return [];
+            }
+
+            return datagram[0] == ContentType.application_data && !Volatile.Read(ref passApplicationData) ? [] : [datagram];
+        }
+
+        using var relay = new Relay(_listener.Port, datagram => [datagram], FromServer);
         using var cancellation = new CancellationTokenSource(Patience);
         var connecting = ChannelLink.ConnectAsync("127.0.0.1", relay.Port, Pin, _clock, cancellation.Token);
 
@@ -520,10 +536,10 @@ public sealed class ChannelListenerTests : IDisposable
         Volatile.Write(ref sendingDuringResends, false);
         await sender.WaitAsync(Patience);
 
-        Assert.True(relay.FinalFlights > DroppedFinalFlights, $"The server sent its final flight {relay.FinalFlights} times.");
-        Assert.Equal(0, relay.Leaks);
+        Assert.True(Volatile.Read(ref finalFlights) > DroppedFinalFlights, $"The server sent its final flight {finalFlights} times.");
+        Assert.Equal(0, Volatile.Read(ref leaks));
 
-        relay.PassApplicationData();
+        Volatile.Write(ref passApplicationData, true);
         var received = new Received();
         received.Start(link);
         var down = Task.Run(() =>
@@ -549,8 +565,122 @@ public sealed class ChannelListenerTests : IDisposable
         int Index(byte[] record) => BitConverter.ToInt32(record, marker.Length);
         Assert.Equal(Enumerable.Range(0, Count), _sink.Datagrams.Select(d => Index(d.Datagram)).Order());
         Assert.Equal(Enumerable.Range(0, Count), received.Datagrams.Select(d => Index(d.Datagram)).Order());
-        Assert.Equal(0, relay.Leaks);
+        Assert.Equal(0, Volatile.Read(ref leaks));
         Assert.Empty(_sink.Closed);
         Assert.Empty(received.Closed);
+    }
+
+    [Fact]
+    public async Task A_handshake_whose_final_flights_arrive_reversed_finishes_without_a_resend()
+    {
+        // A first handshake warms the code up, so the measured one isn't paying for the JIT.
+        (await ConnectAsync()).Dispose();
+        await _sink.WaitForAsync(() => _sink.Established.Count == 1, Patience);
+
+        // The game's ClientKeyExchange, ChangeCipherSpec and Finished arrive as Finished, ChangeCipherSpec and
+        // ClientKeyExchange; the server's ChangeCipherSpec and Finished as Finished and ChangeCipherSpec. Only the first
+        // copy of each flight is reversed, and every flight is counted, so a resend shows.
+        var gameHellos = 0;
+        var gameKeyExchanges = 0;
+        var serverHellos = 0;
+        var serverChangeCipherSpecs = 0;
+        var gameReversed = false;
+        var serverReversed = false;
+        var gameFlight = new List<byte[]>();
+        byte[]? serverChangeCipherSpec = null;
+
+        IEnumerable<byte[]> FromGame(byte[] datagram)
+        {
+            var (type, epoch, message) = FirstRecord(datagram);
+            if (message == HandshakeType.client_hello)
+            {
+                Interlocked.Increment(ref gameHellos);
+            }
+
+            if (message == HandshakeType.client_key_exchange)
+            {
+                Interlocked.Increment(ref gameKeyExchanges);
+            }
+
+            var finalFlight = message == HandshakeType.client_key_exchange
+                || type == ContentType.change_cipher_spec
+                || (type == ContentType.handshake && epoch == 1);
+            if (!finalFlight || Volatile.Read(ref gameReversed))
+            {
+                return [datagram];
+            }
+
+            gameFlight.Add(datagram);
+            if (gameFlight.Count < 3)
+            {
+                return [];
+            }
+
+            Volatile.Write(ref gameReversed, true);
+            return [gameFlight[2], gameFlight[1], gameFlight[0]];
+        }
+
+        IEnumerable<byte[]> FromServer(byte[] datagram)
+        {
+            var (type, epoch, message) = FirstRecord(datagram);
+            if (message == HandshakeType.server_hello)
+            {
+                Interlocked.Increment(ref serverHellos);
+            }
+
+            if (type == ContentType.change_cipher_spec)
+            {
+                Interlocked.Increment(ref serverChangeCipherSpecs);
+            }
+
+            if (Volatile.Read(ref serverReversed))
+            {
+                return [datagram];
+            }
+
+            if (type == ContentType.change_cipher_spec)
+            {
+                serverChangeCipherSpec = datagram;
+                return [];
+            }
+
+            if (serverChangeCipherSpec is not null && type == ContentType.handshake && epoch == 1)
+            {
+                Volatile.Write(ref serverReversed, true);
+                return [datagram, serverChangeCipherSpec];
+            }
+
+            return [datagram];
+        }
+
+        using var relay = new Relay(_listener.Port, FromGame, FromServer);
+        using var cancellation = new CancellationTokenSource(Patience);
+        var clock = Stopwatch.StartNew();
+        var link = await ChannelLink.ConnectAsync("127.0.0.1", relay.Port, Pin, _clock, cancellation.Token);
+        var took = clock.Elapsed;
+        _links.Add(link);
+
+        // Long enough for a resend at the 250 ms timer to show.
+        await Task.Delay(400);
+        Assert.True(Volatile.Read(ref gameReversed), "The game's final flight wasn't reversed.");
+        Assert.True(Volatile.Read(ref serverReversed), "The server's final flight wasn't reversed.");
+        Assert.Equal(2, Volatile.Read(ref gameHellos));
+        Assert.Equal(1, Volatile.Read(ref gameKeyExchanges));
+        Assert.Equal(1, Volatile.Read(ref serverHellos));
+        Assert.Equal(1, Volatile.Read(ref serverChangeCipherSpecs));
+        Assert.True(took < TimeSpan.FromMilliseconds(250), $"The handshake took {took.TotalMilliseconds:F0} ms.");
+
+        await _sink.WaitForAsync(() => _sink.Established.Count == 2, Patience);
+        var session = _sink.Established[1];
+        var received = new Received();
+        received.Start(link);
+        var up = RandomBytes(50);
+        link.Send(up);
+        await _sink.WaitForAsync(() => _sink.Datagrams.Any(d => d.Session == session), Patience);
+        Assert.Equal(up, _sink.Datagrams.Single(d => d.Session == session).Datagram);
+        var down = RandomBytes(50);
+        session.Send(down);
+        await _sink.WaitForAsync(() => !received.Datagrams.IsEmpty, Patience);
+        Assert.Equal(down, Assert.Single(received.Datagrams).Datagram);
     }
 }

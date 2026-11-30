@@ -261,7 +261,7 @@ public sealed class ChannelListener : IDisposable
             {
                 if (Verify(socket, remote, buffer, length) is { } reconnection)
                 {
-                    Begin(socket, remote, reconnection, replacing: known);
+                    Begin(socket, remote, reconnection, buffer.AsSpan(0, length), replacing: known);
                 }
 
                 return;
@@ -279,7 +279,7 @@ public sealed class ChannelListener : IDisposable
 
         if (Verify(socket, remote, buffer, length) is { } request)
         {
-            Begin(socket, remote, request, replacing: null);
+            Begin(socket, remote, request, buffer.AsSpan(0, length), replacing: null);
         }
     }
 
@@ -302,10 +302,13 @@ public sealed class ChannelListener : IDisposable
         }
     }
 
-    /// <summary>Starts a session from a verified request. Only this thread adds sessions, so limits checked earlier still hold.</summary>
-    private void Begin(Socket socket, IPEndPoint remote, DtlsRequest request, ChannelSession? replacing)
+    /// <summary>
+    /// Starts a session from a verified request and the ClientHello it was made from. Only this thread adds sessions, so
+    /// limits checked earlier still hold.
+    /// </summary>
+    private void Begin(Socket socket, IPEndPoint remote, DtlsRequest request, ReadOnlySpan<byte> verifiedHello, ChannelSession? replacing)
     {
-        var session = new ChannelSession(this, _credentials, _sink, _logger, socket, remote, request, _options.MaxDatagramsPerSecond);
+        var session = new ChannelSession(this, _credentials, _sink, _logger, socket, remote, request, verifiedHello, _options.MaxDatagramsPerSecond);
         lock (_gate)
         {
             if (_stopping)

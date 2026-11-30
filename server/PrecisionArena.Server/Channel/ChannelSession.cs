@@ -47,6 +47,7 @@ public sealed class ChannelSession
         Socket socket,
         IPEndPoint remote,
         DtlsRequest request,
+        ReadOnlySpan<byte> verifiedHello,
         int maxDatagramsPerSecond)
     {
         _listener = listener;
@@ -55,7 +56,7 @@ public sealed class ChannelSession
         _logger = logger;
         _request = request;
         Remote = remote;
-        _transport = new PeerDatagramTransport(socket, remote);
+        _transport = new PeerDatagramTransport(socket, remote, verifiedHello);
         _arrivals = new long[maxDatagramsPerSecond];
         _thread = new Thread(Run) { IsBackground = true, Name = $"ChannelSession {remote}" };
     }
@@ -299,8 +300,9 @@ public sealed class ChannelSession
 
 /// <summary>
 /// One peer's side of the listener's shared socket, as a BouncyCastle <see cref="DatagramTransport"/>: the listener
-/// queues the peer's datagrams, and sends go to the peer's endpoint only. DTLS calls <see cref="Close"/> when it ends the
-/// session; the session calls <see cref="Abort"/> when it ends.
+/// queues the peer's datagrams, and sends go to the peer's endpoint only. During the handshake the datagrams pass through
+/// a <see cref="HandshakeReorderBuffer"/>, seeded with the cookie-verified ClientHello. DTLS calls <see cref="Close"/>
+/// when it ends the session; the session calls <see cref="Abort"/> when it ends.
 /// </summary>
 internal sealed class PeerDatagramTransport : DatagramTransport
 {
@@ -311,14 +313,15 @@ internal sealed class PeerDatagramTransport : DatagramTransport
     private readonly IPEndPoint _remote;
     private readonly object _queueGate = new(); // Monitor.Wait needs an object, not a Lock.
     private readonly Queue<(byte[] Datagram, long ArrivalUs)> _queue = new();
+    private HandshakeReorderBuffer? _reorder = new();
     private volatile bool _closed;
     private volatile bool _aborted;
-    private volatile bool _nonBlocking;
 
-    public PeerDatagramTransport(Socket socket, IPEndPoint remote)
+    public PeerDatagramTransport(Socket socket, IPEndPoint remote, ReadOnlySpan<byte> verifiedHello)
     {
         _socket = socket;
         _remote = remote;
+        _reorder.Seed(verifiedHello);
     }
 
     /// <summary>The arrival of the datagram last handed to DTLS. Read it on the session thread.</summary>
@@ -370,9 +373,33 @@ internal sealed class PeerDatagramTransport : DatagramTransport
 
     /// <summary>
     /// After the handshake DTLS only runs under the session's lock, so from then on a receive takes what is queued and
-    /// never waits.
+    /// never waits, and application data is no longer reordered here (the delivery layer does that). Whatever the
+    /// handshake left in the reorder buffer goes first, in order.
     /// </summary>
-    public void StopBlocking() => _nonBlocking = true;
+    public void StopBlocking()
+    {
+        lock (_queueGate)
+        {
+            if (_reorder is null)
+            {
+                return;
+            }
+
+            var newer = _queue.ToArray();
+            _queue.Clear();
+            while (_reorder.TryTake(long.MaxValue, out var datagram, out var arrivalUs))
+            {
+                _queue.Enqueue((datagram, arrivalUs));
+            }
+
+            foreach (var arrived in newer)
+            {
+                _queue.Enqueue(arrived);
+            }
+
+            _reorder = null;
+        }
+    }
 
     /// <summary>Waits, outside any lock, until a datagram is queued. False on timeout or once the transport has ended.</summary>
     public bool WaitForDatagram(int waitMillis)
@@ -400,43 +427,69 @@ internal sealed class PeerDatagramTransport : DatagramTransport
         (byte[] Datagram, long ArrivalUs) next;
         lock (_queueGate)
         {
-            // During the handshake a waitMillis of 0 means wait forever, as BouncyCastle's DatagramReceiver defines it.
-            // Once DTLS has closed the transport nothing more is queued, but the wait still runs out: a closed transport
-            // returning at once would make DTLS spin until its own timeout.
-            var deadline = waitMillis > 0 ? Environment.TickCount64 + waitMillis : long.MaxValue;
-            while (_queue.Count == 0)
+            if (_aborted)
             {
-                if (_aborted)
-                {
-                    throw new IOException("The round channel session has ended.");
-                }
-
-                if (_nonBlocking)
-                {
-                    return -1;
-                }
-
-                if (_closed && waitMillis <= 0)
-                {
-                    throw new IOException("The round channel session has ended.");
-                }
-
-                var remaining = deadline - Environment.TickCount64;
-                if (remaining <= 0)
-                {
-                    return -1;
-                }
-
-                Monitor.Wait(_queueGate, (int)Math.Min(remaining, int.MaxValue));
+                throw new IOException("The round channel session has ended.");
             }
 
-            next = _queue.Dequeue();
+            if (_reorder is not null)
+            {
+                if (!TryTakeInOrderLocked(_reorder, waitMillis, out next))
+                {
+                    return -1;
+                }
+            }
+            else if (!_queue.TryDequeue(out next))
+            {
+                return -1;
+            }
         }
 
         LastArrivalUs = next.ArrivalUs;
         var count = Math.Min(buffer.Length, next.Datagram.Length);
         next.Datagram.AsSpan(0, count).CopyTo(buffer);
         return count;
+    }
+
+    /// <summary>
+    /// During the handshake: the next datagram in record order, waiting within <paramref name="waitMillis"/> for one to
+    /// arrive or for a held one's hold to end, whichever comes first.
+    /// </summary>
+    private bool TryTakeInOrderLocked(HandshakeReorderBuffer reorder, int waitMillis, out (byte[] Datagram, long ArrivalUs) next)
+    {
+        // A waitMillis of 0 means wait forever, as BouncyCastle's DatagramReceiver defines it. Once DTLS has closed the
+        // transport nothing more is delivered, but the wait still runs out: returning at once would make DTLS spin.
+        var deadline = waitMillis > 0 ? Environment.TickCount64 + waitMillis : long.MaxValue;
+        while (true)
+        {
+            if (_aborted || (_closed && waitMillis <= 0))
+            {
+                throw new IOException("The round channel session has ended.");
+            }
+
+            while (_queue.TryDequeue(out var arrived))
+            {
+                reorder.Add(arrived.Datagram, arrived.ArrivalUs);
+            }
+
+            var nowUs = ServerClock.NowUs;
+            if (!_closed && reorder.TryTake(nowUs, out var datagram, out var arrivalUs))
+            {
+                next = (datagram, arrivalUs);
+                return true;
+            }
+
+            var remainingMs = deadline - Environment.TickCount64;
+            if (remainingMs <= 0)
+            {
+                next = default;
+                return false;
+            }
+
+            var dueUs = reorder.NextDueUs;
+            var dueMs = dueUs == long.MaxValue ? long.MaxValue : (dueUs - nowUs + 999) / 1000;
+            Monitor.Wait(_queueGate, (int)Math.Clamp(Math.Min(remainingMs, dueMs), 1, int.MaxValue));
+        }
     }
 
     public void Send(byte[] buf, int off, int len) => Send(buf.AsSpan(off, len));
