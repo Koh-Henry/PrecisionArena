@@ -69,7 +69,7 @@ public class RankedConnectionTests
         var (transport, connection) = Fakes.Connection();
         var signIn = connection.SignInAsync(Fakes.Endpoint, new StubIdentity(76561198000000001, new byte[] { 0x0a, 0x0b }), "b1", "none", default);
         var hello = Assert.IsType<HelloMessage>(await transport.NextSentAsync());
-        Assert.Equal((1, "b1", "none", 76561198000000001UL, "0a0b"), (hello.ProtocolVersion, hello.BuildId, hello.ProtectionStatus, hello.SteamId, hello.Ticket));
+        Assert.Equal((RankedProtocol.Version, "b1", "none", 76561198000000001UL, "0a0b"), (hello.ProtocolVersion, hello.BuildId, hello.ProtectionStatus, hello.SteamId, hello.Ticket));
         transport.Deliver(Fakes.Welcome, receiptUs: 5);
         Assert.Same(Fakes.Welcome, await signIn);
         Assert.Equal(RankedConnectionState.Ready, connection.State);

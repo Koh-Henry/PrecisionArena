@@ -71,7 +71,7 @@ public class HandshakeTests
     {
         await using var server = await TestServer.StartAsync();
         await using var client = await RawRankedClient.ConnectAsync(server.Port);
-        await client.SendAsync(Hello(Player, FakeIdentityVerifier.TicketFor(Player)) with { ProtocolVersion = 2 });
+        await client.SendAsync(Hello(Player, FakeIdentityVerifier.TicketFor(Player)) with { ProtocolVersion = RankedProtocol.Version + 1 });
 
         await AssertClosedWithError(client, RankedErrorCodes.VersionMismatch);
         Assert.Equal(0, server.Verifier.Calls);
