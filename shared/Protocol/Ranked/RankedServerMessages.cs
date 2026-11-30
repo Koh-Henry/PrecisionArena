@@ -12,6 +12,8 @@ namespace PrecisionArena.Protocol;
 [JsonDerivedType(typeof(RoundEndedMessage), "roundEnded")]
 [JsonDerivedType(typeof(PingMessage), "ping")]
 [JsonDerivedType(typeof(ServerErrorMessage), "error")]
+[JsonDerivedType(typeof(ChannelOfferMessage), "channelOffer")]
+[JsonDerivedType(typeof(BoundMessage), "bound")]
 public abstract record RankedServerMessage;
 
 /// <summary>Chaos target state in Q8 subunits (as ChaosState without its timer).</summary>
@@ -115,3 +117,15 @@ public sealed record ServerErrorMessage : RankedServerMessage
     public required string Code { get; init; }
     public required string Message { get; init; }
 }
+
+/// <summary>Offers the UDP round channel after <c>welcome</c>; always sent over WSS.</summary>
+public sealed record ChannelOfferMessage : RankedServerMessage
+{
+    public required int Port { get; init; }
+
+    /// <summary>Single-use, 64 lowercase hex characters.</summary>
+    public required string Token { get; init; }
+}
+
+/// <summary>Answers a successful <c>bind</c> on the channel.</summary>
+public sealed record BoundMessage : RankedServerMessage;

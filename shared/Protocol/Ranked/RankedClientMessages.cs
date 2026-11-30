@@ -9,6 +9,7 @@ namespace PrecisionArena.Protocol;
 [JsonDerivedType(typeof(ShotMessage), "shot")]
 [JsonDerivedType(typeof(StopRoundMessage), "stopRound")]
 [JsonDerivedType(typeof(PongMessage), "pong")]
+[JsonDerivedType(typeof(BindMessage), "bind")]
 public abstract record RankedClientMessage;
 
 public sealed record HelloMessage : RankedClientMessage
@@ -43,4 +44,11 @@ public sealed record StopRoundMessage : RankedClientMessage
 public sealed record PongMessage : RankedClientMessage
 {
     public required long PingId { get; init; }
+}
+
+/// <summary>Binds the connection to its round channel with the token from <c>channelOffer</c>.</summary>
+public sealed record BindMessage : RankedClientMessage
+{
+    /// <summary>64 lowercase hex characters.</summary>
+    public required string Token { get; init; }
 }

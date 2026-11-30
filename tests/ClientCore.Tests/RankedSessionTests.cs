@@ -592,4 +592,23 @@ public class RankedSessionTests
         Assert.Single(d.SentSoFar().OfType<StartRoundMessage>());
         Assert.Empty(d.SentSoFar().OfType<StopRoundMessage>());
     }
+
+    [Fact]
+    public void A_channel_offer_reaching_the_session_is_ignored()
+    {
+        var d = RankedSessionDriver.SignedIn();
+        d.Session.Start(RankedSessionDriver.Request());
+        d.PumpAt(0);
+        var phase = d.Session.Phase;
+        var stats = d.Session.Stats;
+        var logged = d.Log.All.Count;
+
+        d.Deliver(new ChannelOfferMessage { Port = 40000, Token = new string('a', 64) }, atUs: 1_000);
+        d.PumpAt(1_000);
+
+        Assert.Equal(phase, d.Session.Phase);
+        Assert.Equal(stats, d.Session.Stats);
+        Assert.Empty(d.Log.Errors);
+        Assert.Equal(logged, d.Log.All.Count);
+    }
 }

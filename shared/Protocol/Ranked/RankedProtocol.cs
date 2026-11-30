@@ -3,11 +3,12 @@ namespace PrecisionArena.Protocol;
 /// <summary>Wire constants for the ranked connection. DurationTicks and MaxSpeedQ8 mirror Simulation (a test pins them).</summary>
 public static class RankedProtocol
 {
-    public const int Version = 1;
+    public const int Version = 2;
     public const string Path = "/ranked/v1";
     public const int MaxFrameBytes = 4096;
     public const int MaxDepth = 4;
     public const int MaxTicketHexLength = 2048;
+    public const int ChannelTokenHexLength = 64;
     public const int DurationTicks = 7200;
     public const long MaxSpeedQ8 = 393_216;
     public const int MaxStartTick = 240;

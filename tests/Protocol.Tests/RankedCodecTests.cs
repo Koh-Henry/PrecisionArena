@@ -105,4 +105,53 @@ public sealed class RankedCodecHostileBytesTests
             AssertRefused(frame);
         }
     }
+
+    [Fact]
+    public void Channel_messages_round_trip()
+    {
+        Assert.Equal(RankedSamples.Offer(), RankedCodec.DecodeServer(RankedCodec.Encode(RankedSamples.Offer())).Message);
+        Assert.Equal(new BoundMessage(), RankedCodec.DecodeServer(RankedCodec.Encode(new BoundMessage())).Message);
+        Assert.Equal(RankedSamples.Bind(), RankedCodec.DecodeClient(RankedCodec.Encode(RankedSamples.Bind())).Message);
+        Assert.Equal("""{"type":"bound"}""", Encoding.UTF8.GetString(RankedCodec.Encode(new BoundMessage())));
+    }
+
+    [Fact]
+    public void Every_server_round_message_fits_in_one_channel_message()
+    {
+        var max = new ChaosStateDto { X = PayloadLimits.MaxXExclusive * 256L - 1, Y = PayloadLimits.MaxYExclusive * 256L - 1, Vx = -RankedProtocol.MaxSpeedQ8, Vy = -RankedProtocol.MaxSpeedQ8, Dx = -RankedProtocol.MaxSpeedQ8, Dy = -RankedProtocol.MaxSpeedQ8 };
+        RankedServerMessage[] messages =
+        {
+            new RoundStartingMessage { RoundId = long.MaxValue, CountdownMs = 10000, RulesHash = RankedSamples.Hash64 },
+            new TargetSpawnedMessage { RoundId = long.MaxValue, TargetId = int.MaxValue, RoundTick = 7199, StartTick = 240, State = max },
+            new TargetChangedMessage { RoundId = long.MaxValue, TargetId = int.MaxValue, TargetTick = 7199, State = max },
+            new ShotDecidedMessage { RoundId = long.MaxValue, Sequence = int.MaxValue, Status = RankedShotStatuses.Rejected, Reason = new string('r', PayloadLimits.MaxStringLength), TargetId = int.MaxValue, Hits = int.MaxValue, Misses = int.MaxValue },
+            new RoundEndedMessage { RoundId = long.MaxValue, Terminal = RankedTerminals.Aborted, AbortReason = new string('r', PayloadLimits.MaxStringLength), Score = int.MaxValue, Hits = int.MaxValue, Misses = int.MaxValue, Expired = int.MaxValue, Rejected = int.MaxValue, AccuracyBasisPoints = 10000, MedianAcquisitionTicks = int.MaxValue, MeanAcquisitionTicksX1000 = long.MaxValue, NewBest = true, Rank = int.MaxValue },
+            new PingMessage { PingId = long.MaxValue, RttMs = 60000 },
+            new BoundMessage(),
+            new ServerErrorMessage { Code = RankedErrorCodes.ProtocolViolation, Message = new string('m', PayloadLimits.MaxMessageLength) },
+        };
+        foreach (var m in messages)
+        {
+            Assert.Null(RankedPayloadLimits.Validate(m));
+            Assert.InRange(RankedCodec.Encode(m).Length, 1, ChannelLimits.MaxMessageBytes);
+        }
+    }
+
+    [Fact]
+    public void Every_client_round_message_fits_in_one_channel_message()
+    {
+        RankedClientMessage[] messages =
+        {
+            new StartRoundMessage(),
+            new ShotMessage { RoundId = long.MaxValue, Sequence = int.MaxValue, TargetId = int.MaxValue, TargetTick = 7199, X = PayloadLimits.MaxXExclusive - 1, Y = PayloadLimits.MaxYExclusive - 1 },
+            new StopRoundMessage { RoundId = long.MaxValue, Reason = RankedStopReasons.DisplayChange },
+            new PongMessage { PingId = long.MaxValue },
+            new BindMessage { Token = new string('f', RankedProtocol.ChannelTokenHexLength) },
+        };
+        foreach (var m in messages)
+        {
+            Assert.Null(RankedPayloadLimits.Validate(m));
+            Assert.InRange(RankedCodec.Encode(m).Length, 1, ChannelLimits.MaxMessageBytes);
+        }
+    }
 }

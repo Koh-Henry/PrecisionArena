@@ -268,4 +268,33 @@ public sealed class RankedPayloadLimitsTests
         Assert.False(RankedStopReasons.IsKnown(null));
         Assert.False(RankedShotStatuses.IsKnown(null));
     }
+
+    [Theory, InlineData(0), InlineData(65536), InlineData(-1)]
+    public void Channel_offer_ports_outside_1_to_65535_are_refused(int port)
+    {
+        Assert.Equal("Port out of range", V(RankedSamples.Offer() with { Port = port }));
+        Assert.Null(V(RankedSamples.Offer() with { Port = 1 }));
+        Assert.Null(V(RankedSamples.Offer() with { Port = 65535 }));
+    }
+
+    [Theory]
+    [InlineData(63), InlineData(65), InlineData(0)]
+    public void Tokens_must_be_64_lowercase_hex_by_length(int length)
+    {
+        var token = new string('a', length);
+        Assert.NotNull(V(RankedSamples.Offer() with { Token = token }));
+        Assert.NotNull(V(new BindMessage { Token = token }));
+    }
+
+    [Fact]
+    public void Tokens_must_be_64_lowercase_hex()
+    {
+        foreach (var token in new[] { new string('A', 64), new string('a', 63) + "g", new string('a', 63) + " ", null! })
+        {
+            Assert.NotNull(V(RankedSamples.Offer() with { Token = token }));
+            Assert.NotNull(V(new BindMessage { Token = token }));
+        }
+        Assert.Null(V(new BindMessage { Token = "0123456789abcdef" + new string('f', 48) }));
+        Assert.Null(V(new BoundMessage()));
+    }
 }

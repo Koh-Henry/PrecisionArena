@@ -65,6 +65,12 @@ internal static class RankedSamples
 
     public static ServerErrorMessage ServerError() => new() { Code = RankedErrorCodes.Busy, Message = "busy" };
 
+    public static readonly string Token64 = new('b', 64);
+
+    public static BindMessage Bind() => new() { Token = Token64 };
+
+    public static ChannelOfferMessage Offer() => new() { Port = 40000, Token = Token64 };
+
     public static IEnumerable<object[]> ClientMessages()
     {
         yield return new object[] { Hello() };
@@ -72,6 +78,7 @@ internal static class RankedSamples
         yield return new object[] { Shot() };
         yield return new object[] { Stop() };
         yield return new object[] { Pong() };
+        yield return new object[] { Bind() };
     }
 
     public static IEnumerable<object[]> ServerMessages()
@@ -87,5 +94,7 @@ internal static class RankedSamples
         yield return new object[] { Ended() with { Terminal = RankedTerminals.Aborted, AbortReason = "menu", MedianAcquisitionTicks = null, MeanAcquisitionTicksX1000 = null, NewBest = false, Rank = null } };
         yield return new object[] { Ping() };
         yield return new object[] { ServerError() };
+        yield return new object[] { Offer() };
+        yield return new object[] { new BoundMessage() };
     }
 }

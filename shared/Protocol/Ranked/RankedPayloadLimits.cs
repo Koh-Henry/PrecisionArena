@@ -32,6 +32,7 @@ public static class RankedPayloadLimits
         StopRoundMessage m => Count("RoundId", m.RoundId)
             ?? (RankedStopReasons.IsKnown(m.Reason) ? null : "Reason unknown"),
         PongMessage m => Count("PingId", m.PingId),
+        BindMessage m => ValidateToken(m.Token),
         _ => null,
     };
 
@@ -66,10 +67,18 @@ public static class RankedPayloadLimits
         RoundEndedMessage m => ValidateRoundEnded(m),
         PingMessage m => Count("PingId", m.PingId)
             ?? Range("RttMs", m.RttMs, 0, 60000),
+        ChannelOfferMessage m => Range("Port", m.Port, 1, 65535)
+            ?? ValidateToken(m.Token),
         ServerErrorMessage m => (RankedErrorCodes.IsKnown(m.Code) ? null : "Code unknown")
             ?? Text("Message", m.Message, PayloadLimits.MaxMessageLength),
         _ => null,
     };
+
+    private static string? ValidateToken(string? token) =>
+        Text("Token", token, RankedProtocol.ChannelTokenHexLength)
+            ?? (IsLowerHex(token, RankedProtocol.ChannelTokenHexLength, RankedProtocol.ChannelTokenHexLength)
+                ? null
+                : $"Token must be {RankedProtocol.ChannelTokenHexLength} lowercase hex characters");
 
     private static string? ValidateRoundEnded(RoundEndedMessage m)
     {
