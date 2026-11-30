@@ -26,6 +26,6 @@ public static class TestCertificates
         using var ephemeral = request.CreateSelfSigned(now.AddHours(-1), now.AddDays(1));
 
         // SslStream on Windows can't use an ephemeral key ("No credentials are available"), so re-import it from PFX bytes.
-        return X509CertificateLoader.LoadPkcs12(ephemeral.Export(X509ContentType.Pfx), null);
+        return X509CertificateLoader.LoadPkcs12(ephemeral.Export(X509ContentType.Pfx), null, X509KeyStorageFlags.Exportable);
     }
 }
