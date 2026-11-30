@@ -10,5 +10,6 @@
   <ItemGroup>
     <ProjectReference Include="../../server/PrecisionArena.Server/PrecisionArena.Server.csproj" />
     <ProjectReference Include="../../shared/ClientCore/PrecisionArena.ClientCore.csproj" />
+    <ProjectReference Include="../../shared/ClientCore.Channel/PrecisionArena.ClientCore.Channel.csproj" />
   </ItemGroup>
 </Project>

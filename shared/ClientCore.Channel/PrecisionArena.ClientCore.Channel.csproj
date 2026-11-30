@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <RootNamespace>PrecisionArena.ClientCore.Channel</RootNamespace>
+    <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
+  </PropertyGroup>
+  <!-- The only shared project with a package (BouncyCastle, for DTLS). The game takes it in plan 4; until then client/ stays package-free. -->
+  <ItemGroup>
+    <ProjectReference Include="../ClientCore/PrecisionArena.ClientCore.csproj" />
+    <ProjectReference Include="../Protocol/PrecisionArena.Protocol.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="BouncyCastle.Cryptography" Version="[2.7.0]" />
+  </ItemGroup>
+</Project>

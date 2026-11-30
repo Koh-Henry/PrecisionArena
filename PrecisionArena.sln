@@ -75,6 +75,8 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "PrecisionArena.Ranked.Integ
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "PrecisionArena.Ranked.NetworkGate", "tests\Ranked.NetworkGate\PrecisionArena.Ranked.NetworkGate.csproj", "{2F45FE00-82EF-492A-B061-D7AA40FD6E5D}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "PrecisionArena.ClientCore.Channel", "shared\ClientCore.Channel\PrecisionArena.ClientCore.Channel.csproj", "{5E57085A-071F-406D-A5E7-D11D23F18E4A}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -301,6 +303,18 @@ Global
 		{2F45FE00-82EF-492A-B061-D7AA40FD6E5D}.Release|x64.Build.0 = Release|Any CPU
 		{2F45FE00-82EF-492A-B061-D7AA40FD6E5D}.Release|x86.ActiveCfg = Release|Any CPU
 		{2F45FE00-82EF-492A-B061-D7AA40FD6E5D}.Release|x86.Build.0 = Release|Any CPU
+		{5E57085A-071F-406D-A5E7-D11D23F18E4A}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{5E57085A-071F-406D-A5E7-D11D23F18E4A}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{5E57085A-071F-406D-A5E7-D11D23F18E4A}.Debug|x64.ActiveCfg = Debug|Any CPU
+		{5E57085A-071F-406D-A5E7-D11D23F18E4A}.Debug|x64.Build.0 = Debug|Any CPU
+		{5E57085A-071F-406D-A5E7-D11D23F18E4A}.Debug|x86.ActiveCfg = Debug|Any CPU
+		{5E57085A-071F-406D-A5E7-D11D23F18E4A}.Debug|x86.Build.0 = Debug|Any CPU
+		{5E57085A-071F-406D-A5E7-D11D23F18E4A}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{5E57085A-071F-406D-A5E7-D11D23F18E4A}.Release|Any CPU.Build.0 = Release|Any CPU
+		{5E57085A-071F-406D-A5E7-D11D23F18E4A}.Release|x64.ActiveCfg = Release|Any CPU
+		{5E57085A-071F-406D-A5E7-D11D23F18E4A}.Release|x64.Build.0 = Release|Any CPU
+		{5E57085A-071F-406D-A5E7-D11D23F18E4A}.Release|x86.ActiveCfg = Release|Any CPU
+		{5E57085A-071F-406D-A5E7-D11D23F18E4A}.Release|x86.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE
@@ -337,5 +351,6 @@ Global
 		{00E4DC87-228F-6E0D-13B0-D593C251EBE8} = {0AB3BF05-4346-4AA6-1389-037BE0695223}
 		{731CEC1A-6DBA-4C00-8C0F-40EEA516FDA4} = {00E4DC87-228F-6E0D-13B0-D593C251EBE8}
 		{2F45FE00-82EF-492A-B061-D7AA40FD6E5D} = {0AB3BF05-4346-4AA6-1389-037BE0695223}
+		{5E57085A-071F-406D-A5E7-D11D23F18E4A} = {4F52FD11-658E-A102-6CD3-7D7C16FFA15B}
 	EndGlobalSection
 EndGlobal

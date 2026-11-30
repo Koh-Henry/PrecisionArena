@@ -6,10 +6,14 @@
     <InvariantGlobalization>true</InvariantGlobalization>
     <!-- LibraryImport generates unsafe marshalling code for the winmm timer calls. -->
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
   </PropertyGroup>
   <!-- The ranked host. It must never reference ClientCore or a test assembly; Server.Tests pins that. -->
   <ItemGroup>
     <ProjectReference Include="../PrecisionArena.Ranked/PrecisionArena.Ranked.csproj" />
     <ProjectReference Include="../../shared/Protocol/PrecisionArena.Protocol.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="BouncyCastle.Cryptography" Version="[2.7.0]" />
   </ItemGroup>
 </Project>
