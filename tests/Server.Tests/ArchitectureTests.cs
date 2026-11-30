@@ -18,6 +18,7 @@ public class ArchitectureTests
             .ToList();
 
         Assert.DoesNotContain(referenced, n => n == "PrecisionArena.ClientCore");
+        Assert.DoesNotContain(referenced, n => n == "PrecisionArena.ClientCore.Channel");
         Assert.DoesNotContain(referenced, n => n.Contains("Test", StringComparison.Ordinal));
         Assert.DoesNotContain(referenced, n => n.StartsWith("GodotSharp", StringComparison.Ordinal));
     }
