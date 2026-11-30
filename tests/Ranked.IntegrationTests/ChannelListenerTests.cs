@@ -498,8 +498,10 @@ public sealed class ChannelListenerTests : IDisposable
         var finalFlights = 0;
         var leaks = 0;
         var passApplicationData = false;
+        var lastFromServerMs = Environment.TickCount64;
         IEnumerable<byte[]> FromServer(byte[] datagram)
         {
+            Volatile.Write(ref lastFromServerMs, Environment.TickCount64);
             if (datagram.AsSpan().IndexOf(marker) >= 0)
             {
                 Interlocked.Increment(ref leaks);
@@ -539,6 +541,9 @@ public sealed class ChannelListenerTests : IDisposable
         Assert.True(Volatile.Read(ref finalFlights) > DroppedFinalFlights, $"The server sent its final flight {finalFlights} times.");
         Assert.Equal(0, Volatile.Read(ref leaks));
 
+        // Under load the relay can still be working through what the server sent in that burst. Let it drain first, so
+        // none of those records is forwarded once application data passes.
+        await _sink.WaitForAsync(() => Environment.TickCount64 - Volatile.Read(ref lastFromServerMs) > 200, Patience);
         Volatile.Write(ref passApplicationData, true);
         var received = new Received();
         received.Start(link);
@@ -560,8 +565,8 @@ public sealed class ChannelListenerTests : IDisposable
         });
         await Task.WhenAll(down, up).WaitAsync(Patience);
 
-        await _sink.WaitForAsync(() => _sink.Datagrams.Count == Count, Patience);
-        await _sink.WaitForAsync(() => received.Datagrams.Count == Count, Patience);
+        await _sink.WaitForAsync(() => _sink.Datagrams.Count >= Count, Patience);
+        await _sink.WaitForAsync(() => received.Datagrams.Count >= Count, Patience);
         int Index(byte[] record) => BitConverter.ToInt32(record, marker.Length);
         Assert.Equal(Enumerable.Range(0, Count), _sink.Datagrams.Select(d => Index(d.Datagram)).Order());
         Assert.Equal(Enumerable.Range(0, Count), received.Datagrams.Select(d => Index(d.Datagram)).Order());
