@@ -28,8 +28,9 @@ internal sealed class RoundHarness
             76561198000000001UL,
             RankedBoard.CurrentId,
             TimingRules.V1,
-            new ClientClaims("test-build", "none", 1),
-            pings);
+            new ClientClaims("test-build", "none", 2),
+            pings,
+            RankedTransports.Wss);
         Round = new RankedRound(Setup, StartUs);
     }
 

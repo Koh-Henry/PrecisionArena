@@ -33,12 +33,13 @@ public sealed record RankedEnvelope(
     int GeneratorVersion,
     TimingRules Timing,
     ClientClaims Claims,
+    string Transport,
     IReadOnlyList<PingSample> Pings,
     IReadOnlyList<RankedTargetRecord> Targets,
     IReadOnlyList<RankedShotRecord> Shots,
     RankedEndRecord End)
 {
-    public const int CurrentFormatVersion = 1;
+    public const int CurrentFormatVersion = 2;
 }
 
 public sealed record RankedRoundRecord(ReplayRecord Replay, RankedEnvelope Envelope);

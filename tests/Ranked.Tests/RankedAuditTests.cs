@@ -154,7 +154,8 @@ public class RankedAuditTests
 
     public static TheoryData<string, string> RecordedNumbers => new()
     {
-        { "formatVersion", "formatVersion: expected 1, got 2" },
+        { "formatVersion", "formatVersion: expected 2, got 1" },
+        { "transport", "transport: expected a known transport, got carrier" },
         { "generatorVersion", "generatorVersion: expected 1, got 2" },
         { "boardId", $"boardId: expected {RankedBoard.CurrentId}, got other" },
         { "targetId", "envelope.targets[1].targetId: expected 1, got 5" },
@@ -175,7 +176,8 @@ public class RankedAuditTests
         RankedRoundRecord r = change is "rejectedReason" or "notRunningReason" ? RankedScenarios.WithRejections() : Completed;
         RankedRoundRecord tampered = change switch
         {
-            "formatVersion" => Tamper.Envelope(r, e => e with { FormatVersion = 2 }),
+            "formatVersion" => Tamper.Envelope(r, e => e with { FormatVersion = 1 }),
+            "transport" => Tamper.Envelope(r, e => e with { Transport = "carrier" }),
             "generatorVersion" => Tamper.Envelope(r, e => e with { GeneratorVersion = 2 }),
             "boardId" => Tamper.Envelope(r, e => e with { BoardId = "other" }),
             "targetId" => Tamper.Envelope(r, e => e with { Targets = Tamper.At(e.Targets, 1, t => t with { TargetId = 5 }) }),
@@ -198,7 +200,7 @@ public class RankedAuditTests
     public void The_record_is_written_in_camelCase_with_lf_and_the_steam_id_as_a_decimal_string()
     {
         string json = RankedRecordSerializer.Serialize(RankedScenarios.AbortedMidRound());
-        Assert.Contains("\n  \"envelope\": {\n    \"formatVersion\": 1,\n    \"roundId\": 42,\n    \"steamId\": \"76561198000000001\",", json, StringComparison.Ordinal);
+        Assert.Contains("\n  \"envelope\": {\n    \"formatVersion\": 2,\n    \"roundId\": 42,\n    \"steamId\": \"76561198000000001\",", json, StringComparison.Ordinal);
         Assert.DoesNotContain("\r", json, StringComparison.Ordinal);
     }
 

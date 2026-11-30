@@ -259,7 +259,7 @@ internal sealed class PlayerConnection : ITickable, IFrameSink
 
         long roundId = NewRoundId();
         var setup = new RankedRoundSetup(
-            roundId, RankedTargetSource.NewRoundKey(), _steamId!.Value, RankedBoard.CurrentId, Timing, _claims!, [.. _rtt.Recent]);
+            roundId, RankedTargetSource.NewRoundKey(), _steamId!.Value, RankedBoard.CurrentId, Timing, _claims!, [.. _rtt.Recent], RankedTransports.Wss);
         _round = new RankedRound(setup, arrivalUs);
         PostLocked(RoundMessages.Starting(roundId));
     }

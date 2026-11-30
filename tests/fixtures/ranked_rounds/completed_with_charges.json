@@ -259,7 +259,7 @@
     }
   },
   "envelope": {
-    "formatVersion": 1,
+    "formatVersion": 2,
     "roundId": 42,
     "steamId": "76561198000000001",
     "boardId": "chaos_click_v1/0ffca93207c22880/g1/t1",
@@ -277,8 +277,9 @@
     "claims": {
       "buildId": "test-build",
       "protectionStatus": "none",
-      "protocolVersion": 1
+      "protocolVersion": 2
     },
+    "transport": "wss",
     "pings": [
       {
         "sentUs": -2000000,

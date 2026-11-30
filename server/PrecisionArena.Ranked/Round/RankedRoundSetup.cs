@@ -11,4 +11,5 @@ public sealed record RankedRoundSetup(
     string BoardId,
     TimingRules Timing,
     ClientClaims Claims,
-    IReadOnlyList<PingSample> RecentPings);
+    IReadOnlyList<PingSample> RecentPings,
+    string Transport);

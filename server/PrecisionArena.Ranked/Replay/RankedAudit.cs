@@ -76,6 +76,11 @@ public static class RankedAudit
         string? board = hash.Length >= 16 ? RankedBoard.IdFor(hash, e.GeneratorVersion, e.Timing.Version) : null;
         m.Check("boardId", board, e.BoardId);
         m.Check("formatVersion", RankedEnvelope.CurrentFormatVersion, e.FormatVersion);
+        if (!RankedTransports.IsKnown(e.Transport))
+        {
+            m.Add($"transport: expected a known transport, got {e.Transport}");
+        }
+
         m.Check("generatorVersion", RankedTargetSource.GeneratorVersion, e.GeneratorVersion);
 
         // Ranked targets come from the round key; a seed would make the replay runner draw practice targets.

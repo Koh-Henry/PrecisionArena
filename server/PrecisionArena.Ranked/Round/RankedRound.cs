@@ -40,6 +40,11 @@ public sealed class RankedRound
     public RankedRound(RankedRoundSetup setup, long startUs)
     {
         ArgumentNullException.ThrowIfNull(setup);
+        if (!RankedTransports.IsKnown(setup.Transport))
+        {
+            throw new ArgumentException($"unknown transport \"{setup.Transport}\"", nameof(setup));
+        }
+
         _setup = setup;
         _startUs = startUs;
         _latestUs = startUs;
@@ -304,6 +309,7 @@ public sealed class RankedRound
             RankedTargetSource.GeneratorVersion,
             _setup.Timing,
             _setup.Claims,
+            _setup.Transport,
             pings,
             _targets.ToArray(),
             _shots.ToArray(),

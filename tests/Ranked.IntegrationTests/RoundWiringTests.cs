@@ -194,6 +194,7 @@ public class RoundWiringTests
 
         var envelope = Assert.Single(server.Store.Snapshot()).Envelope;
         Assert.Equal((Player, new ClientClaims("raw-ranked-client", "none", RankedProtocol.Version)), (envelope.SteamId, envelope.Claims));
+        Assert.Equal(RankedTransports.Wss, envelope.Transport);
 
         // Ping times are kept relative to the round's start.
         int before = envelope.Pings.Count(p => p.SentUs < 0);
