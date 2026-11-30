@@ -18,7 +18,9 @@ if (string.IsNullOrWhiteSpace(options.CertificatePath))
     return 1;
 }
 
-using X509Certificate2 certificate = X509CertificateLoader.LoadPkcs12FromFile(options.CertificatePath, options.CertificatePassword);
+// Exportable: the round channel hands the same key to BouncyCastle for DTLS.
+using X509Certificate2 certificate = X509CertificateLoader.LoadPkcs12FromFile(
+    options.CertificatePath, options.CertificatePassword, X509KeyStorageFlags.Exportable);
 
 // Until Steam login exists the server fails closed: it signs nobody in.
 WebApplication app = RankedServerHost.Build(options, certificate, new UnavailableIdentityVerifier(), new InMemoryRoundStore());

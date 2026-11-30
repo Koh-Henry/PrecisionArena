@@ -13,7 +13,8 @@ namespace PrecisionArena.Ranked.TestSupport;
 /// <summary>
 /// A bare WebSocket client for driving the server frame by frame. It accepts any certificate: these tests are
 /// about the server. A background loop reads every frame; pings are answered and skipped while
-/// <see cref="AutoPong"/> is on, and everything else waits for <see cref="ReceiveAsync{T}"/>.
+/// <see cref="AutoPong"/> is on, a <c>channelOffer</c> waits for <see cref="OfferAsync"/>, and everything else waits
+/// for <see cref="ReceiveAsync{T}"/>.
 /// </summary>
 public sealed class RawRankedClient : IAsyncDisposable
 {
@@ -22,6 +23,7 @@ public sealed class RawRankedClient : IAsyncDisposable
     private readonly ClientWebSocket _socket;
     private readonly SemaphoreSlim _sendLock = new(1, 1);
     private readonly Channel<Received> _inbox = Channel.CreateUnbounded<Received>();
+    private readonly Channel<ChannelOfferMessage> _offers = Channel.CreateUnbounded<ChannelOfferMessage>();
     private readonly Task _receiving;
     private volatile bool _autoPong = true;
     private int _disposed;
@@ -94,6 +96,24 @@ public sealed class RawRankedClient : IAsyncDisposable
         throw new InvalidOperationException(received.Message is null
             ? $"expected {typeof(T).Name}, but the server sent a bad frame: {received.Error}"
             : $"expected {typeof(T).Name}, but received {received.Message}");
+    }
+
+    /// <summary>The next <c>channelOffer</c>, which never reaches <see cref="ReceiveAsync{T}"/>; a timeout or a close throws.</summary>
+    public async Task<ChannelOfferMessage> OfferAsync(TimeSpan timeout)
+    {
+        using var cancel = new CancellationTokenSource(timeout);
+        try
+        {
+            return await _offers.Reader.ReadAsync(cancel.Token);
+        }
+        catch (OperationCanceledException)
+        {
+            throw new TimeoutException($"no {nameof(ChannelOfferMessage)} within {timeout}");
+        }
+        catch (ChannelClosedException)
+        {
+            throw new InvalidOperationException($"the connection closed ({_socket.CloseStatus}) before a {nameof(ChannelOfferMessage)} arrived");
+        }
     }
 
     public async Task<WelcomeMessage> SignInAsync(ulong steamId)
@@ -204,6 +224,7 @@ public sealed class RawRankedClient : IAsyncDisposable
         finally
         {
             _inbox.Writer.TryComplete();
+            _offers.Writer.TryComplete();
         }
     }
 
@@ -219,6 +240,12 @@ public sealed class RawRankedClient : IAsyncDisposable
         if (decoded.Message is PingMessage ping && AutoPong)
         {
             await SendAsync(new PongMessage { PingId = ping.PingId });
+            return;
+        }
+
+        if (decoded.Message is ChannelOfferMessage offer)
+        {
+            _offers.Writer.TryWrite(offer);
             return;
         }
 

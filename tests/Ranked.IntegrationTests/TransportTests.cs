@@ -2,6 +2,7 @@ using System;
 using System.Security.Cryptography;
 using System.Threading.Tasks;
 using PrecisionArena.ClientCore;
+using PrecisionArena.Protocol;
 using PrecisionArena.Ranked.TestSupport;
 using Xunit;
 
@@ -66,7 +67,10 @@ public class TransportTests
         // The server drops a client that misses its pong deadline (3 s), so Ready after 4 s proves the network task answered.
         await Task.Delay(TimeSpan.FromSeconds(4));
 
+        // The pings were answered and never queued. The channel offer waits for the session, which ignores it over WSS.
         Assert.Equal(RankedConnectionState.Ready, connection.State);
+        Assert.True(connection.TryDequeue(out var queued, out _));
+        Assert.IsType<ChannelOfferMessage>(queued);
         Assert.False(connection.TryDequeue(out _, out _));
     }
 }

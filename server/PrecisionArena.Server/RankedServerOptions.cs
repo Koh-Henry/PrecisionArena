@@ -11,4 +11,22 @@ public sealed class RankedServerOptions
     public int VerifyTimeoutMs { get; set; } = 10000;
     public int PongTimeoutMs { get; set; } = 3000;
     public int OutboxCapacity { get; set; } = 256;
+
+    /// <summary>When false there's no UDP round channel and no <c>channelOffer</c>: everything uses WSS.</summary>
+    public bool ChannelEnabled { get; set; } = true;
+
+    /// <summary>The UDP port the round channel listens on; null means the same number as <see cref="Port"/>.</summary>
+    public int? ChannelPort { get; set; }
+
+    /// <summary>The port <c>channelOffer</c> names, for a server behind port forwarding; null means the bound UDP port.</summary>
+    public int? ChannelAdvertisedPort { get; set; }
+
+    /// <summary>How long after <c>channelOffer</c> a connection may still switch to the channel.</summary>
+    public int ChannelSwitchWindowMs { get; set; } = 10000;
+
+    /// <summary>How often the server sends a WebSocket ping frame.</summary>
+    public int KeepAliveIntervalMs { get; set; } = 5000;
+
+    /// <summary>How long the server waits for the answer to a ping frame before it closes the connection.</summary>
+    public int KeepAliveTimeoutMs { get; set; } = 15000;
 }

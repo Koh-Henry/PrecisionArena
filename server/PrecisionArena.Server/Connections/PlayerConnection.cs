@@ -14,13 +14,21 @@ using PrecisionArena.Simulation;
 namespace PrecisionArena.Server;
 
 /// <summary>
-/// One player's WebSocket and their active round. Every piece of state, the round included, is guarded by
-/// <see cref="_gate"/>, which the receive loop, the verification and the scheduler's <see cref="OnTick"/> all take; it
-/// is never held across an await. Frames go out through the <see cref="Outbox"/>, which the <see cref="SocketPump"/>'s
-/// send loop drains to the socket one at a time.
+/// One player's WebSocket, their round channel once bound, and their active round. Every piece of state, the round
+/// included, is guarded by <see cref="_gate"/>, which the receive loop, the verification, the scheduler's
+/// <see cref="OnTick"/> and the channel session's thread all take; it is never held across an await. Frames go out
+/// through the <see cref="Outbox"/>, which the <see cref="SocketPump"/>'s send loop drains to the socket one at a time.
 /// </summary>
+/// <remarks>
+/// <see cref="_gate"/> may be held while a <see cref="BoundChannel"/>'s own lock is taken or its session sends, never
+/// the reverse: the session's thread reads each datagram under the channel's lock, releases it, and only then calls
+/// <see cref="OnChannelReceipt"/>.
+/// </remarks>
 internal sealed class PlayerConnection : ITickable, IFrameSink
 {
+    private const string ChannelDetachedReason = "detached";
+    private const string ConnectionClosedReason = "the connection closed";
+
     private static readonly TimingRules Timing = TimingRules.V1;
     private static readonly string ServerVersion =
         typeof(PlayerConnection).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion ?? "unknown";
@@ -30,6 +38,8 @@ internal sealed class PlayerConnection : ITickable, IFrameSink
     private readonly IIdentityVerifier _verifier;
     private readonly IRoundStore _store;
     private readonly RoundScheduler _scheduler;
+    private readonly ChannelTokens<PlayerConnection>? _channelTokens;
+    private readonly int _channelPort;
     private readonly ILogger<PlayerConnection> _logger;
     private readonly Outbox _outbox;
     private readonly Lock _gate = new();
@@ -52,19 +62,42 @@ internal sealed class PlayerConnection : ITickable, IFrameSink
     private WebSocketCloseStatus _closeStatus;
     private string _closeReason = "";
 
+    // Guarded by _gate. The channel is attached once its bind is accepted, and switched to once the game acknowledges
+    // bound; until then the connection runs on WSS and can let the channel go.
+    private long _offerUs;
+    private BoundChannel? _channel;
+    private uint _boundSequence;
+    private bool _switched;
+
+    /// <summary>
+    /// <paramref name="channelTokens"/> is null when the channel is disabled; otherwise <paramref name="channelPort"/> is
+    /// the UDP port <c>channelOffer</c> names.
+    /// </summary>
     public PlayerConnection(
-        WebSocket socket, RankedServerOptions options, IIdentityVerifier verifier, IRoundStore store, RoundScheduler scheduler, ILogger<PlayerConnection> logger)
+        WebSocket socket,
+        RankedServerOptions options,
+        IIdentityVerifier verifier,
+        IRoundStore store,
+        RoundScheduler scheduler,
+        ChannelTokens<PlayerConnection>? channelTokens,
+        int channelPort,
+        ILogger<PlayerConnection> logger)
     {
         _options = options;
         _verifier = verifier;
         _store = store;
         _scheduler = scheduler;
+        _channelTokens = channelTokens;
+        _channelPort = channelPort;
         _logger = logger;
         _outbox = new Outbox(options.OutboxCapacity);
         _pump = new SocketPump(socket, _outbox, this, logger);
     }
 
     private enum ConnectionState { AwaitingHello, Verifying, Ready, Closed }
+
+    /// <summary>Which way a message from the game came in.</summary>
+    private enum MessagePath { Wss, Channel }
 
     /// <summary>Runs the connection until it has closed: <paramref name="stopping"/> closes it with serverShutdown.</summary>
     public async Task RunAsync(CancellationToken stopping, CancellationToken aborted)
@@ -137,6 +170,11 @@ internal sealed class PlayerConnection : ITickable, IFrameSink
             return;
         }
 
+        if (_channel is not null && !_switched && nowUs - _offerUs > _options.ChannelSwitchWindowMs * 1000L)
+        {
+            DetachChannelLocked($"no switch within {_options.ChannelSwitchWindowMs} ms of the offer");
+        }
+
         if (nowUs >= _nextPingUs)
         {
             long pingId = _nextPingId++;
@@ -147,13 +185,189 @@ internal sealed class PlayerConnection : ITickable, IFrameSink
                 _nextPingUs = nowUs + Timing.PingIntervalMs * 1000L;
             }
 
-            PostLocked(new PingMessage { PingId = pingId, RttMs = (int)(_rtt.EstimateUs / 1000) });
+            PostPingLocked(new PingMessage { PingId = pingId, RttMs = (int)(_rtt.EstimateUs / 1000) });
         }
 
         if (_round is { } round)
         {
             AfterRoundCallLocked(round, round.Advance(nowUs));
         }
+
+        // Last, so whatever this tick enqueued goes out with it; between messages this carries resends and acknowledgements.
+        _channel?.Flush(nowUs);
+    }
+
+    /// <summary>
+    /// The channel's first message was a bind with this connection's token. It's taken only while signed in, with no
+    /// round running and no channel already; <c>bound</c> then goes out on it, and the switch waits for its acknowledgement.
+    /// </summary>
+    internal bool AttachChannel(BoundChannel channel)
+    {
+        lock (_gate)
+        {
+            if (_state != ConnectionState.Ready || _round is not null || _channel is not null)
+            {
+                return false;
+            }
+
+            if (!channel.TryEnqueue(RankedCodec.Encode(new BoundMessage()), out uint sequence))
+            {
+                return false;
+            }
+
+            _channel = channel;
+            _boundSequence = sequence;
+            channel.Flush(ServerClock.NowUs);
+            _logger.LogInformation("Player {SteamId} bound a round channel from {Remote}", _steamId, channel.Session.Remote);
+            return true;
+        }
+    }
+
+    /// <summary>
+    /// What one datagram on the attached channel carried. Its acknowledgement is handled before its messages, so a
+    /// message riding with the acknowledgement of <c>bound</c> already arrives on the switched path.
+    /// </summary>
+    internal void OnChannelReceipt(BoundChannel channel, ChannelReceipt receipt)
+    {
+        // Decoded before the lock, as WSS frames are.
+        var decoded = new List<(RankedDecodeResult<RankedClientMessage> Result, long ArrivalUs)>(receipt.Delivered.Count);
+        foreach (ChannelDelivered delivered in receipt.Delivered)
+        {
+            decoded.Add((RankedCodec.DecodeClient(delivered.Payload), delivered.ArrivalUs));
+        }
+
+        lock (_gate)
+        {
+            if (_state != ConnectionState.Ready || !ReferenceEquals(_channel, channel))
+            {
+                return;
+            }
+
+            try
+            {
+                if (!receipt.Ok)
+                {
+                    RefuseLocked(MessagePath.Channel, $"malformed channel frame: {receipt.Error}");
+                }
+                else if (_switched || channel.AcknowledgedByPeer <= _boundSequence || TrySwitchLocked())
+                {
+                    foreach (var (result, arrivalUs) in decoded)
+                    {
+                        // A message before this one may have closed the connection or let the channel go.
+                        if (_state != ConnectionState.Ready || !ReferenceEquals(_channel, channel))
+                        {
+                            break;
+                        }
+
+                        if (!result.Ok)
+                        {
+                            RefuseLocked(MessagePath.Channel, $"malformed message: {result.Error}");
+                            break;
+                        }
+
+                        OnReadyMessageLocked(result.Message!, arrivalUs, MessagePath.Channel);
+                    }
+                }
+            }
+            catch (Exception e)
+            {
+                _logger.LogError(e, "Handling a channel datagram failed for player {SteamId}", _steamId);
+                FailLocked(RankedErrorCodes.InternalError, "internal error");
+            }
+
+            CloseIfOverflowedLocked();
+        }
+    }
+
+    /// <summary>
+    /// The attached channel's session has closed. A switched channel takes the connection with it; one not switched to
+    /// is simply let go, and the connection carries on over WSS.
+    /// </summary>
+    internal void OnChannelClosed(BoundChannel channel, string reason)
+    {
+        lock (_gate)
+        {
+            if (_state == ConnectionState.Closed || !ReferenceEquals(_channel, channel))
+            {
+                return;
+            }
+
+            _channel = null;
+            if (!_switched)
+            {
+                _logger.LogInformation("Player {SteamId} carries on over WSS: the channel closed ({Reason}) before the switch", _steamId, reason);
+                return;
+            }
+
+            switch (reason)
+            {
+                case ChannelCloseReasons.Flooded:
+                    FailLocked(RankedErrorCodes.ProtocolViolation, "channel flooded");
+                    break;
+                case ChannelCloseReasons.Stopped:
+                    // The listener stops only with the server, whichever of the two hears of it first.
+                    FailLocked(RankedErrorCodes.ServerShutdown, "the server is stopping");
+                    break;
+                default:
+                    LoseLocked($"channel lost: {reason}");
+                    break;
+            }
+        }
+    }
+
+    /// <summary>The game has acknowledged <c>bound</c>. A round already running over WSS keeps it there, and the channel is let go.</summary>
+    private bool TrySwitchLocked()
+    {
+        if (_round is not null)
+        {
+            DetachChannelLocked("a round started over WSS before the switch");
+            return false;
+        }
+
+        _switched = true;
+        _logger.LogInformation("Player {SteamId} switched to the round channel", _steamId);
+        return true;
+    }
+
+    /// <summary>Closes a channel the connection hasn't switched to; the connection carries on over WSS.</summary>
+    private void DetachChannelLocked(string detail)
+    {
+        if (_channel is not { } channel)
+        {
+            return;
+        }
+
+        _channel = null;
+        _logger.LogInformation("Player {SteamId} carries on over WSS: {Detail}", _steamId, detail);
+        channel.Session.Close(ChannelDetachedReason);
+    }
+
+    /// <summary>Pings travel on the path in use: the channel once switched, otherwise WSS.</summary>
+    private void PostPingLocked(PingMessage ping)
+    {
+        if (_switched && _channel is { } channel)
+        {
+            // A refused enqueue marks the channel overflowed, which CloseIfOverflowedLocked turns into a lost connection.
+            channel.TryEnqueue(RankedCodec.Encode(ping), out _);
+            return;
+        }
+
+        PostLocked(ping);
+    }
+
+    /// <summary>
+    /// A message that breaks the path rules. On WSS, or on a channel already switched to, it's a protocol violation; on
+    /// a channel not yet switched to, the channel is let go and the connection carries on over WSS.
+    /// </summary>
+    private void RefuseLocked(MessagePath via, string detail)
+    {
+        if (via == MessagePath.Channel && !_switched)
+        {
+            DetachChannelLocked(detail);
+            return;
+        }
+
+        FailLocked(RankedErrorCodes.ProtocolViolation, detail);
     }
 
     void IFrameSink.OnFrame(ReadOnlySpan<byte> utf8, long arrivalUs) => OnFrame(utf8, arrivalUs);
@@ -189,7 +403,7 @@ internal sealed class PlayerConnection : ITickable, IFrameSink
                         FailLocked(RankedErrorCodes.ProtocolViolation, "a message arrived during sign-in");
                         break;
                     case ConnectionState.Ready:
-                        OnReadyMessageLocked(decoded.Message!, arrivalUs);
+                        OnReadyMessageLocked(decoded.Message!, arrivalUs, MessagePath.Wss);
                         break;
                 }
             }
@@ -227,12 +441,28 @@ internal sealed class PlayerConnection : ITickable, IFrameSink
         _verification = Task.Run(() => VerifyAsync(steamId, ticket));
     }
 
-    private void OnReadyMessageLocked(RankedClientMessage message, long arrivalUs)
+    /// <summary>
+    /// A message from a signed-in game, by the path it came in on. A pong is matched on either path, so pings in flight
+    /// at the switch are still answered. Rounds run over WSS, so their messages are refused on the channel.
+    /// </summary>
+    private void OnReadyMessageLocked(RankedClientMessage message, long arrivalUs, MessagePath via)
     {
         switch (message)
         {
+            case PongMessage pong:
+                OnPongLocked(pong, arrivalUs);
+                break;
             case HelloMessage:
-                FailLocked(RankedErrorCodes.ProtocolViolation, "already signed in");
+                RefuseLocked(via, "already signed in");
+                break;
+            case BindMessage when via == MessagePath.Wss:
+                FailLocked(RankedErrorCodes.ProtocolViolation, "bind is only valid on the channel");
+                break;
+            case BindMessage:
+                RefuseLocked(via, "the channel is already bound");
+                break;
+            case StartRoundMessage or ShotMessage or StopRoundMessage when via == MessagePath.Channel:
+                RefuseLocked(via, "round messages travel over WSS");
                 break;
             case StartRoundMessage:
                 OnStartRoundLocked(arrivalUs);
@@ -242,9 +472,6 @@ internal sealed class PlayerConnection : ITickable, IFrameSink
                 break;
             case StopRoundMessage stop:
                 OnStopRoundLocked(stop, arrivalUs);
-                break;
-            case PongMessage pong:
-                OnPongLocked(pong, arrivalUs);
                 break;
         }
     }
@@ -431,6 +658,13 @@ internal sealed class PlayerConnection : ITickable, IFrameSink
             },
             Best = null,
         });
+        if (_channelTokens is not null)
+        {
+            // Always over WSS. The switch window counts from here.
+            PostLocked(new ChannelOfferMessage { Port = _channelPort, Token = _channelTokens.Issue(this, nowUs) });
+            _offerUs = nowUs;
+        }
+
         _lastPongUs = nowUs;
         _nextPingUs = nowUs + Timing.PingIntervalMs * 1000L;
         _logger.LogInformation("Player {SteamId} signed in", steamId);
@@ -442,12 +676,16 @@ internal sealed class PlayerConnection : ITickable, IFrameSink
     /// </summary>
     private void PostLocked(RankedServerMessage message) => _outbox.TryPost(RankedCodec.Encode(message));
 
-    /// <summary>Ends every handler that posts: a client that stopped reading is lost, and its round is aborted.</summary>
+    /// <summary>Ends every handler that posts: a client that stopped reading or acknowledging is lost, and its round is aborted.</summary>
     private void CloseIfOverflowedLocked()
     {
         if (_outbox.Overflowed)
         {
             LoseLocked("the outbox overflowed");
+        }
+        else if (_channel is { Overflowed: true })
+        {
+            LoseLocked("the channel overflowed");
         }
     }
 
@@ -495,6 +733,15 @@ internal sealed class PlayerConnection : ITickable, IFrameSink
         }
 
         _outbox.Complete();
+
+        // The channel and the connection end together, and an unspent token dies with its connection.
+        _channelTokens?.Revoke(this);
+        if (_channel is { } channel)
+        {
+            _channel = null;
+            channel.Session.Close(ConnectionClosedReason);
+        }
+
         _closing.TrySetResult();
     }
 
