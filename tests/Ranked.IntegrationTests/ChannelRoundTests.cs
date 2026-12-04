@@ -4,8 +4,11 @@ using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
+using System.Net;
 using System.Net.WebSockets;
+using System.Reflection;
 using System.Security.Cryptography;
+using System.Threading;
 using System.Threading.Tasks;
 using Org.BouncyCastle.Tls;
 using PrecisionArena.Protocol;
@@ -19,6 +22,7 @@ namespace PrecisionArena.Ranked.IntegrationTests;
 public class ChannelRoundTests
 {
     private const ulong Player = 76561198000000001;
+    private const ulong OtherPlayer = 76561198000000002;
     private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(5);
     private static readonly TimeSpan OneSecond = TimeSpan.FromSeconds(1);
     private static readonly TimeSpan Quiet = TimeSpan.FromMilliseconds(300);
@@ -221,6 +225,34 @@ public class ChannelRoundTests
     }
 
     [Fact]
+    public async Task A_channel_session_busy_in_dtls_does_not_hold_up_other_players()
+    {
+        await using var server = await TestServer.StartAsync();
+        await using var game = await ChannelGame.StartAsync(server);
+        await using var other = await RawRankedClient.ConnectAsync(server.Port);
+        await other.SignInAsync(OtherPlayer);
+        other.AutoPong = false;
+
+        // The game's pings fall due every interval and go out under its session's lock, which a DTLS receive holds while
+        // it spins through a datagram that yields no record. Held here for good, it must not stop the one scheduler
+        // ticking the other player, whose pings go out over WSS.
+        using (HoldOnlySessionLock(server))
+        {
+            for (int i = 0; i < 3; i++)
+            {
+                var ping = await other.ReceiveAsync<PingMessage>(TimeSpan.FromMilliseconds(600));
+                await other.SendAsync(new PongMessage { PingId = ping.PingId });
+            }
+        }
+
+        // The game's flushes were put off while its session was busy, not lost: its channel carries on.
+        var round = await ChannelRound.StartAsync(game.Channel);
+        var ended = await round.StopAsync(RankedStopReasons.Menu);
+        Assert.Equal((round.Id, RankedTerminals.Aborted, "menu"), (ended.RoundId, ended.Terminal, ended.AbortReason));
+        await game.AssertNothingOnWssAsync();
+    }
+
+    [Fact]
     public async Task A_malformed_frame_after_the_switch_is_a_protocol_violation()
     {
         await using var server = await TestServer.StartAsync();
@@ -325,6 +357,57 @@ public class ChannelRoundTests
         BinaryPrimitives.WriteUInt16BigEndian(record.AsSpan(11), bodyBytes);
         RandomNumberGenerator.Fill(record.AsSpan(13));
         return record;
+    }
+
+    /// <summary>
+    /// Holds the lock of the server's only channel session on a thread of its own until disposed. The lock is the
+    /// session's own, which nothing outside it should ever take, so the test reaches it by reflection.
+    /// </summary>
+    private static HeldLock HoldOnlySessionLock(TestServer server)
+    {
+        const BindingFlags Private = BindingFlags.NonPublic | BindingFlags.Instance;
+        var sessions = typeof(ChannelListener).GetField("_sessions", Private)?.GetValue(server.ChannelListener)
+            as Dictionary<IPEndPoint, ChannelSession> ?? throw new InvalidOperationException("ChannelListener has no _sessions map.");
+        var session = Assert.Single(sessions.Values);
+        var gate = typeof(ChannelSession).GetField("_gate", Private)?.GetValue(session)
+            as Lock ?? throw new InvalidOperationException("ChannelSession has no _gate lock.");
+        return new HeldLock(gate);
+    }
+
+    private sealed class HeldLock : IDisposable
+    {
+        private readonly ManualResetEventSlim _release = new();
+        private readonly Thread _holder;
+
+        public HeldLock(Lock gate)
+        {
+            var held = new ManualResetEventSlim();
+            _holder = new Thread(() =>
+            {
+                gate.Enter();
+                try
+                {
+                    held.Set();
+                    _release.Wait();
+                }
+                finally
+                {
+                    gate.Exit();
+                }
+            })
+            {
+                IsBackground = true,
+                Name = "Session lock holder",
+            };
+            _holder.Start();
+            Assert.True(held.Wait(Timeout), "The session's lock was never free.");
+        }
+
+        public void Dispose()
+        {
+            _release.Set();
+            _holder.Join();
+        }
     }
 
     private static async Task<RankedRoundRecord> StoredRecordAsync(TestServer server, TimeSpan timeout)

@@ -14,11 +14,12 @@ public sealed class TestServer : IAsyncDisposable
 {
     private readonly WebApplication _app;
 
-    private TestServer(WebApplication app, int port, int channelPort, X509Certificate2 certificate, FakeIdentityVerifier verifier, InMemoryRoundStore store)
+    private TestServer(
+        WebApplication app, int port, ChannelListener? channelListener, X509Certificate2 certificate, FakeIdentityVerifier verifier, InMemoryRoundStore store)
     {
         _app = app;
         Port = port;
-        ChannelPort = channelPort;
+        ChannelListener = channelListener;
         Certificate = certificate;
         Verifier = verifier;
         Store = store;
@@ -26,8 +27,11 @@ public sealed class TestServer : IAsyncDisposable
 
     public int Port { get; }
 
+    /// <summary>The round channel's listener, or null when the channel is disabled.</summary>
+    public ChannelListener? ChannelListener { get; }
+
     /// <summary>The round channel's bound UDP port, or 0 when the channel is disabled.</summary>
-    public int ChannelPort { get; }
+    public int ChannelPort => ChannelListener?.Port ?? 0;
 
     public X509Certificate2 Certificate { get; }
 
@@ -52,8 +56,7 @@ public sealed class TestServer : IAsyncDisposable
 
         // Port 0 binds a free port; the bound address is known only once the host has started.
         int port = new Uri(app.Urls.Single()).Port;
-        int channelPort = app.Services.GetService<ChannelListener>()?.Port ?? 0;
-        return new TestServer(app, port, channelPort, certificate, verifier, store);
+        return new TestServer(app, port, app.Services.GetService<ChannelListener>(), certificate, verifier, store);
     }
 
     public async ValueTask DisposeAsync()

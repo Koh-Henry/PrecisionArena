@@ -71,29 +71,77 @@ public sealed class ChannelSession
     /// <summary>Sends one datagram of at most <see cref="ChannelLimits.MaxDatagramBytes"/>. Thread-safe; a no-op once closed.</summary>
     public void Send(ReadOnlySpan<byte> datagram)
     {
+        CheckSize(datagram);
+        Exception? failure;
+        lock (_gate)
+        {
+            failure = SendLocked(datagram);
+        }
+
+        CloseIfFailed(failure);
+    }
+
+    /// <summary>
+    /// <see cref="Send"/> for the round scheduler, which ticks every connection on its one thread and so must never wait
+    /// on one session. <paramref name="next"/> makes the datagram from <paramref name="state"/>, and both it and the send
+    /// run under the session's lock, but only if that lock is free at once. While a DTLS receive holds it, as it does for
+    /// up to a millisecond on a datagram that yields no record, neither runs and this returns false: the caller tries
+    /// again on its next tick, and what was due then is still due. Once closed, <paramref name="next"/> doesn't run.
+    /// </summary>
+    internal bool TrySend<TState>(Func<TState, byte[]?> next, TState state)
+    {
+        if (!_gate.TryEnter())
+        {
+            return false;
+        }
+
+        Exception? failure = null;
+        try
+        {
+            if (_closeReason is null && next(state) is { } datagram)
+            {
+                CheckSize(datagram);
+                failure = SendLocked(datagram);
+            }
+        }
+        finally
+        {
+            _gate.Exit();
+        }
+
+        CloseIfFailed(failure);
+        return true;
+    }
+
+    private static void CheckSize(ReadOnlySpan<byte> datagram)
+    {
         if (datagram.Length > ChannelLimits.MaxDatagramBytes)
         {
             throw new ArgumentException($"A channel datagram holds at most {ChannelLimits.MaxDatagramBytes} bytes.", nameof(datagram));
         }
+    }
 
-        Exception? failure = null;
-        lock (_gate)
+    /// <summary>Sends under the session's lock, unless closed. A failure is returned, to close the session once the lock is released.</summary>
+    private Exception? SendLocked(ReadOnlySpan<byte> datagram)
+    {
+        if (_closeReason is not null || _dtls is null)
         {
-            if (_closeReason is not null || _dtls is null)
-            {
-                return;
-            }
-
-            try
-            {
-                _dtls.Send(datagram);
-            }
-            catch (Exception e)
-            {
-                failure = e;
-            }
+            return null;
         }
 
+        try
+        {
+            _dtls.Send(datagram);
+            return null;
+        }
+        catch (Exception e)
+        {
+            return e;
+        }
+    }
+
+    private void CloseIfFailed(Exception? failure)
+    {
         if (failure is not null)
         {
             _logger.LogWarning(failure, "Sending on round channel session {Remote} failed", Remote);

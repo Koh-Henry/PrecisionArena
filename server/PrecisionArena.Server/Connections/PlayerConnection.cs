@@ -198,7 +198,8 @@ internal sealed class PlayerConnection : ITickable, IFrameSink
         }
 
         // Last, so whatever this tick enqueued goes out with it; between messages this carries resends and acknowledgements.
-        _channel?.Flush(nowUs);
+        // It never waits on a busy session: one thread ticks every player, so a session that's busy now goes next tick.
+        _channel?.TryFlush(nowUs);
     }
 
     /// <summary>

@@ -6,8 +6,9 @@ namespace PrecisionArena.Server;
 
 /// <summary>
 /// One established <see cref="ChannelSession"/> and its <see cref="ChannelDelivery"/>. The delivery isn't thread-safe,
-/// so every use of it takes this channel's own lock, which is a leaf: nothing else is locked under it. A
-/// <see cref="PlayerConnection"/> may hold its own lock while it takes this one, never the reverse.
+/// so every use of it takes this channel's own lock. Under it only <see cref="TryFlush"/> takes another, its session's,
+/// and never waits for it. A <see cref="PlayerConnection"/> may hold its own lock while it takes this one, never the
+/// reverse.
 /// </summary>
 internal sealed class BoundChannel
 {
@@ -86,6 +87,22 @@ internal sealed class BoundChannel
         if (datagram is not null)
         {
             Session.Send(datagram);
+        }
+    }
+
+    /// <summary>
+    /// <see cref="Flush"/> for the scheduler's tick, which must never wait on one session. The delivery layer is polled
+    /// only once the session's lock is held, so while a DTLS receive holds it nothing is polled or sent, and whatever was
+    /// due goes on the next tick.
+    /// </summary>
+    public void TryFlush(long nowUs)
+    {
+        lock (_gate)
+        {
+            if (nowUs >= _delivery.NextPollUs)
+            {
+                Session.TrySend(static due => due.Delivery.Poll(due.NowUs), (Delivery: _delivery, NowUs: nowUs));
+            }
         }
     }
 }
