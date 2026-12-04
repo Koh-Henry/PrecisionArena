@@ -198,6 +198,10 @@ _Avoid_: Penalty
 **Uncounted gap**:
 The wall time from a hit until the next target reaches the player's screen. Round time skips it. It is not the **Gap tick**, which is one tick of round time with no active target.
 
+**Board**:
+The leaderboard for ranked Chaos v1, identified by a board id. There is one board and no seasons. A change to the rules hash, the ranked generator version or the timing rules version starts a new board, and old boards stay stored but aren't shown. A player's entry is their best completed round, and every round records its board id.
+_Avoid_: Season, ladder
+
 **Round key**:
 The 256-bit secret the server draws for each ranked round. Target positions and motion come from it, and it is never sent.
 

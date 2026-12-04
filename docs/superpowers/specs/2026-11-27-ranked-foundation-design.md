@@ -552,6 +552,6 @@ The roadmap estimates P2 at 5–8 person-weeks.
 - **ADR-0003** in `docs/decisions/`. Piece C's M7 reserves 0001 and 0002. It records the plain .NET server with the round channel instead of the headless Godot server, with Steamworks.NET and SQLite. It gives both gate results.
 - **`GLOSSARY.md`:**
   - Update **Ranked**.
-  - Add **Round channel**, **Ranked round**, **Round time** (as against wall time), **Target clock**, **Compensation window**, **Start tick**, **Uncounted gap**, **Official result** and **Round key**.
+  - Add **Round channel**, **Ranked round**, **Round time** (as against wall time), **Target clock**, **Compensation window**, **Start tick**, **Uncounted gap**, **Board**, **Official result** and **Round key**.
 - **`research/threat_model.md`:** a P2 section based on the threat table above.
 - **`docs/toolchain-manifest.md`:** the new packages (BouncyCastle.Cryptography 2.7.0 among them), SteamCMD and the emulator.
