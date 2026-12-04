@@ -4,24 +4,32 @@ using System.Diagnostics;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using PrecisionArena.Server;
 using Xunit;
+using Xunit.Abstractions;
 
 namespace PrecisionArena.Server.Tests;
 
-public class SchedulerTests
+public class SchedulerTests(ITestOutputHelper output)
 {
     [Fact]
     public async Task Scheduler_wakes_at_least_every_four_milliseconds()   // Review Focus 1
     {
         var recorder = new TickRecorder();
-        var scheduler = new RoundScheduler(NullLogger<RoundScheduler>.Instance);
+        var warnings = new WarningRecorder();
+        var scheduler = new RoundScheduler(warnings);
         await scheduler.StartAsync(default);
         scheduler.Register(recorder);
         await Task.Delay(1000);
         await scheduler.StopAsync(default);
-        Assert.True(recorder.GapPercentileUs(95) <= 4_000, $"p95 gap {recorder.GapPercentileUs(95)} µs");
+
+        // A p95 alone can't tell a timer resolution left at 15.6 ms from a busy machine, so the report gives the spread,
+        // when the coarse gaps fell, and whether the scheduler warned that raising the resolution failed.
+        string report = $"{recorder.Describe()}; {warnings.Describe()}";
+        output.WriteLine(report);
+        Assert.True(recorder.GapPercentileUs(95) <= 4_000, $"p95 gap {recorder.GapPercentileUs(95)} µs; {report}");
     }
 
     [Fact]
@@ -118,13 +126,65 @@ public class SchedulerTests
             lock (_ticks)
             {
                 long[] gaps = _ticks.Zip(_ticks.Skip(1), (a, b) => b - a).Order().ToArray();
-                if (gaps.Length == 0)
+                return gaps.Length == 0 ? long.MaxValue : Percentile(gaps, percentile);
+            }
+        }
+
+        /// <summary>The gap spread, and when the gaps of 10 ms or more fell, in ms from the first tick.</summary>
+        public string Describe()
+        {
+            lock (_ticks)
+            {
+                if (_ticks.Count < 2)
                 {
-                    return long.MaxValue;
+                    return $"{_ticks.Count} ticks";
                 }
 
-                int index = (int)Math.Ceiling(gaps.Length * percentile / 100.0) - 1;
-                return gaps[Math.Clamp(index, 0, gaps.Length - 1)];
+                long first = _ticks[0];
+                var gaps = _ticks.Zip(_ticks.Skip(1), (a, b) => (AtMs: (a - first) / 1000, Us: b - a)).ToList();
+                long[] sorted = gaps.Select(g => g.Us).Order().ToArray();
+                var coarse = gaps.Where(g => g.Us >= 10_000).ToList();
+                string coarseAt = coarse.Count == 0 ? "none" : $"{coarse.Count}, from +{coarse[0].AtMs} to +{coarse[^1].AtMs} ms";
+                return $"{_ticks.Count} ticks; gaps p50 {Percentile(sorted, 50)} µs, p95 {Percentile(sorted, 95)}, " +
+                    $"p99 {Percentile(sorted, 99)}, max {sorted[^1]}; over 4 ms: {gaps.Count(g => g.Us > 4_000)}; " +
+                    $"10 ms or more: {coarseAt}";
+            }
+        }
+
+        private static long Percentile(long[] sorted, int percentile)
+        {
+            int index = (int)Math.Ceiling(sorted.Length * percentile / 100.0) - 1;
+            return sorted[Math.Clamp(index, 0, sorted.Length - 1)];
+        }
+    }
+
+    /// <summary>Keeps the scheduler's warnings: it logs one when raising the Windows timer resolution fails.</summary>
+    private sealed class WarningRecorder : ILogger<RoundScheduler>
+    {
+        private readonly List<string> _warnings = new();
+
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+        public bool IsEnabled(LogLevel logLevel) => logLevel >= LogLevel.Warning;
+
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
+        {
+            if (IsEnabled(logLevel))
+            {
+                lock (_warnings)
+                {
+                    _warnings.Add(formatter(state, exception));
+                }
+            }
+        }
+
+        public string Describe()
+        {
+            lock (_warnings)
+            {
+                return _warnings.Count == 0
+                    ? "the scheduler logged no warning (timeBeginPeriod succeeded, or this isn't Windows)"
+                    : $"the scheduler warned: {string.Join(" | ", _warnings)}";
             }
         }
     }
