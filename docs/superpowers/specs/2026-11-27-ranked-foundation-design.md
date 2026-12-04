@@ -77,7 +77,9 @@ Any of these would make the work a failure even if ranked technically works:
 - Encryption is standard TLS.
 - Ranked becomes another `ISessionClient` in `shared/ClientCore`, so tests run the real client against the real server inside `dotnet test`.
 - The Linux build is a single `dotnet publish`.
-- **Downside:** WSS runs over TCP, so one lost packet holds up the messages behind it for about a round trip. Chaos sends few messages, and shots are judged against what was on screen, so the network gate below has to show the cost is acceptable. The roadmap (§5.1) allows WSS on exactly that condition.
+- **Downside:** WSS runs over TCP, so one lost packet holds up the messages behind it for about a round trip. The roadmap (§5.1) allows WSS only if the network gate shows the cost is acceptable.
+- **The gate result (2026-12-04):** rounds over WSS failed profiles B and C on round time lost (B 1.114 s against 0.5 s, C 3.625 s against 1 s). See `docs/ranked-network-gate.md`.
+- **The round channel:** approach A's server stays. Sign-in and the lobby stay on WSS, and a ranked round's messages move to a UDP channel encrypted with DTLS 1.2 (BouncyCastle.Cryptography), repeated until acknowledged, with WSS as the fallback. The channel passes all three profiles. The round channel spec, `2026-11-29-ranked-round-channel-design.md`, has the design, and where it differs from this spec it wins. ADR-0003 records the decision.
 
 **B. A headless Godot server over encrypted ENet (DTLS). The roadmap's default.**
 - It uses UDP, so a lost packet holds nothing else up.
@@ -86,12 +88,12 @@ Any of these would make the work a failure even if ranked technically works:
   - Any peer can call any RPC that's open to clients, so every handler must check who's calling.
   - Tests need two Godot instances running.
   - A Linux server means another Godot export, and those report success even when their build step fails (seen in the R1 spikes).
-- B stays the fallback if the network gate fails.
+- B is no longer needed: the round channel passed the gate.
 
 **Ruled out:**
 - Our own encryption over UDP, for the same reason as our own sign-up.
 - A Godot server over WebSocket, which carries Godot's overhead and TCP's downside.
-- QUIC, because .NET doesn't expose the unreliable datagrams that would help here.
+- QUIC, because .NET doesn't expose the unreliable datagrams that would help here. (The round channel spec rules it out again for other reasons.)
 
 ## How it fits together
 
@@ -105,6 +107,10 @@ sequenceDiagram
     S->>V: BeginAuthSession(ticket, steamId)
     V-->>S: ValidateAuthTicketResponse OK
     S-->>G: welcome {board, timing rules, your best and rank}
+    S-->>G: channelOffer {port, token} (WSS)
+    G->>S: UDP: DTLS 1.2 handshake (cookie, then the pinned key checked)
+    G->>S: bind {token} (channel)
+    S-->>G: bound (channel)
     G->>S: startRound
     S-->>G: roundStarting {roundId, countdown 3 s}
     S-->>G: targetSpawned {target 1, state}
@@ -113,6 +119,8 @@ sequenceDiagram
     S-->>G: shotDecided {hit}, then targetSpawned {target 2}
     S-->>G: roundEnded {official result, rank}
 ```
+
+From `channelOffer` on, the round messages travel on the channel once it is bound (every message from `startRound` down to `roundEnded`, plus `ping` and `pong`), and on WSS if the channel can't be bound. Sign-in and the leaderboard always use WSS. The round channel spec has the binding rules and which messages go where.
 
 ## The ranked round
 
@@ -254,7 +262,7 @@ Practice targets come from SplitMix64, which the code labels "Not for security u
 - **Fail closed:** if Steam can't be reached, nobody signs in. A later report from Steam that a session ticket is no longer valid aborts that player's round.
 
 ## Messages
-- Messages are JSON text frames, one per frame, with a `type` discriminator.
+- Messages are JSON text frames, one per frame, with a `type` discriminator. On the round channel the same JSON travels inside the channel's datagrams (see the round channel spec, "Delivery").
 - They're serialized with source-generated `System.Text.Json`, and unknown members are rejected.
 - A frame is at most 4 KB, and nesting at most 4 levels deep.
 - The DTOs live in `shared/Protocol` as new files, each with a `PayloadLimits` validator in the style of the existing ones.
@@ -277,6 +285,11 @@ Practice targets come from SplitMix64, which the code labels "Not for security u
 | server → game | `ping` | pingId, rttMs (the server's current estimate, so the game can show the ping) | 4 times a second |
 | server → game | `leaderboardPage` | entries (rank, steamId, score, misses, achievedUtc), yourEntry | answer to `leaderboard` |
 | server → game | `error` | code, message | before closing, or for refused requests |
+| server → game | `channelOffer` | port, token (64 lowercase hex) | WSS, right after `welcome` |
+| game → server | `bind` | token | the channel, first message |
+| server → game | `bound` | none | the channel |
+
+The protocol version goes from 1 to 2, because a game must understand `channelOffer`. The round channel spec says which messages travel on WSS and which on the channel.
 
 Error codes form a fixed list: `authFailed`, `versionMismatch`, `blocked`, `busy`, `replaced`, `protocolViolation`, `rateLimited`, `serverShutdown`, `internalError`.
 
@@ -297,7 +310,15 @@ The game still raises `SessionResultDto` through `ISessionClient.Completed`. Its
 | Shape | every field range-checked; unknown `type` or member, null where not allowed | `protocolViolation`, close, round aborted |
 | Shots | the order in "Shots" above, then `RoundSimulation`'s own rules | decision `rejected` with a reason; score and accuracy unchanged |
 
-The game should never send a malformed message, so the server closes the connection rather than skipping one (my call). Every rejection is recorded with its reason.
+| Channel offer | `channelOffer` token: 32 random bytes, single use, valid 10 s, tied to its WSS connection | wrong, expired or reused: drop the DTLS session |
+| Channel handshake | DTLS handshake within 5 s; the first message must be `bind`; the session switches to the channel within 10 s of the offer | drop the session |
+| Channel sessions | at most 64, and 4 per IP address | refuse |
+| Channel datagrams | one DTLS record each; at most 1,200 bytes; a message at most 1,100 bytes; at most 250 a second from a bound peer | `protocolViolation`, connection lost, round aborted |
+| Channel delivery | more than 64 unacknowledged messages, or a malformed datagram | connection lost, round aborted |
+| Transport | a round message on the path not in use; `bind` during a round | `protocolViolation` or drop the session |
+| Liveness (WSS) | WebSocket keep-alive pings every 5 s; closes after 15 s without an answer | connection lost |
+
+The game should never send a malformed message, so the server closes the connection rather than skipping one (my call). Every rejection is recorded with its reason. The message-rate limits count delivered messages, not copies.
 
 ## Aborts
 A round is aborted when any of these happens:
@@ -431,7 +452,7 @@ tests/
 - **Testers:** a small Linux cloud server the owner rents (Ubuntu LTS, 1 vCPU, 1 GB). The runbook, `docs/ranked-server-runbook.md`, covers:
   - creating the service user
   - SteamCMD and the Steamworks SDK Redist
-  - the firewall (SSH and the WSS port only)
+  - the firewall (SSH, the WSS port and the UDP port of the round channel)
   - making the certificate
   - installing the self-contained `linux-x64` publish as a systemd service
   - daily backups on a timer, keeping 14
@@ -448,7 +469,11 @@ tests/
 | Claiming a score, hit or time | the server computes everything; no message has a field for it | none in P2's scope |
 | Learning the seed | never sent; per-target values from a keyed cryptographic generator | steering within one target (above) |
 | Backdating shots | age must fit W, which is bounded by measured ping and the Cap; age and W are recorded | a modified game faking lag gains up to the Cap minus its real ping per target |
-| Reading or changing traffic | TLS with a pinned certificate | the certificate's private key on the server |
+| Reading or changing traffic | TLS on WSS and DTLS on the round channel, both checked against the pinned key | the private key on the server |
+| Using someone else's channel | a single-use, 10 s token, sent only over their TLS connection and bound to it | a broken TLS session |
+| Spoofed UDP and amplification | the DTLS cookie exchange before any state or large reply | none |
+| UDP floods | datagram rate and session limits; unauthenticated datagrams dropped by DTLS | a determined distributed attack (out of scope) |
+| Replayed datagrams | DTLS replay protection; duplicate sequences dropped | none |
 | Flooding or malformed input | the limits table; strict parsing; bounded queues | a determined distributed attack (out of scope) |
 | Tampering with stored results | the database is server-only; admin runs locally; one write per round; a replay hash per round | someone with shell access to the server |
 | Aimbots, macros, modified games | none in P2: protection status and build id are recorded as claims | P3, P4 and P5 |
@@ -475,7 +500,8 @@ tests/
 - **Replay gate:**
   - Every completed round from the integration runs reproduces exactly under `admin verify`, and so does a committed set of ranked golden fixtures.
   - This must hold on both Windows and Linux (roadmap §5.4). CI gains a Linux job for the engine-free and server tests.
-- **Network gate, the first milestone, before anything is built on the transport:**
+- **Round channel tests:** the delivery layer on a simulated lossy link, integration tests for binding, fallback and a wrong pin, and hostile clients for UDP floods and replays. The round channel spec lists them. The Linux CI job runs the channel integration tests.
+- **Network gate, the first milestone, before anything is built on the transport.** It ran twice, over WSS and over the round channel, with the same profiles, budgets and emulator; each report names its transport (`--transport wss` reproduces the TCP baseline). WSS failed B and C and the channel passed all three (`docs/ranked-network-gate.md`).
   - **The bot:** it fires at the target as the game shows it, with acquisition times drawn from 250–600 ms, through a packet-level network emulator, for 20 rounds per profile.
   - **"Round time lost"** is round time during which the game showed the target somewhere other than the server's position (a late change), plus any jumps of the target clock. Start-tick charges come from the Cap, not from the transport, so the gate reports them separately and they don't count against the budget.
 
@@ -486,7 +512,7 @@ tests/
   | C | 150 ms | 2% | ±15 ms | ≥ 99% accepted; ≤ 1 s lost |
 
   - **Budget:** the roadmap sets no network budget, so these numbers are proposals, to revise once measured.
-  - **If profile B fails:** stop and bring the numbers back before building further. Approach B is the fallback.
+  - **If profile B fails:** stop and bring the numbers back before building further. This is what happened over WSS, and the round channel followed.
   - **Emulator:** tc netem on Linux (the cloud server or WSL2) or clumsy on Windows. Both need installing, so ask first.
 - **Manual checks** (a new `docs/phase_2_test_checklist.md`):
   - real Steam sign-in on the owner's PC
@@ -523,9 +549,9 @@ The roadmap estimates P2 at 5–8 person-weeks.
 - How ranked abort reasons map onto `RoundSimulation`'s `AbortReason`: the nearest value goes to the simulation, and the exact ranked reason goes to the envelope.
 
 ## Docs this work updates
-- **ADR-0003** in `docs/decisions/`. Piece C's M7 reserves 0001 and 0002. It records the plain .NET server over WSS instead of the headless Godot server, with Steamworks.NET and SQLite.
+- **ADR-0003** in `docs/decisions/`. Piece C's M7 reserves 0001 and 0002. It records the plain .NET server with the round channel instead of the headless Godot server, with Steamworks.NET and SQLite. It gives both gate results.
 - **`GLOSSARY.md`:**
   - Update **Ranked**.
-  - Add **Ranked round**, **Round time** (as against wall time), **Target clock**, **Compensation window**, **Uncounted gap**, **Board**, **Official result** and **Round key**.
+  - Add **Round channel**, **Ranked round**, **Round time** (as against wall time), **Target clock**, **Compensation window**, **Start tick**, **Uncounted gap**, **Official result** and **Round key**.
 - **`research/threat_model.md`:** a P2 section based on the threat table above.
-- **`docs/toolchain-manifest.md`:** the new packages, SteamCMD and the emulator.
+- **`docs/toolchain-manifest.md`:** the new packages (BouncyCastle.Cryptography 2.7.0 among them), SteamCMD and the emulator.

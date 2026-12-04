@@ -144,7 +144,7 @@ sequenceDiagram
   - One message is at most 1,100 bytes. Every round message is far smaller; the builder confirms the largest, `roundEnded`.
   - A bound peer sending more than 250 datagrams a second is a protocol violation.
   - The foundation spec's message-rate limits count delivered messages, not copies.
-- **Cost.** At most about 60 datagrams a second each way while something is unacknowledged, which is well under 10 KB/s.
+- **Cost.** Measured at round message rates, about 100-150 datagrams a second each way while something is unacknowledged, under the 250 limit.
 
 ## DTLS (my calls)
 - **Protocol:** DTLS 1.2 only.
