@@ -26,6 +26,7 @@ public sealed class ChannelSession
     private readonly IChannelSessionSink _sink;
     private readonly ILogger _logger;
     private readonly DtlsRequest _request;
+    private readonly byte[] _clientRandom;
     private readonly PeerDatagramTransport _transport;
     private readonly Thread _thread;
     private readonly Lock _gate = new();
@@ -55,6 +56,7 @@ public sealed class ChannelSession
         _sink = sink;
         _logger = logger;
         _request = request;
+        _clientRandom = ChannelListener.ClientRandom(verifiedHello).ToArray();
         Remote = remote;
         _transport = new PeerDatagramTransport(socket, remote, verifiedHello);
         _arrivals = new long[maxDatagramsPerSecond];
@@ -111,6 +113,12 @@ public sealed class ChannelSession
 
     /// <summary>True once the handshake has finished and the session is open.</summary>
     internal bool IsEstablished => _established;
+
+    /// <summary>
+    /// True when <paramref name="clientRandom"/> is the random of the ClientHello this session's handshake began from: a
+    /// game sends a fresh one with each new handshake, and the same one in every copy of a hello.
+    /// </summary>
+    internal bool BeganFrom(ReadOnlySpan<byte> clientRandom) => clientRandom.SequenceEqual(_clientRandom);
 
     /// <summary>
     /// Closes the session as <see cref="ChannelCloseReasons.Replaced"/>. The endpoint now belongs to a new handshake, so no

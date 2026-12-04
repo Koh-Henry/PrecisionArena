@@ -1,9 +1,11 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
 using System.Net.WebSockets;
 using System.Threading.Tasks;
+using Org.BouncyCastle.Tls;
 using PrecisionArena.Protocol;
 using PrecisionArena.Ranked.TestSupport;
 using PrecisionArena.Server;
@@ -146,6 +148,46 @@ public class ChannelRoundTests
     }
 
     [Fact]
+    public async Task A_replayed_hello_at_a_switched_session_leaves_the_round_running()
+    {
+        await using var server = await TestServer.StartAsync();
+        var hellos = new ConcurrentQueue<byte[]>();
+        using var relay = new UdpRelay(
+            server.ChannelPort,
+            datagram =>
+            {
+                if (IsClientHello(datagram))
+                {
+                    hellos.Enqueue(datagram);
+                }
+
+                return [datagram];
+            },
+            datagram => [datagram]);
+        await using var game = await ChannelGame.StartAsync(server, channelPort: relay.Port);
+        var round = await ChannelRound.StartAsync(game.Channel);
+        await round.NextAsync<TargetSpawnedMessage>();
+
+        // The game's last hello carries the cookie, which verifies from this endpoint for as long as the server runs: a
+        // late copy of it, or one an on-path attacker replays, byte for byte.
+        var hello = hellos.Last();
+        Assert.True(CookieLength(hello) > 0, "The game's last hello carries no cookie.");
+        relay.SendToServer(hello);
+
+        await round.PumpAsync(Quiet);
+        var shot = round.AimedShot();
+        await game.Channel.SendAsync(shot);
+        var decided = await round.NextAsync<ShotDecidedMessage>();
+        var ended = await round.StopAsync(RankedStopReasons.Restart);
+
+        Assert.Equal((round.Id, shot.Sequence), (decided.RoundId, decided.Sequence));
+        Assert.Equal((round.Id, RankedTerminals.Aborted, "restart"), (ended.RoundId, ended.Terminal, ended.AbortReason));
+        await game.AssertNothingOnWssAsync();
+        Assert.Equal("restart", Assert.Single(server.Store.Snapshot()).Envelope.End.AbortReason);
+        Assert.Empty(StoredRounds.AuditFailures(server.Store));
+    }
+
+    [Fact]
     public async Task A_malformed_frame_after_the_switch_is_a_protocol_violation()
     {
         await using var server = await TestServer.StartAsync();
@@ -219,6 +261,21 @@ public class ChannelRoundTests
         Assert.Empty(server.Store.Snapshot());
     }
 
+    // DTLS 1.2: a record header is 13 bytes and a handshake header 12. A ClientHello's body opens with client_version (2),
+    // random (32) and session_id, then the cookie, each of the last two after a one-byte length.
+    private const int HelloBodyAt = 13 + 12;
+    private const int SessionIdAt = HelloBodyAt + 2 + 32;
+
+    /// <summary>An epoch-0 handshake record carrying a ClientHello.</summary>
+    private static bool IsClientHello(byte[] datagram) =>
+        datagram.Length > SessionIdAt
+        && datagram[0] == ContentType.handshake
+        && datagram[3] == 0
+        && datagram[4] == 0
+        && datagram[13] == HandshakeType.client_hello;
+
+    private static int CookieLength(byte[] hello) => hello[SessionIdAt + 1 + hello[SessionIdAt]];
+
     private static async Task<RankedRoundRecord> StoredRecordAsync(TestServer server, TimeSpan timeout)
     {
         var watch = Stopwatch.StartNew();
@@ -246,9 +303,10 @@ public class ChannelRoundTests
         /// <summary>
         /// Signs in and binds. With <paramref name="switchToChannel"/> it then waits for a ping on the channel, the sign
         /// of the switch, after which WSS stops answering pings so that any message there shows. Without it the game
-        /// never acknowledges anything, so the connection stays on WSS.
+        /// never acknowledges anything, so the connection stays on WSS. The channel goes to <paramref name="channelPort"/>
+        /// when given, a relay's say, and otherwise to the offered port.
         /// </summary>
-        public static async Task<ChannelGame> StartAsync(TestServer server, bool switchToChannel = true)
+        public static async Task<ChannelGame> StartAsync(TestServer server, bool switchToChannel = true, int? channelPort = null)
         {
             var wss = await RawRankedClient.ConnectAsync(server.Port);
             RawChannelClient? channel = null;
@@ -256,7 +314,7 @@ public class ChannelRoundTests
             {
                 await wss.SignInAsync(Player);
                 var offer = await wss.OfferAsync(Timeout);
-                channel = await RawChannelClient.ConnectAsync("127.0.0.1", offer.Port, server.Pin);
+                channel = await RawChannelClient.ConnectAsync("127.0.0.1", channelPort ?? offer.Port, server.Pin);
                 channel.Acknowledge = switchToChannel;
                 channel.AutoPong = false;
                 await channel.SendAsync(new BindMessage { Token = offer.Token });

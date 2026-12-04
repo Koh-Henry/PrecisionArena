@@ -46,7 +46,10 @@ public static class ChannelCloseReasons
     /// <summary>The listener was disposed.</summary>
     public const string Stopped = "stopped";
 
-    /// <summary>A new handshake from the same address and port passed the cookie exchange, so it takes the endpoint over.</summary>
+    /// <summary>
+    /// A new handshake from the same address and port passed the cookie exchange, so it takes the endpoint over. A copy of
+    /// the hello the session began from is no new handshake, and replaces nothing.
+    /// </summary>
     public const string Replaced = "replaced";
 }
 
@@ -62,6 +65,10 @@ public sealed class ChannelListener : IDisposable
     // msg_type (1), length (3), message_seq (2), fragment_offset (3) and fragment_length (3).
     private const int RecordHeaderBytes = 13;
     private const int HandshakeHeaderBytes = 12;
+
+    // A ClientHello's body opens with client_version (2), then the random (32).
+    private const int ClientRandomAt = RecordHeaderBytes + HandshakeHeaderBytes + 2;
+    private const int ClientRandomBytes = 32;
 
     // Room for bursts from every session while the receive thread catches up; the OS may cap it lower.
     private const int ReceiveBufferBytes = 1 << 20;
@@ -259,7 +266,9 @@ public sealed class ChannelListener : IDisposable
             // handshaking keeps its hellos: BouncyCastle handles retransmitted ones itself.
             if (known.IsEstablished && length <= ChannelLimits.UdpPayloadLimit && IsClientHello(buffer.AsSpan(0, length)))
             {
-                if (Verify(socket, remote, buffer, length) is { } reconnection)
+                // A cookie never expires, so a copy of the hello the session began from verifies too: a retransmission
+                // that arrives late, or a replay. Only a hello with a new random starts a new handshake.
+                if (Verify(socket, remote, buffer, length) is { } reconnection && !known.BeganFrom(ClientRandom(buffer.AsSpan(0, length))))
                 {
                     Begin(socket, remote, reconnection, buffer.AsSpan(0, length), replacing: known);
                 }
@@ -337,6 +346,13 @@ public sealed class ChannelListener : IDisposable
         && datagram[3] == 0
         && datagram[4] == 0
         && datagram[RecordHeaderBytes] == HandshakeType.client_hello;
+
+    /// <summary>
+    /// The random of a ClientHello the cookie exchange verified. The verifier takes only a whole hello, unfragmented, in
+    /// the datagram's first record, and it read past the random to reach the cookie, so the random is there.
+    /// </summary>
+    internal static ReadOnlySpan<byte> ClientRandom(ReadOnlySpan<byte> verifiedHello) =>
+        verifiedHello.Slice(ClientRandomAt, ClientRandomBytes);
 
     private int CountFromLocked(IPAddress address)
     {

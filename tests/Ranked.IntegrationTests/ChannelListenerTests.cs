@@ -368,101 +368,6 @@ public sealed class ChannelListenerTests : IDisposable
         await AssertCarriesDataAsync(session, game);
     }
 
-    /// <summary>
-    /// A UDP relay between one link and the listener. Each datagram goes through the direction's shaper, which returns
-    /// what to forward now: nothing to drop or hold it, several to release held ones. Each direction runs on its own
-    /// thread, so a shaper's state needs no lock.
-    /// </summary>
-    private sealed class Relay : IDisposable
-    {
-        private readonly Socket _gameSide = new(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp);
-        private readonly Socket _serverSide = new(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp);
-        private readonly Func<byte[], IEnumerable<byte[]>> _fromGame;
-        private readonly Func<byte[], IEnumerable<byte[]>> _fromServer;
-        private readonly Thread _up;
-        private readonly Thread _down;
-        private volatile EndPoint? _game;
-        private volatile bool _stopping;
-
-        public Relay(int serverPort, Func<byte[], IEnumerable<byte[]>> fromGame, Func<byte[], IEnumerable<byte[]>> fromServer)
-        {
-            _fromGame = fromGame;
-            _fromServer = fromServer;
-            foreach (var socket in new[] { _gameSide, _serverSide })
-            {
-                if (OperatingSystem.IsWindows())
-                {
-                    socket.IOControl(unchecked((int)0x9800000C), new byte[4], null);
-                }
-
-                socket.ReceiveBufferSize = 4 << 20;
-                socket.Bind(new IPEndPoint(IPAddress.Loopback, 0));
-            }
-
-            _serverSide.Connect(new IPEndPoint(IPAddress.Loopback, serverPort));
-            _up = new Thread(() => Pump(_gameSide, Up)) { IsBackground = true, Name = "Relay up" };
-            _down = new Thread(() => Pump(_serverSide, Down)) { IsBackground = true, Name = "Relay down" };
-            _up.Start();
-            _down.Start();
-        }
-
-        public int Port => ((IPEndPoint)_gameSide.LocalEndPoint!).Port;
-
-        public void Dispose()
-        {
-            _stopping = true;
-            _up.Join();
-            _down.Join();
-            _gameSide.Dispose();
-            _serverSide.Dispose();
-        }
-
-        private void Pump(Socket from, Action<byte[], EndPoint> forward)
-        {
-            var buffer = new byte[ushort.MaxValue];
-            while (!_stopping)
-            {
-                try
-                {
-                    if (!from.Poll(100_000, SelectMode.SelectRead))
-                    {
-                        continue;
-                    }
-
-                    EndPoint sender = new IPEndPoint(IPAddress.Any, 0);
-                    var length = from.ReceiveFrom(buffer, ref sender);
-                    forward(buffer.AsSpan(0, length).ToArray(), sender);
-                }
-                catch (SocketException)
-                {
-                    // A reset for a link that has gone, or a send that failed: the relay is as lossy as UDP.
-                }
-            }
-        }
-
-        private void Up(byte[] datagram, EndPoint sender)
-        {
-            _game = sender;
-            foreach (var forwarded in _fromGame(datagram))
-            {
-                _serverSide.Send(forwarded);
-            }
-        }
-
-        private void Down(byte[] datagram, EndPoint sender)
-        {
-            if (_game is not { } game)
-            {
-                return;
-            }
-
-            foreach (var forwarded in _fromServer(datagram))
-            {
-                _gameSide.SendTo(forwarded, game);
-            }
-        }
-    }
-
     /// <summary>The first record's content type and epoch, and its message type if it is an epoch-0 handshake record.</summary>
     private static (int Type, int Epoch, int Message) FirstRecord(byte[] datagram)
     {
@@ -516,7 +421,7 @@ public sealed class ChannelListenerTests : IDisposable
             return datagram[0] == ContentType.application_data && !Volatile.Read(ref passApplicationData) ? [] : [datagram];
         }
 
-        using var relay = new Relay(_listener.Port, datagram => [datagram], FromServer);
+        using var relay = new UdpRelay(_listener.Port, datagram => [datagram], FromServer);
         using var cancellation = new CancellationTokenSource(Patience);
         var connecting = ChannelLink.ConnectAsync("127.0.0.1", relay.Port, Pin, _clock, cancellation.Token);
 
@@ -658,7 +563,7 @@ public sealed class ChannelListenerTests : IDisposable
             return [datagram];
         }
 
-        using var relay = new Relay(_listener.Port, FromGame, FromServer);
+        using var relay = new UdpRelay(_listener.Port, FromGame, FromServer);
         using var cancellation = new CancellationTokenSource(Patience);
         var clock = Stopwatch.StartNew();
         var link = await ChannelLink.ConnectAsync("127.0.0.1", relay.Port, Pin, _clock, cancellation.Token);
