@@ -191,7 +191,7 @@ sequenceDiagram
 | Reading or changing traffic | TLS on WSS and DTLS on the channel, both checked against the pinned key | the private key on the server |
 | Using someone else's channel | a single-use, 10 s token, sent only over their TLS connection and bound to it | a broken TLS session |
 | Spoofed UDP and amplification | the DTLS cookie exchange before any state or large reply | none |
-| UDP floods | datagram rate and session limits; unauthenticated datagrams dropped by DTLS | a determined distributed attack (out of scope) |
+| UDP floods | datagram rate and session limits; unauthenticated datagrams dropped by DTLS; only records DTLS authenticates count toward the rate limit | a determined distributed attack (out of scope) |
 | Replayed datagrams | DTLS replay protection; duplicate sequences dropped | none |
 
 ## Testing and gates
