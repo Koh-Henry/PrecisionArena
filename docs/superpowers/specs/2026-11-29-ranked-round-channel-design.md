@@ -1,6 +1,8 @@
 # Ranked Round Channel: Design
 2026-11-29 · PrecisionArena · Workstream P2 · Status: approved by the owner 2026-11-29
 
+**Outcome, 2026-12-04:** built and gated. The channel passed all three gate profiles (see `docs/ranked-network-gate.md` and ADR-0003), so approach B and a larger WSS budget are no longer needed. The text below is the record of the decision as made.
+
 This design amends the ranked foundation design (`2026-11-27-ranked-foundation-design.md`, "the foundation spec"). Where the two differ, this one wins. Approach A's server stays. What changes is how a round's messages travel: over UDP, encrypted with DTLS from an existing library, with every message repeated until it is acknowledged. WSS stays for sign-in, the lobby and the leaderboard, and carries rounds whenever UDP can't.
 
 Items marked **(my call)** were decided while writing this up, not by the owner. Everything else was decided in the conversation of 2026-11-29.

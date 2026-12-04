@@ -7,7 +7,7 @@ This design builds on the roadmap (`Precision_Arena_Development_Plan_v0.1.md` §
 - export and acceptance: `2026-11-19-phase1-export-acceptance-spec.md`
 - gameplay refinements, which defines Chaos: `2026-11-23-gameplay-refinements-design.md`
 
-Where this design differs from the roadmap, it wins for P2. It changes one roadmap default. §5.1 says to start with a headless Godot server, but this design uses a plain .NET server over WSS, an alternative §5.1 allows (see Approaches). ADR-0003 records the change.
+Where this design differs from the roadmap, it wins for P2. It changes one roadmap default. §5.1 says to start with a headless Godot server, but this design uses a plain .NET server: WSS for sign-in and the lobby, and a UDP round channel (DTLS) for rounds (see Approaches). ADR-0003 records the change.
 
 Items marked **(my call)** were decided while writing this up, not by the owner. Everything else was decided in the design conversation. "The game" means the Godot client.
 
@@ -69,10 +69,10 @@ Any of these would make the work a failure even if ranked technically works:
   - An aborted round gets no score but is still recorded.
   - Replays stay on the server for audits. Players can't view them in P2.
 - **Hosting:** develop and test on the owner's PC, with a server that also runs on Linux. Move it to a small Linux cloud server when testers are invited, so the home network never faces them.
-- **Build approach:** A, a plain .NET server over WSS (below).
+- **Build approach:** A, a plain .NET server using WSS for sign-in and the lobby and a UDP round channel (DTLS) for rounds (below).
 
 ## Approaches
-**A. A plain .NET server over secure WebSocket (WSS). Chosen.**
+**A. A plain .NET server: secure WebSocket (WSS) for sign-in and the lobby, a UDP round channel (DTLS) for rounds. Chosen.**
 - The server is an ordinary .NET program that runs the same `shared/Simulation` code as the game.
 - Encryption is standard TLS.
 - Ranked becomes another `ISessionClient` in `shared/ClientCore`, so tests run the real client against the real server inside `dotnet test`.
