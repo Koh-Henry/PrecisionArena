@@ -3,7 +3,9 @@ $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 $out = Join-Path $root 'artifacts/gate/linux-x64'
 
-dotnet publish (Join-Path $root 'tests/Ranked.NetworkGate') -c Release -r linux-x64 --self-contained -o $out
+# The lock files stay as committed: no lock file is written for this linux-x64 restore, and none is read (a lock path that does not exist).
+$unusedLock = Join-Path $root 'artifacts/gate/unused.lock.json'
+dotnet publish (Join-Path $root 'tests/Ranked.NetworkGate') -c Release -r linux-x64 --self-contained -p:RestorePackagesWithLockFile=false "-p:NuGetLockFilePath=$unusedLock" -o $out
 if ($LASTEXITCODE -ne 0) { [Console]::Error.WriteLine("publish failed ($LASTEXITCODE)"); exit $LASTEXITCODE }
 
 # C:\a\b becomes /mnt/c/a/b.
