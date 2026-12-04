@@ -88,6 +88,41 @@ public class ChannelTransportTests(ITestOutputHelper output)
     }
 
     [Fact]
+    public async Task A_round_started_before_the_offer_stays_on_wss_and_its_shots_are_not_held()
+    {
+        // UDP is blocked, so a channel tried after this round has started would hold its shots until the give-up time.
+        using var blackHole = new UdpBlackHole();
+        await using var server = await TestServer.StartAsync(configure: o => o.ChannelAdvertisedPort = blackHole.Port);
+        using var game = new Game();
+
+        // Raised on WSS's receive task, which reads the channelOffer just behind welcome only once welcome's handlers
+        // have returned: this startRound is routed while the transport has no offer yet, every time.
+        var startRound = new TaskCompletionSource<Task>(TaskCreationOptions.RunContinuationsAsynchronously);
+        game.Transport.Received += (message, _) =>
+        {
+            if (message is WelcomeMessage)
+            {
+                startRound.TrySetResult(game.Transport.SendAsync(new StartRoundMessage(), CancellationToken.None));
+            }
+        };
+        await game.SignInAsync(server);
+        await await startRound.Task.WaitAsync(Timeout);
+
+        var round = await game.PlayStartedRoundAsync(shots: 1);
+        output.WriteLine($"shot decided {round.SlowestDecision.TotalMilliseconds:F0} ms after it was posted");
+
+        Assert.Equal(1, round.Decisions);
+        Assert.InRange(round.SlowestDecision, TimeSpan.Zero, TimeSpan.FromSeconds(1));
+        Assert.Equal(ChannelState.GaveUp, game.Transport.ChannelState);
+        // Not one datagram towards the channel: no handshake, so no channel session was ever established.
+        Assert.Equal(0, blackHole.Dropped);
+        var envelope = Assert.Single(server.Store.Snapshot()).Envelope;
+        Assert.Equal((round.Id, RankedTransports.Wss), (envelope.RoundId, envelope.Transport));
+        Assert.Empty(StoredRounds.AuditFailures(server.Store));
+        Assert.Equal(RankedConnectionState.Ready, game.Connection.State);
+    }
+
+    [Fact]
     public async Task A_wrong_pin_on_the_channel_closes_the_whole_connection()
     {
         using var otherCertificate = TestCertificates.CreateServer();
@@ -167,8 +202,8 @@ public class ChannelTransportTests(ITestOutputHelper output)
         }
     }
 
-    /// <summary>One played round: its id and how many of its shots were decided.</summary>
-    private sealed record PlayedRound(long Id, int Decisions);
+    /// <summary>One played round: its id, how many of its shots were decided, and the longest any shot waited for its decision.</summary>
+    private sealed record PlayedRound(long Id, int Decisions, TimeSpan SlowestDecision);
 
     /// <summary>The game's side: a <see cref="RankedConnection"/> over a <see cref="ChannelRankedTransport"/>, read as the session client would.</summary>
     private sealed class Game : IDisposable
@@ -193,19 +228,28 @@ public class ChannelTransportTests(ITestOutputHelper output)
         /// Starts a round, fires <paramref name="shots"/> aimed shots once the first target shows, each waiting for its
         /// decision, then stops it.
         /// </summary>
-        public async Task<PlayedRound> PlayRoundAsync(int shots)
+        public Task<PlayedRound> PlayRoundAsync(int shots)
         {
             Connection.Post(new StartRoundMessage());
+            return PlayStartedRoundAsync(shots);
+        }
+
+        /// <summary>As <see cref="PlayRoundAsync"/>, for a round whose <c>startRound</c> has already been sent.</summary>
+        public async Task<PlayedRound> PlayStartedRoundAsync(int shots)
+        {
             long roundId = (await NextAsync<RoundStartingMessage>(Timeout)).RoundId;
             int decisions = 0;
+            var slowest = TimeSpan.Zero;
             if (shots > 0)
             {
                 await NextAsync<TargetSpawnedMessage>(Timeout);
                 for (int sequence = 0; sequence < shots; sequence++)
                 {
                     var (targetId, tick, x, y) = _target.AimNow(ServerClock.NowUs);
+                    var wait = Stopwatch.StartNew();
                     Connection.Post(new ShotMessage { RoundId = roundId, Sequence = sequence, TargetId = targetId, TargetTick = tick, X = x, Y = y });
                     var decided = await NextAsync<ShotDecidedMessage>(Timeout);
+                    slowest = TimeSpan.FromTicks(Math.Max(slowest.Ticks, wait.Elapsed.Ticks));
                     Assert.Equal((roundId, sequence), (decided.RoundId, decided.Sequence));
                     decisions++;
                 }
@@ -214,7 +258,7 @@ public class ChannelTransportTests(ITestOutputHelper output)
             Connection.Post(new StopRoundMessage { RoundId = roundId, Reason = RankedStopReasons.Restart });
             var ended = await NextAsync<RoundEndedMessage>(Timeout);
             Assert.Equal(roundId, ended.RoundId);
-            return new PlayedRound(roundId, decisions);
+            return new PlayedRound(roundId, decisions, slowest);
         }
 
         /// <summary>

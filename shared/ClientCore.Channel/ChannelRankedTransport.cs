@@ -18,7 +18,10 @@ public enum ChannelState
     /// <summary><c>bound</c> arrived: round messages and pongs go on the channel.</summary>
     Bound,
 
-    /// <summary>The channel failed or didn't bind in time: everything goes over WSS, for good.</summary>
+    /// <summary>
+    /// The channel failed or didn't bind in time, or was declined because a round message had already gone over WSS:
+    /// everything goes over WSS, for good.
+    /// </summary>
     GaveUp,
 }
 
@@ -29,7 +32,8 @@ public sealed record ChannelTransportOptions(int GiveUpMs = ChannelLimits.GiveUp
 /// The game's ranked transport: WSS, and the UDP round channel once the server offers one. <c>channelOffer</c> and
 /// <c>bound</c> are handled here and never raised. Round messages (<c>startRound</c>, <c>shot</c>, <c>stopRound</c>)
 /// are held while the channel is tried, go on it once bound and over WSS otherwise; pongs go on the channel once bound
-/// and over WSS at once otherwise, so they are never held. Everything else goes over WSS.
+/// and over WSS at once otherwise, so they are never held. Everything else goes over WSS. An offer that comes after a
+/// round message has already gone over WSS is declined, so that round's later messages are never held.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -81,6 +85,7 @@ public sealed class ChannelRankedTransport : IRankedTransport
     private Timer? _giveUpTimer;
     private long _giveUpAtUs;
     private bool _draining;
+    private bool _roundSentOverWss;
     private bool _ended;
 
     private int _closedRaised;
@@ -226,6 +231,12 @@ public sealed class ChannelRankedTransport : IRankedTransport
             return Route.Held;
         }
 
+        if (round && _state == ChannelState.None)
+        {
+            // A round under way on WSS before the offer: an offer now is declined, or its messages would be held.
+            _roundSentOverWss = true;
+        }
+
         return Route.Wss;
     }
 
@@ -243,7 +254,10 @@ public sealed class ChannelRankedTransport : IRankedTransport
     // WSS has ended on its own and may still be sending its close frame, so it's left for Dispose.
     private void OnWssClosed(string reason) => Close(reason, disposeWss: false);
 
-    /// <summary>On WSS's receive task: tries the channel, holding round messages until it binds or is given up.</summary>
+    /// <summary>
+    /// On WSS's receive task: tries the channel, holding round messages until it binds or is given up. Once a round
+    /// message has gone over WSS the offer is declined instead: the state goes straight to <see cref="ChannelState.GaveUp"/>.
+    /// </summary>
     private void OnOffer(ChannelOfferMessage offer, long receiptUs)
     {
         RankedServerEndpoint endpoint;
@@ -251,6 +265,14 @@ public sealed class ChannelRankedTransport : IRankedTransport
         {
             if (_ended || _state != ChannelState.None || _endpoint is null)
             {
+                return;
+            }
+
+            if (_roundSentOverWss)
+            {
+                // The round already runs over WSS, where the rest of its messages must follow at once; the server would
+                // refuse the bind mid-round anyway, and the token is single use. No attempt and no link.
+                _state = ChannelState.GaveUp;
                 return;
             }
 
