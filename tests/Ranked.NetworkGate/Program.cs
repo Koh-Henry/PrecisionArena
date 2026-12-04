@@ -6,6 +6,7 @@ using System.Linq;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
+using PrecisionArena.Ranked;
 using PrecisionArena.Ranked.TestSupport;
 
 namespace PrecisionArena.Ranked.NetworkGate;
@@ -16,7 +17,7 @@ namespace PrecisionArena.Ranked.NetworkGate;
 /// </summary>
 public static class Program
 {
-    private const string Usage = "usage: NetworkGate --profile A|B|C [--rounds 20 | --handshakes <n>] [--parallel 4] [--out <file>] | --netem A|B|C";
+    private const string Usage = "usage: NetworkGate --profile A|B|C [--rounds 20 | --handshakes <n>] [--parallel 4] [--transport channel|wss] [--out <file>] | --netem A|B|C";
 
     private static readonly TimeSpan RoundTimeout = TimeSpan.FromSeconds(180);
 
@@ -58,10 +59,10 @@ public static class Program
 
         Console.WriteLine(string.Create(
             CultureInfo.InvariantCulture,
-            $"profile {report.Profile}: {(report.Passed ? "PASS" : "FAIL")} rounds {report.Rounds} accepted {report.AcceptedPercent:F3}% "
+            $"profile {report.Profile} transport {report.Transport}: {(report.Passed ? "PASS" : "FAIL")} rounds {report.Rounds} accepted {report.AcceptedPercent:F3}% "
             + $"lost mean {report.MeanLostSecondsPerRound:F3}s max {report.MaxLostSecondsPerRound:F3}s charged mean {report.MeanChargedSecondsPerRound:F3}s "
             + $"provisional mismatches {report.ProvisionalMismatches} dropped shots {report.DroppedShots} "
-            + $"rtt p50 {report.RttP50Ms}ms p95 {report.RttP95Ms}ms audit failures {report.AuditFailures} failed rounds {report.FailedRounds.Count} records {report.StoredRecords} emulator applied {report.EmulatorApplied}"));
+            + $"rtt p50 {report.RttP50Ms}ms p95 {report.RttP95Ms}ms audit failures {report.AuditFailures} failed rounds {report.FailedRounds.Count} records {report.StoredRecords} other transport rounds {report.OtherTransportRounds} emulator applied {report.EmulatorApplied}"));
         return report.Passed ? 0 : 1;
     }
 
@@ -92,7 +93,7 @@ public static class Program
             {
                 // A hung round is cut off, and any failure counts against the profile instead of ending the whole run.
                 using var timeout = new CancellationTokenSource(RoundTimeout);
-                var options = new BotOptions(Seed: 1000 + i);
+                var options = new BotOptions(Seed: 1000 + i, UseChannel: arguments.Transport == RankedTransports.Channel);
                 BotRoundReport report = await new RankedBot(server.Endpoint, 76561198100000000UL + (ulong)i, options).PlayRoundAsync(timeout.Token);
                 return (report, (string?)null);
             }
@@ -110,10 +111,10 @@ public static class Program
         var results = await Task.WhenAll(bots);
         BotRoundReport[] rounds = results.Where(r => r.Report is not null).Select(r => r.Report!).ToArray();
         string[] failures = results.Where(r => r.Failure is not null).Select(r => r.Failure!).ToArray();
-        return GateScoring.Score(arguments.Profile, rounds, server.Store.Snapshot(), failures);
+        return GateScoring.Score(arguments.Profile, arguments.Transport, rounds, server.Store.Snapshot(), failures);
     }
 
-    private sealed record Arguments(GateProfile Profile, bool NetemOnly, int Rounds, int? Handshakes, int Parallel, string? Out);
+    private sealed record Arguments(GateProfile Profile, bool NetemOnly, int Rounds, int? Handshakes, int Parallel, string Transport, string? Out);
 
     private static bool TryParse(string[] args, [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out Arguments? parsed, [System.Diagnostics.CodeAnalysis.NotNullWhen(false)] out string? problem)
     {
@@ -125,11 +126,12 @@ public static class Program
         int? handshakes = null;
         int parallel = 4;
         string? output = null;
+        string transport = RankedTransports.Channel;
 
         for (int i = 0; i < args.Length; i++)
         {
             string name = args[i];
-            if (name is not ("--profile" or "--rounds" or "--handshakes" or "--parallel" or "--out" or "--netem") || i + 1 >= args.Length)
+            if (name is not ("--profile" or "--rounds" or "--handshakes" or "--parallel" or "--transport" or "--out" or "--netem") || i + 1 >= args.Length)
             {
                 problem = $"bad argument: {name}";
                 return false;
@@ -144,6 +146,9 @@ public static class Program
                     break;
                 case "--profile":
                     profileName = value;
+                    break;
+                case "--transport" when value is RankedTransports.Channel or RankedTransports.Wss:
+                    transport = value;
                     break;
                 case "--out":
                     output = value;
@@ -170,7 +175,7 @@ public static class Program
             return false;
         }
 
-        parsed = new Arguments(profile, netem, rounds, handshakes, parallel, output);
+        parsed = new Arguments(profile, netem, rounds, handshakes, parallel, transport, output);
         return true;
     }
 }

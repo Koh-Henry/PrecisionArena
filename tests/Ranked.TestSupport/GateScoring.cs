@@ -7,6 +7,8 @@ namespace PrecisionArena.Ranked.TestSupport;
 
 public sealed record GateReport(
     string Profile,
+    string Transport,
+    int OtherTransportRounds,
     int Rounds,
     int ShotsFired,
     int ShotsAccepted,
@@ -53,9 +55,10 @@ public static class GateScoring
 {
     private const double TicksPerSecond = 120.0;
 
-    public static GateReport Score(GateProfile profile, IReadOnlyList<BotRoundReport> rounds, IReadOnlyList<RankedRoundRecord> records, IReadOnlyList<string>? failedRounds = null)
+    public static GateReport Score(GateProfile profile, string expectedTransport, IReadOnlyList<BotRoundReport> rounds, IReadOnlyList<RankedRoundRecord> records, IReadOnlyList<string>? failedRounds = null)
     {
         ArgumentNullException.ThrowIfNull(profile);
+        ArgumentNullException.ThrowIfNull(expectedTransport);
         ArgumentNullException.ThrowIfNull(rounds);
         ArgumentNullException.ThrowIfNull(records);
         failedRounds ??= [];
@@ -88,7 +91,11 @@ public static class GateScoring
 
         // Loopback has no latency of its own: a median far from the profile means netem was not shaping the traffic.
         bool emulatorApplied = rttsUs.Length > 0 && p50 >= 0.7 * profile.RttMs && p50 <= 1.5 * profile.RttMs;
+        // A round that fell back to WSS (or ran on the channel when WSS was asked) says nothing about the transport under test.
+        int otherTransport = records.Count(r => r.Envelope.Transport != expectedTransport);
         bool passed = emulatorApplied
+            && otherTransport == 0
+            && rounds.All(r => r.Transport == expectedTransport)   // the game must agree with the server about the path
             && auditFailures == 0
             && failedRounds.Count == 0
             && records.Count == rounds.Count   // a round without a stored record would escape the audit and the RTT sampling
@@ -96,7 +103,7 @@ public static class GateScoring
             && meanLost <= profile.MaxLostSecondsPerRound;
 
         return new GateReport(
-            profile.Name, rounds.Count, fired, accepted, acceptedPercent, meanLost, maxLost, jumps, meanJump, meanCharged, mismatches, dropped,
+            profile.Name, expectedTransport, otherTransport, rounds.Count, fired, accepted, acceptedPercent, meanLost, maxLost, jumps, meanJump, meanCharged, mismatches, dropped,
             rejections, p50, p95, ShotAges(records), auditFailures, records.Count, failedRounds, emulatorApplied, passed);
     }
 

@@ -21,10 +21,12 @@ public class FullRoundTests
             Assert.True(r.Result.Hits >= 60, $"hits {r.Result.Hits}");
             Assert.Equal(r.ShotsFired, r.ShotsHit);          // loopback: every shot at the shown target is accepted
             Assert.Empty(r.Rejections);
+            Assert.Equal(RankedTransports.Channel, r.Transport);
             Assert.Equal(0, r.Display.LateChanges);
         }
 
         Assert.Equal(2, server.Store.Snapshot().Count);
+        Assert.All(server.Store.Snapshot(), x => Assert.Equal(RankedTransports.Channel, x.Envelope.Transport));
         Assert.Empty(StoredRounds.AuditFailures(server.Store));
         Assert.Equal(reports.Select(r => r.Result.Score).Order(), server.Store.Snapshot().Select(x => x.Replay.Result.Score).Order());
     }

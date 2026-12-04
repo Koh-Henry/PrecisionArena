@@ -30,7 +30,7 @@ public class GateScoringTests
     [Fact]
     public void A_round_set_inside_the_budget_passes()
     {
-        GateReport report = GateScoring.Score(A, [Round(1000, 1000, lateTicks: 6), Round(1000, 1000, lateTicks: 6)], [Stored(), Stored()]);
+        GateReport report = GateScoring.Score(A, RankedTransports.Wss, [Round(1000, 1000, lateTicks: 6), Round(1000, 1000, lateTicks: 6)], [Stored(), Stored()]);
 
         Assert.True(report.EmulatorApplied);
         Assert.Equal(0, report.AuditFailures);
@@ -45,7 +45,7 @@ public class GateScoringTests
     public void Lost_time_over_the_budget_fails()
     {
         // Profile A allows 0.1 s: 13 ticks is 0.108 s on average over the rounds; the max is reported separately.
-        GateReport report = GateScoring.Score(A, [Round(1000, 1000, lateTicks: 14), Round(1000, 1000, lateTicks: 12)], [Stored(), Stored()]);
+        GateReport report = GateScoring.Score(A, RankedTransports.Wss, [Round(1000, 1000, lateTicks: 14), Round(1000, 1000, lateTicks: 12)], [Stored(), Stored()]);
 
         Assert.Equal(13 / 120.0, report.MeanLostSecondsPerRound, 9);
         Assert.Equal(14 / 120.0, report.MaxLostSecondsPerRound, 9);
@@ -55,7 +55,7 @@ public class GateScoringTests
     [Fact]
     public void Lost_time_is_a_mean_over_the_rounds_so_one_long_round_can_pass()
     {
-        GateReport report = GateScoring.Score(A, [Round(1000, 1000, lateTicks: 20), Round(1000, 1000, lateTicks: 0)], [Stored(), Stored()]);
+        GateReport report = GateScoring.Score(A, RankedTransports.Wss, [Round(1000, 1000, lateTicks: 20), Round(1000, 1000, lateTicks: 0)], [Stored(), Stored()]);
 
         Assert.Equal(10 / 120.0, report.MeanLostSecondsPerRound, 9);
         Assert.True(report.Passed);
@@ -64,7 +64,7 @@ public class GateScoringTests
     [Fact]
     public void Acceptance_under_the_budget_fails()
     {
-        GateReport report = GateScoring.Score(A, [Round(1000, 998, lateTicks: 0)], [Stored()]);
+        GateReport report = GateScoring.Score(A, RankedTransports.Wss, [Round(1000, 998, lateTicks: 0)], [Stored()]);
 
         Assert.Equal(99.8, report.AcceptedPercent, 9);
         Assert.False(report.Passed);
@@ -76,7 +76,7 @@ public class GateScoringTests
         RankedRoundRecord record = Stored();
         RankedRoundRecord broken = record with { Envelope = record.Envelope with { RoundKey = "" } };
 
-        GateReport report = GateScoring.Score(A, [Round(1000, 1000, lateTicks: 0), Round(1000, 1000, lateTicks: 0)], [record, broken]);
+        GateReport report = GateScoring.Score(A, RankedTransports.Wss, [Round(1000, 1000, lateTicks: 0), Round(1000, 1000, lateTicks: 0)], [record, broken]);
 
         Assert.Equal(1, report.AuditFailures);
         Assert.False(report.Passed);
@@ -85,7 +85,7 @@ public class GateScoringTests
     [Fact]
     public void Pings_far_from_the_profile_mean_the_emulator_was_not_applied()
     {
-        GateReport report = GateScoring.Score(B, [Round(1000, 1000, lateTicks: 0)], [WithRtt(Stored(), 10_000)]);
+        GateReport report = GateScoring.Score(B, RankedTransports.Wss, [Round(1000, 1000, lateTicks: 0)], [WithRtt(Stored(), 10_000)]);
 
         Assert.Equal(10, report.RttP50Ms);
         Assert.False(report.EmulatorApplied);
@@ -95,7 +95,7 @@ public class GateScoringTests
     [Fact]
     public void A_round_without_a_stored_record_fails_the_gate()
     {
-        GateReport report = GateScoring.Score(A, [Round(1000, 1000, 0), Round(1000, 1000, 0)], [Stored()]);
+        GateReport report = GateScoring.Score(A, RankedTransports.Wss, [Round(1000, 1000, 0), Round(1000, 1000, 0)], [Stored()]);
 
         Assert.Equal(2, report.Rounds);
         Assert.Equal(1, report.StoredRecords);
@@ -103,9 +103,22 @@ public class GateScoringTests
     }
 
     [Fact]
+    public void A_round_on_another_transport_than_asked_fails_the_gate()
+    {
+        RankedRoundRecord wss = Stored();
+        RankedRoundRecord channel = wss with { Envelope = wss.Envelope with { Transport = RankedTransports.Channel } };
+
+        GateReport report = GateScoring.Score(A, RankedTransports.Channel, [Round(1000, 1000, 0), Round(1000, 1000, 0)], [channel, wss]);
+
+        Assert.Equal(1, report.OtherTransportRounds);
+        Assert.Equal(RankedTransports.Channel, report.Transport);
+        Assert.False(report.Passed);
+    }
+
+    [Fact]
     public void A_failed_round_fails_the_gate_and_is_counted()
     {
-        GateReport report = GateScoring.Score(A, [Round(1000, 1000, 0)], [Stored()], ["round 1: timed out"]);
+        GateReport report = GateScoring.Score(A, RankedTransports.Wss, [Round(1000, 1000, 0)], [Stored()], ["round 1: timed out"]);
 
         Assert.Equal(["round 1: timed out"], report.FailedRounds);
         Assert.False(report.Passed);
@@ -114,7 +127,7 @@ public class GateScoringTests
     [Fact]
     public void Charges_are_reported_but_never_fail_the_gate()
     {
-        GateReport report = GateScoring.Score(A, [Round(1000, 1000, lateTicks: 0, chargedTicks: 240)], [Stored()]);
+        GateReport report = GateScoring.Score(A, RankedTransports.Wss, [Round(1000, 1000, lateTicks: 0, chargedTicks: 240)], [Stored()]);
 
         Assert.Equal(2.0, report.MeanChargedSecondsPerRound, 9);
         Assert.True(report.Passed);
@@ -126,7 +139,7 @@ public class GateScoringTests
         BotRoundReport a = Round(1000, 1000, 0) with { Display = new RankedDisplayStats(0, 0, 0, 2, 5, 0, 0) };
         BotRoundReport b = Round(1000, 1000, 0) with { Display = new RankedDisplayStats(0, 0, 0, 1, 0, 0, 0) };
 
-        GateReport report = GateScoring.Score(A, [a, b], [Stored(), Stored()]);
+        GateReport report = GateScoring.Score(A, RankedTransports.Wss, [a, b], [Stored(), Stored()]);
 
         Assert.Equal(3, report.ProvisionalMismatches);
         Assert.Equal(5, report.DroppedShots);
@@ -139,7 +152,7 @@ public class GateScoringTests
         BotRoundReport a = Round(10, 9, 0) with { Rejections = new Dictionary<string, int> { ["tooOld"] = 1 } };
         BotRoundReport b = Round(10, 8, 0) with { Rejections = new Dictionary<string, int> { ["tooOld"] = 1, ["x"] = 1 } };
 
-        GateReport report = GateScoring.Score(A, [a, b], [Stored(), Stored()]);
+        GateReport report = GateScoring.Score(A, RankedTransports.Wss, [a, b], [Stored(), Stored()]);
 
         Assert.Equal(2, report.Rejections["tooOld"]);
         Assert.Equal(1, report.Rejections["x"]);
@@ -155,7 +168,7 @@ public class GateScoringTests
             Envelope = record.Envelope with { Pings = rtts.Select((r, i) => new PingSample(i * 1_000_000L, (i * 1_000_000L) + r)).ToList() },
         };
 
-        GateReport report = GateScoring.Score(A, [Round(10, 10, 0)], [shaped]);
+        GateReport report = GateScoring.Score(A, RankedTransports.Wss, [Round(10, 10, 0)], [shaped]);
 
         Assert.Equal(100, report.RttP50Ms);
         Assert.Equal(190, report.RttP95Ms);
@@ -166,7 +179,7 @@ public class GateScoringTests
     {
         BotRoundReport round = Round(1000, 1000, lateTicks: 6) with { Display = new RankedDisplayStats(1, 6, 0, 0, 0, 2, 6) };
 
-        GateReport report = GateScoring.Score(B, [round], [WithRtt(Stored(), 100_000)]);
+        GateReport report = GateScoring.Score(B, RankedTransports.Wss, [round], [WithRtt(Stored(), 100_000)]);
 
         Assert.Equal(0.1, report.MeanLostSecondsPerRound, 9);
         Assert.Equal(2, report.ClockJumps);
@@ -194,7 +207,7 @@ public class GateScoringTests
             },
         };
 
-        GateShotAges ages = GateScoring.Score(A, [Round(10, 10, 0)], [shaped]).ShotAges;
+        GateShotAges ages = GateScoring.Score(A, RankedTransports.Wss, [Round(10, 10, 0)], [shaped]).ShotAges;
 
         Assert.Equal((15, 75, 75), (ages.P50Ticks, ages.P95Ticks, ages.MaxTicks));
         Assert.Equal(3, ages.LateShots);
@@ -259,5 +272,6 @@ public class GateScoringTests
         hit,
         new Dictionary<string, int>(),
         new RankedDisplayStats(0, lateTicks, chargedTicks, 0, 0, 0, 0),
-        TimeSpan.FromSeconds(60));
+        TimeSpan.FromSeconds(60),
+        RankedTransports.Wss);
 }

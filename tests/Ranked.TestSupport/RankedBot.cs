@@ -4,7 +4,9 @@ using System.Diagnostics;
 using System.Threading;
 using System.Threading.Tasks;
 using PrecisionArena.ClientCore;
+using PrecisionArena.ClientCore.Channel;
 using PrecisionArena.Protocol;
+using PrecisionArena.Ranked;
 
 namespace PrecisionArena.Ranked.TestSupport;
 
@@ -12,7 +14,8 @@ namespace PrecisionArena.Ranked.TestSupport;
 /// <param name="AcquisitionMaxMs">Longest time from a target first showing to the bot's shot.</param>
 /// <param name="FrameHz">How often the bot's thread pumps the session.</param>
 /// <param name="Seed">Seed of the acquisition-time draws.</param>
-public sealed record BotOptions(int AcquisitionMinMs = 250, int AcquisitionMaxMs = 600, int FrameHz = 240, int Seed = 1);
+/// <param name="UseChannel">Whether the bot offers the round channel; otherwise it plays over WSS alone.</param>
+public sealed record BotOptions(int AcquisitionMinMs = 250, int AcquisitionMaxMs = 600, int FrameHz = 240, int Seed = 1, bool UseChannel = true);
 
 /// <summary>What one bot round looked like from the game's side. <see cref="Rejections"/> counts rejected decisions by reason.</summary>
 public sealed record BotRoundReport(
@@ -21,7 +24,8 @@ public sealed record BotRoundReport(
     int ShotsHit,
     IReadOnlyDictionary<string, int> Rejections,
     RankedDisplayStats Display,
-    TimeSpan WallTime);
+    TimeSpan WallTime,
+    string Transport);
 
 /// <summary>
 /// Plays one ranked round through the real game-side client on a dedicated frame thread, clicking each target's centre
@@ -57,7 +61,8 @@ public sealed class RankedBot(RankedServerEndpoint endpoint, ulong steamId, BotO
     {
         var wall = Stopwatch.StartNew();
         var clock = new StopwatchClock();
-        using var transport = new WebSocketRankedTransport(clock);
+        IRankedTransport transport = options.UseChannel ? new ChannelRankedTransport(clock) : new WebSocketRankedTransport(clock);
+        using var transportOwner = transport;
         using var connection = new RankedConnection(transport, clock);
         connection.SignInAsync(endpoint, new FakeSteamIdentity(steamId), "ranked-bot", "none", cancellationToken).GetAwaiter().GetResult();
         using var session = new RankedSessionClient(connection, clock);
@@ -120,6 +125,14 @@ public sealed class RankedBot(RankedServerEndpoint endpoint, ulong steamId, BotO
         session.Completed += r => result = r;
         session.Failed += e => failure ??= e;
 
+        // A round message sent over WSS before the offer is handled makes the transport decline the channel, so the bot waits.
+        if (transport is ChannelRankedTransport channel)
+        {
+            WaitForChannel(channel, clock, cancellationToken);
+        }
+
+        string transportName = transport is ChannelRankedTransport { ChannelState: ChannelState.Bound } ? RankedTransports.Channel : RankedTransports.Wss;
+
         session.Start(new SessionStartRequest { SchemaVersion = 1, RulesetId = "chaos_click_v1", InputCategory = "bot", CustomRules = null });
 
         long frameUs = 1_000_000L / options.FrameHz;
@@ -151,6 +164,16 @@ public sealed class RankedBot(RankedServerEndpoint endpoint, ulong steamId, BotO
         }
 
         wall.Stop();
-        return new BotRoundReport(result!, shotsFired, shotsHit, rejections, session.Stats, wall.Elapsed);
+        return new BotRoundReport(result!, shotsFired, shotsHit, rejections, session.Stats, wall.Elapsed, transportName);
+    }
+
+    private static void WaitForChannel(ChannelRankedTransport channel, StopwatchClock clock, CancellationToken cancellationToken)
+    {
+        long deadlineUs = clock.NowMicroseconds + ((ChannelLimits.GiveUpMs + 1000) * 1000L);
+        while (channel.ChannelState is ChannelState.None or ChannelState.Attempting && clock.NowMicroseconds < deadlineUs)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            Thread.Sleep(5);
+        }
     }
 }
