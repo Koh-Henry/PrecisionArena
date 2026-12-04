@@ -6,6 +6,12 @@
     <!-- Only the test projects consume packages, so only they lock (see the Simulation.Tests csproj). -->
     <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
     <RootNamespace>PrecisionArena.Ranked.IntegrationTests</RootNamespace>
+    <!--
+      The test host blocks two thread-pool threads for the whole run (xUnit's assembly runner and vstest's message loop),
+      and the pool's thread goal starts at the core count. On a 2-4 core CI runner that leaves no thread for new work, so
+      continuations wait up to a second for the pool to inject one, past the shot-age and ping budgets these tests run on.
+    -->
+    <ThreadPoolMinThreads>32</ThreadPoolMinThreads>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../Ranked.TestSupport/PrecisionArena.Ranked.TestSupport.csproj" />
