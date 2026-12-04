@@ -1,9 +1,11 @@
 using System;
+using System.Buffers.Binary;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
 using System.Net.WebSockets;
+using System.Security.Cryptography;
 using System.Threading.Tasks;
 using Org.BouncyCastle.Tls;
 using PrecisionArena.Protocol;
@@ -188,6 +190,37 @@ public class ChannelRoundTests
     }
 
     [Fact]
+    public async Task Forged_records_from_a_players_endpoint_do_not_close_the_channel()
+    {
+        await using var server = await TestServer.StartAsync();
+        using var relay = new UdpRelay(server.ChannelPort);
+        await using var game = await ChannelGame.StartAsync(server, channelPort: relay.Port);
+        var round = await ChannelRound.StartAsync(game.Channel);
+        await round.NextAsync<TargetSpawnedMessage>();
+
+        // Records DTLS can't authenticate, from the game's endpoint, as anyone spoofing its address can send them: more
+        // in a second than the game itself may send.
+        var burst = Stopwatch.StartNew();
+        for (int i = 0; i < 400; i++)
+        {
+            relay.SendToServer(ForgedRecord(i));
+        }
+
+        Assert.True(burst.Elapsed < OneSecond, $"sending took {burst.Elapsed}");
+        await round.PumpAsync(Quiet);
+        var shot = round.AimedShot();
+        await game.Channel.SendAsync(shot);
+        var decided = await round.NextAsync<ShotDecidedMessage>();
+        var ended = await round.StopAsync(RankedStopReasons.Restart);
+
+        Assert.Equal((round.Id, shot.Sequence), (decided.RoundId, decided.Sequence));
+        Assert.Equal((round.Id, RankedTerminals.Aborted, "restart"), (ended.RoundId, ended.Terminal, ended.AbortReason));
+        await game.AssertNothingOnWssAsync();
+        Assert.Equal("restart", Assert.Single(server.Store.Snapshot()).Envelope.End.AbortReason);
+        Assert.Empty(StoredRounds.AuditFailures(server.Store));
+    }
+
+    [Fact]
     public async Task A_malformed_frame_after_the_switch_is_a_protocol_violation()
     {
         await using var server = await TestServer.StartAsync();
@@ -275,6 +308,24 @@ public class ChannelRoundTests
         && datagram[13] == HandshakeType.client_hello;
 
     private static int CookieLength(byte[] hello) => hello[SessionIdAt + 1 + hello[SessionIdAt]];
+
+    /// <summary>
+    /// An application-data record in the session's epoch, with a well-formed header but a body no key made, so DTLS can't
+    /// authenticate it. Its sequence number is far ahead of the game's, clear of the replay window.
+    /// </summary>
+    private static byte[] ForgedRecord(int index)
+    {
+        const int bodyBytes = 48;
+        var record = new byte[13 + bodyBytes];
+        record[0] = (byte)ContentType.application_data;
+        record[1] = 0xFE; // DTLS 1.2
+        record[2] = 0xFD;
+        record[4] = 1; // epoch 1
+        BinaryPrimitives.WriteUInt32BigEndian(record.AsSpan(7), 1_000_000u + (uint)index); // the low bytes of the sequence
+        BinaryPrimitives.WriteUInt16BigEndian(record.AsSpan(11), bodyBytes);
+        RandomNumberGenerator.Fill(record.AsSpan(13));
+        return record;
+    }
 
     private static async Task<RankedRoundRecord> StoredRecordAsync(TestServer server, TimeSpan timeout)
     {

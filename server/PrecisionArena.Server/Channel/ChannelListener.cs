@@ -34,7 +34,10 @@ public interface IChannelSessionSink
 
 public static class ChannelCloseReasons
 {
-    /// <summary>The peer sent more datagrams in a second than the listener allows.</summary>
+    /// <summary>
+    /// The peer sent more records that DTLS authenticated in a second than the listener allows, or, while handshaking,
+    /// more datagrams. Datagrams DTLS drops never count once the session is established: anyone can spoof them.
+    /// </summary>
     public const string Flooded = "flooded";
 
     /// <summary>The peer closed the session with a DTLS close.</summary>

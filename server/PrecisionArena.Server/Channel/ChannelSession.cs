@@ -19,7 +19,6 @@ public sealed class ChannelSession
 {
     private const int ReceiveWaitMs = 100;
     private const int LockedReceiveWaitMs = 1;
-    private const long FloodWindowUs = 1_000_000;
 
     private readonly ChannelListener _listener;
     private readonly ChannelCredentials _credentials;
@@ -31,10 +30,10 @@ public sealed class ChannelSession
     private readonly Thread _thread;
     private readonly Lock _gate = new();
 
-    // The arrival times of the last MaxDatagramsPerSecond datagrams, oldest at _nextArrival. Listener thread only.
-    private readonly long[] _arrivals;
-    private int _nextArrival;
-    private bool _arrivalsFull;
+    // The flood limit. Until the handshake finishes every datagram counts, on the listener's thread; after that only the
+    // records DTLS authenticated count, on the session's thread. Each counter belongs to its one thread.
+    private readonly ArrivalRate _handshakeDatagrams;
+    private readonly ArrivalRate _records;
 
     private DtlsTransport? _dtls;
     private volatile bool _established;
@@ -59,7 +58,8 @@ public sealed class ChannelSession
         _clientRandom = ChannelListener.ClientRandom(verifiedHello).ToArray();
         Remote = remote;
         _transport = new PeerDatagramTransport(socket, remote, verifiedHello);
-        _arrivals = new long[maxDatagramsPerSecond];
+        _handshakeDatagrams = new ArrivalRate(maxDatagramsPerSecond);
+        _records = new ArrivalRate(maxDatagramsPerSecond);
         _thread = new Thread(Run) { IsBackground = true, Name = $"ChannelSession {remote}" };
     }
 
@@ -158,31 +158,23 @@ public sealed class ChannelSession
         }
     }
 
-    /// <summary>A datagram from this session's endpoint, on the listener's thread: counted, then queued for DTLS.</summary>
+    /// <summary>
+    /// A datagram from this session's endpoint, on the listener's thread, queued for DTLS. During the handshake it counts
+    /// toward the flood limit. Once the session is established it doesn't: anyone can send from a spoofed address, so
+    /// only the records DTLS authenticates count (see <see cref="Receive"/>), and the transport's bounded queue drops
+    /// whatever else overflows it.
+    /// </summary>
     internal void OnArrival(ReadOnlySpan<byte> datagram, long arrivalUs)
     {
-        if (IsFlooding(arrivalUs))
+        if (!_established && _handshakeDatagrams.Exceeds(arrivalUs))
         {
-            _logger.LogInformation("Round channel session {Remote} sent more than {Limit} datagrams in a second", Remote, _arrivals.Length);
+            _logger.LogInformation(
+                "Round channel session {Remote} sent more than {Limit} datagrams in a second while handshaking", Remote, _handshakeDatagrams.Limit);
             Close(ChannelCloseReasons.Flooded);
             return;
         }
 
         _transport.Enqueue(datagram, arrivalUs);
-    }
-
-    /// <summary>True when this datagram would make more than the limit within one second, counted over a sliding second.</summary>
-    private bool IsFlooding(long arrivalUs)
-    {
-        if (_arrivalsFull && arrivalUs - _arrivals[_nextArrival] < FloodWindowUs)
-        {
-            return true;
-        }
-
-        _arrivals[_nextArrival] = arrivalUs;
-        _nextArrival = (_nextArrival + 1) % _arrivals.Length;
-        _arrivalsFull |= _nextArrival == 0;
-        return false;
     }
 
     private void Run()
@@ -263,10 +255,21 @@ public sealed class ChannelSession
                 return;
             }
 
-            if (length >= 0)
+            if (length < 0)
             {
-                _sink.OnDatagram(this, buffer.AsSpan(0, length).ToArray(), _transport.LastArrivalUs);
+                // Nothing DTLS authenticated: a forged or replayed record, a duplicate, or a handshake retransmission.
+                continue;
             }
+
+            var arrivalUs = _transport.LastArrivalUs;
+            if (_records.Exceeds(arrivalUs))
+            {
+                _logger.LogInformation("Round channel session {Remote} sent more than {Limit} records in a second", Remote, _records.Limit);
+                Close(ChannelCloseReasons.Flooded);
+                return;
+            }
+
+            _sink.OnDatagram(this, buffer.AsSpan(0, length).ToArray(), arrivalUs);
         }
     }
 
@@ -303,6 +306,43 @@ public sealed class ChannelSession
         {
             _listener.Finished(this);
         }
+    }
+}
+
+/// <summary>
+/// How many arrivals fall within a sliding second, against a limit: the arrival times of the last <see cref="Limit"/>
+/// counted, oldest next. Not thread-safe: each counter has one thread.
+/// </summary>
+internal sealed class ArrivalRate
+{
+    private const long WindowUs = 1_000_000;
+
+    private readonly long[] _arrivals;
+    private int _next;
+    private bool _full;
+
+    public ArrivalRate(int limit)
+    {
+        _arrivals = new long[limit];
+    }
+
+    public int Limit => _arrivals.Length;
+
+    /// <summary>
+    /// True when an arrival at <paramref name="arrivalUs"/> would make more than <see cref="Limit"/> within one second; it
+    /// isn't counted then. Otherwise it's counted and this is false.
+    /// </summary>
+    public bool Exceeds(long arrivalUs)
+    {
+        if (_full && arrivalUs - _arrivals[_next] < WindowUs)
+        {
+            return true;
+        }
+
+        _arrivals[_next] = arrivalUs;
+        _next = (_next + 1) % _arrivals.Length;
+        _full |= _next == 0;
+        return false;
     }
 }
 

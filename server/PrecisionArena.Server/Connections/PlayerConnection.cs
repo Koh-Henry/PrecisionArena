@@ -306,6 +306,7 @@ internal sealed class PlayerConnection : ITickable, IFrameSink
             switch (reason)
             {
                 case ChannelCloseReasons.Flooded:
+                    // Only records DTLS authenticated count toward an established session's limit, so these were the game's.
                     FailLocked(RankedErrorCodes.ProtocolViolation, "channel flooded");
                     break;
                 case ChannelCloseReasons.Stopped:
