@@ -1,0 +1,110 @@
+{
+  "replay": {
+    "replaySchemaVersion": 2,
+    "rulesetVersion": 1,
+    "simulationVersion": 1,
+    "generatorVersion": 1,
+    "arithmeticVersion": 1,
+    "rulesetHash": "0ffca93207c228802b03c62b57d486d558261a3fbe248cba62b6dd851cc88cda",
+    "ruleset": {
+      "rulesetVersion": 1,
+      "mode": "chaos",
+      "tickRate": 120,
+      "durationTicks": 7200,
+      "targetRadius": 32,
+      "lifetimeTicks": 7200,
+      "moveSpeed": 720
+    },
+    "seed": null,
+    "targets": [
+      {
+        "id": 0,
+        "spawnTick": 0,
+        "cx": 427284,
+        "cy": 148891,
+        "dir": 0,
+        "motionSeed": "7107631138185410720"
+      }
+    ],
+    "shots": [],
+    "terminal": {
+      "state": "aborted",
+      "abortReason": "restart",
+      "tick": 0
+    },
+    "result": {
+      "hits": 0,
+      "misses": 0,
+      "expired": 0,
+      "rejected": 0,
+      "score": 0,
+      "accuracyBasisPoints": 0,
+      "medianAcquisitionTicks": null,
+      "meanAcquisitionTicksX1000": null
+    }
+  },
+  "envelope": {
+    "formatVersion": 2,
+    "roundId": 42,
+    "steamId": "76561198000000001",
+    "boardId": "chaos_click_v1/0ffca93207c22880/g1/t1",
+    "roundKey": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+    "generatorVersion": 1,
+    "timing": {
+      "version": 1,
+      "renderMarginTicks": 2,
+      "jitterTicks": 2,
+      "capTicks": 18,
+      "maxAgeTicks": 60,
+      "pingIntervalMs": 250,
+      "pingWindow": 8
+    },
+    "claims": {
+      "buildId": "test-build",
+      "protectionStatus": "none",
+      "protocolVersion": 2
+    },
+    "transport": "wss",
+    "pings": [
+      {
+        "sentUs": -2000000,
+        "receivedUs": -1970000
+      },
+      {
+        "sentUs": -1750000,
+        "receivedUs": -1720000
+      },
+      {
+        "sentUs": -1500000,
+        "receivedUs": -1470000
+      },
+      {
+        "sentUs": -1250000,
+        "receivedUs": -1220000
+      },
+      {
+        "sentUs": -1000000,
+        "receivedUs": -970000
+      },
+      {
+        "sentUs": -750000,
+        "receivedUs": -720000
+      },
+      {
+        "sentUs": -500000,
+        "receivedUs": -470000
+      },
+      {
+        "sentUs": -250000,
+        "receivedUs": -220000
+      }
+    ],
+    "targets": [],
+    "shots": [],
+    "end": {
+      "terminal": "aborted",
+      "abortReason": "restart",
+      "atUs": 1000000
+    }
+  }
+}

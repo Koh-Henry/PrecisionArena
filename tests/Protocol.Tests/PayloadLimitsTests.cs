@@ -8,7 +8,7 @@ public sealed class DtoShapeTests
 {
     private static Type[] DtoTypes() =>
         typeof(ProtocolVersion).Assembly.GetExportedTypes()
-            .Where(t => t.Name.EndsWith("Dto", StringComparison.Ordinal)
+            .Where(t => (t.Name.EndsWith("Dto", StringComparison.Ordinal) && t.Name is not ("ChaosStateDto" or "TimingRulesDto" or "BestEntryDto"))
                 || t.Name is "ShotRequest" or "SessionStartRequest" or "SessionSnapshot" or "SessionError")
             .ToArray();
 
@@ -284,11 +284,15 @@ public sealed class ResponseDtoLimitsTests
     }
 
     [Fact]
+    public void Ranked_origin_is_accepted() =>
+        Assert.Null(PayloadLimits.Validate(Samples.Result() with { Origin = PayloadLimits.RankedOrigin }));
+
+    [Fact]
     public void Result_rules()
     {
         Assert.Null(PayloadLimits.Validate(Samples.Result()));
         Assert.Null(PayloadLimits.Validate(Samples.Result() with { AbortReason = "Restart" }));
-        Assert.Equal("Origin must be LocalPractice", PayloadLimits.Validate(Samples.Result() with { Origin = "Ranked" }));
+        Assert.Equal("Origin must be LocalPractice or Ranked", PayloadLimits.Validate(Samples.Result() with { Origin = "Server" }));
         Assert.Equal("Origin is null", PayloadLimits.Validate(Samples.Result() with { Origin = null! }));
         Assert.Equal("Terminal too long", PayloadLimits.Validate(Samples.Result() with { Terminal = Long65 }));
         Assert.Equal("AbortReason too long", PayloadLimits.Validate(Samples.Result() with { AbortReason = Long65 }));

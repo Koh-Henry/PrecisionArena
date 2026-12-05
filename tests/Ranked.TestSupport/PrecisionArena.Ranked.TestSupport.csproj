@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <RootNamespace>PrecisionArena.Ranked.TestSupport</RootNamespace>
+  </PropertyGroup>
+  <!-- Test helpers shared by the ranked integration tests: no packages, so no lock file. -->
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../server/PrecisionArena.Server/PrecisionArena.Server.csproj" />
+    <ProjectReference Include="../../shared/ClientCore/PrecisionArena.ClientCore.csproj" />
+    <ProjectReference Include="../../shared/ClientCore.Channel/PrecisionArena.ClientCore.Channel.csproj" />
+  </ItemGroup>
+</Project>

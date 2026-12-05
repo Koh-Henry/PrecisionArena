@@ -1,0 +1,203 @@
+using System;
+using System.Threading;
+using System.Threading.Tasks;
+using PrecisionArena.Protocol;
+using Xunit;
+
+namespace PrecisionArena.ClientCore.Tests;
+
+public class RankedConnectionTests
+{
+    private sealed class StubIdentity(ulong steamId, byte[] ticket) : ISteamIdentity
+    {
+        public int Cancels { get; private set; }
+
+        public ulong SteamId => steamId;
+
+        public byte[] GetTicket() => ticket;
+
+        public void CancelTicket() => Cancels++;
+    }
+
+    private static class Fakes
+    {
+        public static readonly RankedServerEndpoint Endpoint = new("127.0.0.1", 4000, "00");
+
+        public static readonly WelcomeMessage Welcome = new()
+        {
+            SteamId = 76561198000000001,
+            ServerVersion = "s",
+            BoardId = "b",
+            Timing = new TimingRulesDto { Version = 1, RenderMarginTicks = 2, JitterTicks = 2, CapTicks = 18, MaxAgeTicks = 60, PingIntervalMs = 250, PingWindow = 8 },
+            Best = null,
+        };
+
+        public static (FakeRankedTransport, RankedConnection) Connection()
+        {
+            var transport = new FakeRankedTransport();
+            return (transport, new RankedConnection(transport, new FakeClock()));
+        }
+    }
+
+    private sealed class ThrowingTicketIdentity : ISteamIdentity
+    {
+        public int Cancels { get; private set; }
+
+        public ulong SteamId => 76561198000000001;
+
+        public byte[] GetTicket() => throw new InvalidOperationException("steam unavailable");
+
+        public void CancelTicket() => Cancels++;
+    }
+
+    private static StubIdentity Identity() => new(76561198000000001, new byte[] { 0x0a, 0x0b });
+
+    private static async Task<(FakeRankedTransport, RankedConnection, StubIdentity)> ReadyAsync()
+    {
+        var (transport, connection) = Fakes.Connection();
+        var identity = Identity();
+        var signIn = connection.SignInAsync(Fakes.Endpoint, identity, "b1", "none", default);
+        await transport.NextSentAsync();
+        transport.Deliver(Fakes.Welcome);
+        await signIn;
+        return (transport, connection, identity);
+    }
+
+    [Fact]
+    public async Task SignIn_sends_hello_with_the_identity_and_claims()
+    {
+        var (transport, connection) = Fakes.Connection();
+        var signIn = connection.SignInAsync(Fakes.Endpoint, new StubIdentity(76561198000000001, new byte[] { 0x0a, 0x0b }), "b1", "none", default);
+        var hello = Assert.IsType<HelloMessage>(await transport.NextSentAsync());
+        Assert.Equal((RankedProtocol.Version, "b1", "none", 76561198000000001UL, "0a0b"), (hello.ProtocolVersion, hello.BuildId, hello.ProtectionStatus, hello.SteamId, hello.Ticket));
+        transport.Deliver(Fakes.Welcome, receiptUs: 5);
+        Assert.Same(Fakes.Welcome, await signIn);
+        Assert.Equal(RankedConnectionState.Ready, connection.State);
+        Assert.Same(Fakes.Welcome, connection.Welcome);
+        Assert.False(connection.TryDequeue(out _, out _));
+    }
+
+    [Fact]
+    public async Task SignIn_fails_with_the_server_error_code()
+    {
+        var (transport, connection) = Fakes.Connection();
+        var identity = Identity();
+        var signIn = connection.SignInAsync(Fakes.Endpoint, identity, "b1", "none", default);
+        await transport.NextSentAsync();
+        transport.Deliver(new ServerErrorMessage { Code = RankedErrorCodes.AuthFailed, Message = "no" });
+        var failure = await Assert.ThrowsAsync<RankedSignInException>(() => signIn);
+        Assert.Equal("authFailed", failure.Code);
+        Assert.Equal(RankedConnectionState.Closed, connection.State);
+        Assert.Equal(1, identity.Cancels);
+        transport.Close("server closed");
+        Assert.Equal(1, identity.Cancels);
+    }
+
+    [Fact]
+    public async Task SignIn_fails_when_the_transport_cannot_connect()
+    {
+        var (transport, connection) = Fakes.Connection();
+        transport.ConnectFailure = new InvalidOperationException("refused");
+        var identity = Identity();
+        var failure = await Assert.ThrowsAsync<RankedSignInException>(() => connection.SignInAsync(Fakes.Endpoint, identity, "b1", "none", default));
+        Assert.Equal(RankedSignInException.ConnectionFailed, failure.Code);
+        Assert.Equal(RankedConnectionState.Closed, connection.State);
+        Assert.Equal(1, identity.Cancels);
+    }
+
+    [Fact]
+    public async Task SignIn_fails_and_releases_the_transport_when_the_ticket_cannot_be_obtained()
+    {
+        var (transport, connection) = Fakes.Connection();
+        var identity = new ThrowingTicketIdentity();
+        var failure = await Assert.ThrowsAsync<RankedSignInException>(() => connection.SignInAsync(Fakes.Endpoint, identity, "b1", "none", default));
+        Assert.Equal(RankedSignInException.ConnectionFailed, failure.Code);
+        Assert.Equal(RankedConnectionState.Closed, connection.State);
+        Assert.True(transport.Disposed);
+        Assert.Empty(transport.Sent);
+
+        // The ticket is fetched before connecting; none was obtained, so there is none to cancel.
+        Assert.Equal(0, identity.Cancels);
+    }
+
+    [Fact]
+    public async Task SignIn_fails_when_the_transport_closes_before_the_welcome()
+    {
+        var (transport, connection) = Fakes.Connection();
+        var identity = Identity();
+        var signIn = connection.SignInAsync(Fakes.Endpoint, identity, "b1", "none", default);
+        await transport.NextSentAsync();
+        transport.Close("socket closed");
+        var failure = await Assert.ThrowsAsync<RankedSignInException>(() => signIn);
+        Assert.Equal(RankedSignInException.ConnectionFailed, failure.Code);
+        Assert.Equal(1, identity.Cancels);
+    }
+
+    [Fact]
+    public async Task SignIn_is_cancelled_by_the_token_and_cancels_the_ticket()
+    {
+        var (transport, connection) = Fakes.Connection();
+        var identity = Identity();
+        using var cts = new CancellationTokenSource();
+        var signIn = connection.SignInAsync(Fakes.Endpoint, identity, "b1", "none", cts.Token);
+        await transport.NextSentAsync();
+        cts.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => signIn);
+        Assert.Equal(RankedConnectionState.Closed, connection.State);
+        Assert.Equal(1, identity.Cancels);
+    }
+
+    [Fact]
+    public async Task Pings_are_answered_on_the_network_task_without_a_pump()
+    {
+        var (transport, connection, _) = await ReadyAsync();
+        await Task.Run(() => transport.Deliver(new PingMessage { PingId = 7, RttMs = 42 }, 9));
+        var pong = Assert.IsType<PongMessage>(await transport.NextSentAsync());
+        Assert.Equal(7, pong.PingId);
+        Assert.False(connection.TryDequeue(out _, out _));
+        Assert.Equal(42, connection.LastRttMs);
+    }
+
+    [Fact]
+    public async Task Other_messages_queue_in_order_with_their_receipt_time()
+    {
+        var (transport, connection, _) = await ReadyAsync();
+        var starting = new RoundStartingMessage { RoundId = 1, CountdownMs = 3000, RulesHash = "h" };
+        var error = new ServerErrorMessage { Code = RankedErrorCodes.Busy, Message = "m" };
+        transport.Deliver(starting, 100);
+        transport.Deliver(new PingMessage { PingId = 1, RttMs = 5 }, 150);
+        transport.Deliver(error, 200);
+
+        Assert.True(connection.TryDequeue(out var first, out var firstUs));
+        Assert.Same(starting, first);
+        Assert.Equal(100, firstUs);
+        Assert.True(connection.TryDequeue(out var second, out var secondUs));
+        Assert.Same(error, second);
+        Assert.Equal(200, secondUs);
+        Assert.False(connection.TryDequeue(out _, out _));
+    }
+
+    [Fact]
+    public async Task Post_sends_in_order_after_sign_in()
+    {
+        var (transport, connection, _) = await ReadyAsync();
+        connection.Post(new StartRoundMessage());
+        connection.Post(new StopRoundMessage { RoundId = 1, Reason = RankedStopReasons.Menu });
+        Assert.IsType<StartRoundMessage>(await transport.NextSentAsync());
+        Assert.IsType<StopRoundMessage>(await transport.NextSentAsync());
+    }
+
+    [Fact]
+    public async Task A_server_close_marks_the_connection_closed_and_cancels_the_ticket()
+    {
+        var (transport, connection, identity) = await ReadyAsync();
+        transport.Close("bye");
+        Assert.Equal(RankedConnectionState.Closed, connection.State);
+        Assert.Equal("bye", connection.CloseReason);
+        Assert.Equal(1, identity.Cancels);
+        connection.Post(new StartRoundMessage());
+        connection.Dispose();
+        Assert.Equal(1, identity.Cancels);
+        Assert.True(transport.Disposed);
+    }
+}

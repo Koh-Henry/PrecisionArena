@@ -41,7 +41,8 @@ public static class ReplaySerializer
         return Deserialize(Encoding.UTF8.GetBytes(json));
     }
 
-    private static JsonSerializerOptions CreateOptions()
+    /// <summary>A new options instance with the replay format's settings.</summary>
+    public static JsonSerializerOptions CreateOptions()
     {
         var options = new JsonSerializerOptions
         {

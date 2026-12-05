@@ -11,7 +11,7 @@ The only kind of play in Phase 1: offline, fully client-controlled and explicitl
 _Avoid_: Verified, official, ranked (for any Phase 1 result)
 
 **Ranked**:
-Future server-owned play (workstream P2) whose results the server produces and persists. It doesn't exist in Phase 1.
+Server-owned play (workstream P2) whose results the server produces and persists. Its rounds run over WSS and the **Round channel**. It is built in P2 and doesn't exist in Phase 1.
 _Avoid_: Competitive, online (as synonyms for ranked)
 
 **Mode**:
@@ -169,6 +169,45 @@ _Avoid_: Ruleset, options
 
 **History**:
 The local list of past round summaries that personal bests are derived from. It is editable by the player and so is untrusted.
+
+### Ranked play
+
+**Ranked round**:
+A round the server runs and judges: the server owns the clock, the targets and every decision. It has 7200 ticks of round time, ending as completed or aborted.
+_Avoid_: Online round
+
+**Round channel**:
+The DTLS-encrypted UDP path a ranked round's messages take once it is bound. Every message is repeated until it is acknowledged. WSS carries the round when the channel can't be bound.
+_Avoid_: UDP mode, fast path
+
+**Round time**:
+Time counted in a ranked round: ticks during which a target is on the player's screen. Compare wall time, which also includes the uncounted gaps.
+_Avoid_: Game time
+
+**Target clock**:
+A target's own tick count, which reads 0 when it reaches the player's screen. Shots name the target and the tick on its clock.
+
+**Compensation window**:
+How old a shot may be and still cost no round time: the measured round trip plus the render margin and a jitter tolerance, up to the Cap. Written W.
+_Avoid_: Lag allowance
+
+**Start tick**:
+The tick a target's clock starts at when its predecessor's hit was older than the compensation window. It is the charge: those ticks count as round time.
+_Avoid_: Penalty
+
+**Uncounted gap**:
+The wall time from a hit until the next target reaches the player's screen. Round time skips it. It is not the **Gap tick**, which is one tick of round time with no active target.
+
+**Board**:
+The leaderboard for ranked Chaos v1, identified by a board id. There is one board and no seasons. A change to the rules hash, the ranked generator version or the timing rules version starts a new board, and old boards stay stored but aren't shown. A player's entry is their best completed round, and every round records its board id.
+_Avoid_: Season, ladder
+
+**Round key**:
+The 256-bit secret the server draws for each ranked round. Target positions and motion come from it, and it is never sent.
+
+**Official result**:
+The result the server computes from its own judged shots and stores for a ranked round. Nothing the game claims becomes part of it.
+_Avoid_: Verified result (as a synonym)
 
 ### Replay and verification
 

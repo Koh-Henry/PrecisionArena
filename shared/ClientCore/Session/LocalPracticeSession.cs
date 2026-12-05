@@ -29,6 +29,9 @@ public sealed class LocalPracticeSession : ISessionClient
     private readonly Queue<ShotRequest> _shots = new();
     private readonly List<ShotOutcomeDto> _pendingOutcomes = new();
     private readonly List<SessionError> _pendingErrors = new();
+    private readonly Func<bool> _isDisposed;
+    private readonly Action<Exception> _reportFault;
+    private readonly Action<Exception> _countFault;
     private SessionSnapshot? _pendingSnapshot;
     private SessionResultDto? _pendingResult;
     private SessionStartRequest? _pendingStart;
@@ -57,6 +60,16 @@ public sealed class LocalPracticeSession : ISessionClient
         _entropy = entropy;
         _limits = limits ?? SessionLimits.Default;
         _lastSnapshotKey = new SnapshotKey(SessionPhase.Idle, NoRound, 0, 0, 0, 0, -1, 0, 0);
+        _isDisposed = () => _disposed;
+        _reportFault = ex =>
+        {
+            HandlerFaults++;
+            if (!_disposed)
+            {
+                _pendingErrors.Add(SessionErrors.HandlerFault(ex));
+            }
+        };
+        _countFault = _ => HandlerFaults++;
     }
 
     public event Action<SessionSnapshot>? StateChanged;
@@ -87,7 +100,7 @@ public sealed class LocalPracticeSession : ISessionClient
 
         if (_pendingStart is not null || Phase is SessionPhase.Preparing or SessionPhase.Countdown or SessionPhase.Running or SessionPhase.Finalizing)
         {
-            _pendingErrors.Add(Error(SessionErrorCodes.Busy, "A round is already starting or running."));
+            _pendingErrors.Add(SessionErrors.Create(SessionErrorCodes.Busy, "A round is already starting or running."));
             return;
         }
 
@@ -197,7 +210,7 @@ public sealed class LocalPracticeSession : ISessionClient
                     AbortRound(ToAbortReason(reason), display ? SessionErrorCodes.DisplayChanged : null);
                     if (display)
                     {
-                        _pendingErrors.Add(Error(SessionErrorCodes.DisplayChanged, "The window changed size during the round."));
+                        _pendingErrors.Add(SessionErrors.Create(SessionErrorCodes.DisplayChanged, "The window changed size during the round."));
                     }
                 }
             }
@@ -239,15 +252,6 @@ public sealed class LocalPracticeSession : ISessionClient
         StopReason.FocusLoss => AbortReason.FocusLoss,
         _ => AbortReason.Failure,
     };
-
-    private static SessionError Error(string code, string message) => new()
-    {
-        Code = code,
-        Message = message.Length <= PayloadLimits.MaxMessageLength ? message : message[..PayloadLimits.MaxMessageLength],
-    };
-
-    private static T Checked<T>(T dto, string? problem) =>
-        problem is null ? dto : throw new InvalidOperationException($"outbound {typeof(T).Name}: {problem}");
 
     private void Prepare(SessionStartRequest start)
     {
@@ -322,7 +326,7 @@ public sealed class LocalPracticeSession : ISessionClient
             }
 
             ShotOutcomeDto outcome = SessionMapper.Outcome(RoundId, decision, _hits, _misses);
-            _pendingOutcomes.Add(Checked(outcome, PayloadLimits.Validate(outcome)));
+            _pendingOutcomes.Add(SessionErrors.Checked(outcome, PayloadLimits.Validate(outcome)));
         }
 
         if (sim.State == RoundState.Running)
@@ -367,7 +371,7 @@ public sealed class LocalPracticeSession : ISessionClient
         ReplayRecord replay = ReplayRecorder.From(sim, rules, _seed);
         ReplayReport selfCheck = ReplaySelfCheck.Run(replay);
         SessionResultDto dto = SessionMapper.Result(RoundId, rules, _rulesHash, result);
-        dto = Checked(dto, PayloadLimits.Validate(dto));
+        dto = SessionErrors.Checked(dto, PayloadLimits.Validate(dto));
         LastRound = new CompletedRound(dto, _rulesetId, rules, _inputCategory, replay, selfCheck, abortDetail);
         Phase = result.Terminal == RoundState.Completed ? SessionPhase.Completed : SessionPhase.Aborted;
         _pendingResult = dto;
@@ -377,12 +381,12 @@ public sealed class LocalPracticeSession : ISessionClient
     {
         int tick = _sim?.CurrentTick ?? 0;
         ShotOutcomeDto outcome = SessionMapper.Rejected(request, reason, tick, _hits, _misses);
-        _pendingOutcomes.Add(Checked(outcome, PayloadLimits.Validate(outcome)));
+        _pendingOutcomes.Add(SessionErrors.Checked(outcome, PayloadLimits.Validate(outcome)));
     }
 
     private void Fail(Exception ex)
     {
-        _pendingErrors.Add(Error(SessionErrorCodes.InternalError, ex.GetType().Name));
+        _pendingErrors.Add(SessionErrors.Create(SessionErrorCodes.InternalError, ex.GetType().Name));
         try
         {
             if (Phase == SessionPhase.Running && _sim is { State: RoundState.Running } sim)
@@ -467,7 +471,7 @@ public sealed class LocalPracticeSession : ISessionClient
             Misses = misses,
             Expired = expired,
         };
-        _pendingSnapshot = Checked(snapshot, PayloadLimits.Validate(snapshot));
+        _pendingSnapshot = SessionErrors.Checked(snapshot, PayloadLimits.Validate(snapshot));
     }
 
     /// <summary>
@@ -497,69 +501,29 @@ public sealed class LocalPracticeSession : ISessionClient
 
                 foreach (ShotOutcomeDto outcome in outcomes)
                 {
-                    Raise(ShotResolved, outcome, reportFault: true);
+                    SessionEvents.Raise(ShotResolved, outcome, _isDisposed, _reportFault);
                 }
 
                 if (snapshot is not null)
                 {
-                    Raise(StateChanged, snapshot, reportFault: true);
+                    SessionEvents.Raise(StateChanged, snapshot, _isDisposed, _reportFault);
                 }
 
                 foreach (SessionError error in errors)
                 {
                     // A Failed handler that throws is only counted; reporting it through Failed again could loop.
-                    Raise(Failed, error, reportFault: false);
+                    SessionEvents.Raise(Failed, error, _isDisposed, _countFault);
                 }
 
                 if (result is not null)
                 {
-                    Raise(Completed, result, reportFault: true);
+                    SessionEvents.Raise(Completed, result, _isDisposed, _reportFault);
                 }
             }
         }
         finally
         {
             _flushing = false;
-        }
-    }
-
-    private void Raise<T>(Action<T>? handlers, T value, bool reportFault)
-    {
-        if (handlers is null)
-        {
-            return;
-        }
-
-        if (handlers.HasSingleTarget)
-        {
-            Invoke(handlers, value, reportFault);
-            return;
-        }
-
-        foreach (Delegate handler in handlers.GetInvocationList())
-        {
-            if (_disposed)
-            {
-                return;
-            }
-
-            Invoke((Action<T>)handler, value, reportFault);
-        }
-    }
-
-    private void Invoke<T>(Action<T> handler, T value, bool reportFault)
-    {
-        try
-        {
-            handler(value);
-        }
-        catch (Exception ex)
-        {
-            HandlerFaults++;
-            if (reportFault && !_disposed)
-            {
-                _pendingErrors.Add(Error(SessionErrorCodes.InternalError, $"An event handler threw {ex.GetType().Name}."));
-            }
         }
     }
 

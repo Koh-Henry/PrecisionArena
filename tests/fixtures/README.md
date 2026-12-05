@@ -362,6 +362,8 @@ PA_WRITE_FIXTURES=1 dotnet test tests/Simulation.Tests --filter FullyQualifiedNa
 
 Commit them and review the diff. CI never sets the variable; the replay tests fail when a fixture is missing.
 
+`ranked_rounds/completed_with_charges` and `ranked_rounds/aborted_in_countdown` are ranked round records (the replay and its envelope), written the same way by `RankedFixtureWriter` (tests/Ranked.Tests, `--filter FullyQualifiedName~RankedFixtureWriter`); `GoldenRankedTests` audits each one and checks that it re-serializes byte for byte.
+
 ## Must fail
 
 `unsupported_schema.json` has `replaySchemaVersion: 99` and must throw `UnsupportedReplayException`.

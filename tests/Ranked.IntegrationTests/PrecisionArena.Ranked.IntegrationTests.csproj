@@ -1,0 +1,34 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <IsPackable>false</IsPackable>
+    <IsTestProject>true</IsTestProject>
+    <!-- Only the test projects consume packages, so only they lock (see the Simulation.Tests csproj). -->
+    <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
+    <RootNamespace>PrecisionArena.Ranked.IntegrationTests</RootNamespace>
+    <!--
+      The test host blocks two thread-pool threads for the whole run (xUnit's assembly runner and vstest's message loop),
+      and the pool's thread goal starts at the core count. On a 2-4 core CI runner that leaves no thread for new work, so
+      continuations wait up to a second for the pool to inject one, past the shot-age and ping budgets these tests run on.
+    -->
+    <ThreadPoolMinThreads>32</ThreadPoolMinThreads>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Ranked.TestSupport/PrecisionArena.Ranked.TestSupport.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="../fixtures/ranked_rounds/*.json" LinkBase="fixtures/ranked_rounds" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="coverlet.msbuild" Version="[10.1.1]">
+      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+      <PrivateAssets>all</PrivateAssets>
+    </PackageReference>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="[18.12.0]" />
+    <PackageReference Include="xunit" Version="[2.9.3]" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="[4.0.1]">
+      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+      <PrivateAssets>all</PrivateAssets>
+    </PackageReference>
+  </ItemGroup>
+</Project>

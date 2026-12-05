@@ -106,6 +106,15 @@ These versions were resolved with `dotnet add package` on 2026-11-16 and pinned 
 | `xunit.runner.visualstudio` | 4.0.1 | Simulation.Tests, Protocol.Tests |
 | `coverlet.msbuild` | 10.1.1 | Simulation.Tests, Protocol.Tests |
 
+## Ranked server (P2)
+
+| Item | Value |
+|---|---|
+| ASP.NET Core shared framework | `Microsoft.AspNetCore.App`, part of the pinned SDK 10.0.403; no separate install |
+| `BouncyCastle.Cryptography` | 2.7.0, for DTLS 1.2 on the round channel (server and game) |
+| Server publish | self-contained `linux-x64` (`dotnet publish`), run as a systemd service |
+| Network gate emulator | WSL2 Ubuntu, kernel 6.18.33.1-microsoft-standard-WSL2, with iproute2 `tc netem` on loopback, run as root by `tools/network_gate.sh` (2026-12-04) |
+
 ## Deviations from the plan
 
 1. **`client/PrecisionArena.Client.sln` added.** Godot's C# exporter refuses to export unless a `.sln` named after the project sits beside `project.godot`; the first export produced no assemblies without it. The plan's root `PrecisionArena.sln` is deferred to M1, which should decide whether both coexist.

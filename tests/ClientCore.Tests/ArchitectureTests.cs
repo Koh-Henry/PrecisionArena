@@ -22,6 +22,26 @@ public class ArchitectureTests
         Assert.DoesNotContain(referenced, n => n.StartsWith("GodotSharp", StringComparison.Ordinal));
     }
 
+    [Fact]
+    public void ClientCore_references_no_package_assembly()
+    {
+        var referenced = typeof(ISessionClient).Assembly
+            .GetReferencedAssemblies()
+            .Select(a => a.Name ?? string.Empty)
+            .ToList();
+
+        // DTLS (BouncyCastle) lives in ClientCore.Channel alone, so ClientCore and the game stay package-free.
+        Assert.DoesNotContain(referenced, n => n.StartsWith("BouncyCastle", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void The_game_does_not_reference_the_channel_project_yet()
+    {
+        string project = File.ReadAllText(Path.Combine(RepoRoot(), "client", "PrecisionArena.Client.csproj"));
+
+        Assert.DoesNotContain("ClientCore.Channel", project, StringComparison.Ordinal);
+    }
+
     [Theory]
     [InlineData("client/features")]
     [InlineData("client/input")]

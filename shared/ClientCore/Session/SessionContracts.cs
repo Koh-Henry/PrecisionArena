@@ -87,6 +87,9 @@ public static class SessionErrorCodes
     public const string Busy = "busy";
     public const string DisplayChanged = "displayChanged";
     public const string InternalError = "internalError";
+    public const string ConnectionLost = "connectionLost";
+    public const string NotSignedIn = "notSignedIn";
+    public const string RulesMismatch = "rulesMismatch";
 }
 
 /// <summary>Adapter-level <see cref="ShotOutcomeDto.Reason"/> values. Simulation reasons are camelCase <c>RejectReason</c> names.</summary>
@@ -99,4 +102,5 @@ public static class ShotReasons
     public const string BeforeStart = "beforeStart";
     public const string FutureTimestamp = "futureTimestamp";
     public const string RoundNotActive = "roundNotActive";
+    public const string NoTarget = "noTarget";
 }
