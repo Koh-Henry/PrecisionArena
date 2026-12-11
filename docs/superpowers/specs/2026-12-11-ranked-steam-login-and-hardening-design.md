@@ -1,5 +1,5 @@
 # Ranked Steam Login and Server Hardening (P2 plan 2): Design
-2026-12-11 · PrecisionArena · Workstream P2 · Status: draft
+2026-12-11 · PrecisionArena · Workstream P2 · Status: approved by the owner 2026-12-11
 
 This design covers plan 2 of the ranked foundation. It builds on:
 - the ranked foundation design, `2026-11-27-ranked-foundation-design.md` ("the foundation spec"), mainly its sections "Connection and login", "Steam", "Validation and limits", "Aborts", "The server" and "Threats this work addresses"
