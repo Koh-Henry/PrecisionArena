@@ -305,12 +305,12 @@ git commit -m "feat: add the steam identity verifier behind a game-server seam"
 - Create: `tools/steamworks/Steamworks.Natives.targets` (copies `$(PRECISION_ARENA_STEAMWORKS)/win64/steam_api64.dll` and `$(PRECISION_ARENA_STEAMWORKS)/linux64/libsteam_api.so` to the output when the variable is set and the file exists; it does nothing otherwise)
 - Create: `server/PrecisionArena.Server/Identity/SteamworksGameServerApi.cs`
 - Delete: `server/PrecisionArena.Server/Identity/UnavailableIdentityVerifier.cs`
-- Modify: `server/PrecisionArena.Server/PrecisionArena.Server.csproj` (add `<PackageReference Include="Steamworks.NET.AnyCPU" Version="[version from Task 1]" />`, import the targets)
+- Modify: `server/PrecisionArena.Server/PrecisionArena.Server.csproj` (add `<PackageReference Include="Steamworks.NET.AnyCPU" Version="[2026.165.3]" ExcludeAssets="native" />`, import the targets; the owner accepted the fork's package on 2026-12-11)
 - Modify: `server/PrecisionArena.Server/Program.cs`
 - Modify: `tests/Server.Tests/ArchitectureTests.cs`
 - Modify: every `packages.lock.json` the restore changes (Server, Server.Tests, Ranked.IntegrationTests and the others it reports)
 - Modify: `docs/toolchain-manifest.md` (a "Steamworks" section: package id and version, SDK 1.65, the native files' source and SHA-256 from Task 1)
-- Modify: `docs/decisions/0003-ranked-server-dotnet-round-channel.md` (under Decision, "Storage and Steam": the package actually pinned and why, the natives' source, and a pointer to `research/steam_check.md`)
+- Modify: `docs/decisions/0003-ranked-server-dotnet-round-channel.md` (under Decision, "Storage and Steam": the package actually pinned and why — a contributor's fork, accepted by the owner on 2026-12-11 — its bundled natives excluded, the natives' source, and a pointer to `research/steam_check.md`)
 
 **Interfaces:**
 - Consumes: `ISteamGameServerApi`, `SteamIdentityVerifier` (Task 3); the working calls from `research/steam_check.md` (Task 1).
@@ -461,7 +461,7 @@ git commit -m "feat: wait for steam's ticket before signing in to ranked"
 - Create: `shared/ClientCore.Steam/PrecisionArena.ClientCore.Steam.csproj`
   - `net10.0`, `RestorePackagesWithLockFile`
   - references `ClientCore`
-  - `PackageReference` to the Task 1 package
+  - `<PackageReference Include="Steamworks.NET.AnyCPU" Version="[2026.165.3]" ExcludeAssets="native" />`
   - `<InternalsVisibleTo Include="PrecisionArena.ClientCore.Steam.Tests" />`
 - Create: `shared/ClientCore.Steam/ISteamClientApi.cs` (internal seam)
 - Create: `shared/ClientCore.Steam/SteamworksClientApi.cs` (`[ExcludeFromCodeCoverage]`, the real calls from Task 1)

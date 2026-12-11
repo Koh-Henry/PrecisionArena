@@ -52,6 +52,7 @@ Any of these would make the work a failure even if sign-in works:
 ## Decisions made in the design conversation
 - **The manual sign-in check is a dev command-line client** (option 1 of three). It signs in through the owner's running Steam and plays one bot round. The game-side Steam code goes into shared code that plan 4 reuses. Rejected: a temporary debug button in the game (UI that plan 4 throws away), and leaving real Steam to plan 4 (Steam's surprises would arrive mixed in with screen work).
 - **The Steam library is Steamworks.NET** (approach A below), on both ends. The first milestone checks it before anything is built on it; if the check fails, the fallback is Facepunch.Steamworks.
+- **The package is the fork's `Steamworks.NET.AnyCPU`, pinned to exactly 2026.165.3** (owner, 2026-12-11, after the Steam check). Locked restore pins its contents; every reference sets `ExcludeAssets="native"` so its bundled native files never ship; updates are reviewed by hand.
 - **A ticket names no recipient while ranked runs on App ID 480.** Since Steamworks SDK 1.57 a ticket can name the system meant to check it. Naming the server's IP address was rejected, because local runs dial 127.0.0.1 while Steam sees the public address, so they'd need a dev override. Naming the game server's Steam ID was rejected too: an anonymous game server gets a new ID on every start, so the game would need a new message before `hello`, which means protocol version 3. What naming no one leaves open is recorded under Threats. It closes when ranked moves to its own App ID.
 
 ## Approaches
@@ -59,7 +60,7 @@ The choice was which library talks to Steam, on the game side and on the server.
 
 | Option | Trade-offs | Verdict |
 |---|---|---|
-| **A. Steamworks.NET** | A thin wrapper that matches Valve's API call for call, so Valve's documentation applies directly. Covers the player's ticket and the game-server check. Its maintained .NET build is published as `Steamworks.NET.AnyCPU` (2026.165.3 at the time of writing: Steamworks SDK 1.65, `net8.0` and later, Windows and Linux). The foundation spec and ADR-0003 already name it. Costs: the packaging is split (the classic `Steamworks.NET` package looks stale), the native files aren't in the package, and we run Steam's callback loop ourselves. | **Chosen.** |
+| **A. Steamworks.NET** | A thin wrapper that matches Valve's API call for call, so Valve's documentation applies directly. Covers the player's ticket and the game-server check. Its one-assembly .NET build is published as `Steamworks.NET.AnyCPU` (2026.165.3: Steamworks SDK 1.65, `net10.0`, Windows and Linux). The Steam check found that a contributor's fork publishes it (`Akarinnnnn/Steamworks.NET.AnyCPU`, NuGet owner `Fa_ge`); the project itself publishes no package. The foundation spec and ADR-0003 already name it. Costs: one maintainer outside the project, the classic `Steamworks.NET` package is stale, the package bundles Valve's native files (we exclude them and take Valve's own, see Constraints), and we run Steam's callback loop ourselves. | **Chosen.** |
 | B. Facepunch.Steamworks | A friendlier, event-driven API (`SteamServer.Init`, `BeginAuthSession`, an auth-change event). Costs: it targets .NET Standard 2.0, it's built around one global Steam instance per process, its native package can lag Valve's SDK, and it changes ADR-0003. | Fallback if A fails its check. |
 | C. Our own bindings to Valve's C API | About ten functions, no third-party wrapper. Costs: we own callback dispatch and struct layouts, where small mistakes fail silently, and that's plumbing to maintain. | Rejected. |
 
@@ -169,7 +170,7 @@ From the channel work:
 
 ## Testing and gates
 - **The first milestone is a stop point: the Steam check.** Before anything is built on Steamworks.NET, a spike settles:
-  1. that `Steamworks.NET.AnyCPU` is the Steamworks.NET project's own build, and which version to pin
+  1. who publishes `Steamworks.NET.AnyCPU`, and which version to pin (found: a contributor's fork; the owner accepted it, see Decisions)
   2. where the native files come from (see Constraints), with the owner's go-ahead for any download or install
   3. a .NET 10 console app on Windows gets a ticket through the owner's running Steam, and a game server on the same PC accepts it
   4. the same game-server check under Linux, in the owner's WSL Ubuntu (this needs SteamCMD's app 1007 there, so ask first)
