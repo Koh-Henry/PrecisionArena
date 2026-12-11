@@ -177,7 +177,7 @@ From the channel work:
   6. how `BeginAuthSession` treats a second ticket for a signed-in Steam ID
   7. that the game server opens no inbound port of its own, and what outbound access it needs
   8. roughly how long Steam takes to report a withdrawn ticket (cancelled, or the Steam client quit), for the manual check below
-  9. what Steam answers for an account that has never run Spacewar, and whether a "no license" answer still means the ticket and Steam ID were checked. This needs a second Steam account that has never run Spacewar. If the owner has none, the "no license" rule is built as written but stays unchecked, and item 9 becomes a tester row in plan 4 (my call).
+  9. what Steam answers for an account that has never run Spacewar, and whether a "no license" answer still means the ticket and Steam ID were checked. The owner's own account has never run Spacewar (owner, 2026-12-11), so item 9 is checked on the very first run that starts Steam as App ID 480, before anything else does.
 
   If any of 1, 3, 4, the no-recipient part of 5, or 9 fails, stop and bring the findings back. Facepunch.Steamworks is the fallback, and switching needs the owner's say.
 - **Unit tests:** the verifier's logic against a fake of the Steam seam: accepted, "no license" on 480 accepted, rejected, the timeout, a cancelled verification ending its session, an accept after close ending its session, a later withdrawal, and Steam disconnected. Also the game-side identity's start-up failures and ticket handling against a fake, the rate and shot counters, the connection counters, and the block-list check.
@@ -203,7 +203,7 @@ From the channel work:
   | S5 | Quit Steam on the client during a round | The server aborts the round as `SteamInvalid` within the time the spike measured |
   | S6 | The server under WSL Ubuntu, the dev client on Windows | As S1 |
   | S7 | The dev client with a wrong pin | Refused before sign-in, with a pin-mismatch message |
-  | S8 | The dev client signed in to a second Steam account that has never run Spacewar (if the owner has one) | Signs in and plays, as S1 |
+  | S8 | The owner's account on its first Spacewar run (done during the Steam check) | Steam checks the ticket, and the account signs in as S1 |
 - **Coverage:** the 80% line rule in `tools/test.ps1` extends to the new projects, except the Steam seams' real implementations (above) and the dev client's console entry point.
 
 ## Suggested milestones (the builder may reorder after the first)

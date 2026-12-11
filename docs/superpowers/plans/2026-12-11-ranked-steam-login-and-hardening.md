@@ -91,9 +91,11 @@ A throwaway spike that settles the spec's nine Steam check items before anything
   - They unpack it outside the repo and set the user environment variable `PRECISION_ARENA_STEAMWORKS` to its `sdk/redistributable_bin` folder.
   - Record the zip's SHA-256 and the SHA-256 of `win64/steam_api64.dll` and `linux64/libsteam_api.so`.
 - [ ] **Step 2: Item 1, the package.** On nuget.org and the Steamworks.NET GitHub repo, check that `Steamworks.NET.AnyCPU` is published by the Steamworks.NET project (rlabrecque) and which version matches SDK 1.65. Record the package id and version, and add it to `SteamCheck.csproj` with an exact version (`[x.y.z]`).
-- [ ] **Step 3: Item 3, Windows.** Build `SteamCheck` with warnings as errors, then copy `steam_api64.dll` from `PRECISION_ARENA_STEAMWORKS` into its output.
-  - Run `client` with the owner's Steam running, then `server <ticket> <steamId>` in a second console on the same PC.
-  - Expected: `ValidateAuthTicketResponse` with `k_EAuthSessionResponseOK` for the owner's Steam ID.
+- [ ] **Step 3: Items 3 and 9, Windows, on the account's first Spacewar run.** Build `SteamCheck` with warnings as errors, then copy `steam_api64.dll` from `PRECISION_ARENA_STEAMWORKS` into its output.
+  - **This must be the first time anything starts Steam as App ID 480 on the owner's account.** The owner's account has never run Spacewar (owner, 2026-12-11), so this run is item 9's only clean check.
+  - Run `client` with the owner's Steam running. In a second console on the same PC, run `server` first with a copy of the ticket that has one byte flipped, then with the genuine ticket.
+  - Record both answers under item 9: the corrupted ticket must be refused, and the genuine ticket's answer is recorded exactly (`k_EAuthSessionResponseOK` or `NoLicenseOrExpired`).
+  - Expected for item 3: the genuine ticket is accepted (OK, or "no license" per item 9) for the owner's Steam ID.
   - Record whether the game server needed SteamCMD's redistributable files (`steamclient64.dll`, `tier0_s64.dll`, `vstdlib_s64.dll`) or loaded the installed Steam client's.
 - [ ] **Step 4: Item 5, tickets.**
   - Record whether a ticket is accepted when it's used before `GetAuthSessionTicketResponse_t` arrives.
@@ -107,9 +109,7 @@ A throwaway spike that settles the spec's nine Steam check items before anything
   - Ask the owner before installing SteamCMD in WSL Ubuntu and running `app_update 1007` there.
   - Publish `SteamCheck` for `linux-x64` and copy `linux64/libsteam_api.so` next to it. Place `steamclient.so` where the game server looks for it (`~/.steam/sdk64/`).
   - Run `server` in WSL with a ticket from the Windows `client`. Expected: OK.
-- [ ] **Step 8: Item 9, accounts without Spacewar.** Ask the owner whether they have a second Steam account that has never run Spacewar.
-  - **If they do:** record what `ValidateAuthTicketResponse` returns for it. If the answer is `NoLicenseOrExpired`, record whether Steam still checked the ticket: a deliberately corrupted ticket from the same account must answer something else.
-  - **If they don't:** write "not checked: no second account; becomes a plan 4 tester row" under item 9.
+- [ ] **Step 8: Item 9, accounts without Spacewar.** Recorded in Step 3. If the genuine ticket's answer was `NoLicenseOrExpired`, the "no license" rule counts as proven only if the corrupted ticket was refused there.
 - [ ] **Step 9: The stop rule.** If item 1, 3 or 4 failed, or Steam refused a no-recipient ticket (item 5), or item 9 shows that "no license" doesn't prove the Steam ID: **stop**. Report to the owner with `research/steam_check.md`. Facepunch.Steamworks is the fallback, and switching needs the owner's say. Otherwise continue.
 - [ ] **Step 10: Commit.**
 
@@ -1078,7 +1078,7 @@ git commit -m "feat: limit unverified round channel datagrams per address"
   - Expected: as S1. Record the result.
 - [ ] **Step 3: Manual rows S5 and S8, done by the owner.**
   - **S5:** quit Steam during a dev-client round. Expected: the server logs the withdrawal and stores the round as `SteamInvalid` within the delay Task 1 measured.
-  - **S8:** if the owner has a second account that has never run Spacewar, sign in with it. Expected: as S1. Otherwise mark it "plan 4 tester row".
+  - **S8:** copy item 9's result from `research/steam_check.md`. Task 1 Step 3 ran it on the owner's account, which had never run Spacewar.
 - [ ] **Step 4: Update the docs** listed above. The threat rows come verbatim from the plan 2 spec's Threats section. If Task 1 or Task 10 found a replacement residual, add it to "Playing as someone else".
 - [ ] **Step 5: Run the gates once more.** Run `pwsh tools/test.ps1`. Expected: exit 0.
 - [ ] **Step 6: Commit,** in two commits:
