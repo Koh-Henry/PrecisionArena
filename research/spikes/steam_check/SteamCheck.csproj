@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    Throwaway spike for the Steam check (plan 2, Task 1). It is not in PrecisionArena.sln and has no lock file.
+    Steam's native files are not in the repo: copy them from %PRECISION_ARENA_STEAMWORKS% into the output by hand
+    (see research/steam_check.md).
+  -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <RootNamespace>SteamCheck</RootNamespace>
+    <InvariantGlobalization>true</InvariantGlobalization>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- ExcludeAssets="native": the package bundles its own copies of steam_api64.dll and libsteam_api.so; the spike runs Valve's SDK 1.65 files instead. -->
+    <PackageReference Include="Steamworks.NET.AnyCPU" Version="[2026.165.3]" ExcludeAssets="native" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="steam_appid.txt" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>
