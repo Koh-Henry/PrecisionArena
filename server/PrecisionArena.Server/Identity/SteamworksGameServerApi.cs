@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
+using System.Runtime.InteropServices;
 using Steamworks;
 
 namespace PrecisionArena.Server;
@@ -10,7 +11,7 @@ namespace PrecisionArena.Server;
 /// Valve's natives. Every call, the logon retry included, happens on the verifier's pump thread.
 /// </summary>
 [ExcludeFromCodeCoverage]
-public sealed class SteamworksGameServerApi : ISteamGameServerApi, IDisposable
+public sealed partial class SteamworksGameServerApi : ISteamGameServerApi, IDisposable
 {
     private const long LogOnRetryMs = 30_000;
 
@@ -31,7 +32,7 @@ public sealed class SteamworksGameServerApi : ISteamGameServerApi, IDisposable
     public event Action<bool>? LogOnChanged;
 
     /// <summary>
-    /// Sets SteamAppId and SteamGameId for this process, starts the game server in authentication mode with the query port
+    /// Sets SteamAppId for this process (and for the native libraries on Linux), starts the game server in authentication mode with the query port
     /// shared with the game socket, logs on anonymously and never advertises. False with a reason when Steam's library
     /// can't start (a missing native file included); it never throws for that.
     /// </summary>
@@ -42,7 +43,15 @@ public sealed class SteamworksGameServerApi : ISteamGameServerApi, IDisposable
         {
             string id = appId.ToString(System.Globalization.CultureInfo.InvariantCulture);
             Environment.SetEnvironmentVariable("SteamAppId", id);
-            Environment.SetEnvironmentVariable("SteamGameId", id);
+            if (!OperatingSystem.IsWindows())
+            {
+                // .NET's copy of the environment is not the one Valve's native libraries read with getenv.
+                if (SetEnv("SteamAppId", id, 1) != 0)
+                {
+                    error = "setenv failed for SteamAppId";
+                    return false;
+                }
+            }
 
             ESteamAPIInitResult init = GameServer.InitEx(0, gamePort, Constants.STEAMGAMESERVER_QUERY_PORT_SHARED,
                 EServerMode.eServerModeAuthentication, version, out string message);
@@ -72,6 +81,9 @@ public sealed class SteamworksGameServerApi : ISteamGameServerApi, IDisposable
             return false;
         }
     }
+
+    [LibraryImport("libc", EntryPoint = "setenv", StringMarshalling = StringMarshalling.Utf8)]
+    private static partial int SetEnv(string name, string value, int overwrite);
 
     public SteamBeginAuthResult BeginAuthSession(ReadOnlySpan<byte> ticket, ulong steamId)
     {
