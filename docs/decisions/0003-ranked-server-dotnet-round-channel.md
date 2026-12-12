@@ -26,6 +26,9 @@
   - If the channel can't be bound, rounds fall back to WSS. A pin mismatch never falls back.
 - **Messages:** JSON, as before, with an engine-free round core.
 - **Storage and Steam:** SQLite in plan 3 and Steamworks.NET in plan 2, as the foundation spec says.
+  - The package pinned is `Steamworks.NET.AnyCPU` `[2026.165.3]` (Steamworks SDK 1.65), a contributor's fork: upstream publishes no NuGet package. The owner accepted it on 2026-12-11.
+  - Its bundled Valve natives are excluded (`ExcludeAssets="native"`). `steam_api64.dll` and `libsteam_api.so` come from the SDK's `<redistributable_bin>`, and Linux's `steamclient.so` from SteamCMD app 1007 into `~/.steam/sdk64`.
+  - Hashes and versions are in `docs/toolchain-manifest.md`; the checks that settled this are in `research/steam_check.md`.
 - Approach B is not needed.
 
 ## Consequences
