@@ -26,6 +26,8 @@ public sealed class SteamworksIdentity : ISteamIdentity, IDisposable
     private readonly ConcurrentQueue<Action> _work = new();
     private readonly Dictionary<uint, Request> _byHandle = new();
     private readonly List<Request> _pending = new();
+    // Every request that has not settled, so Dispose can fail one the pump never began.
+    private readonly ConcurrentDictionary<Request, byte> _live = new();
     private readonly ManualResetEventSlim _stop = new(false);
     private readonly Thread? _pump;
     private readonly ulong _steamId;
@@ -79,7 +81,14 @@ public sealed class SteamworksIdentity : ISteamIdentity, IDisposable
             request.Registration = cancellationToken.Register(() => _work.Enqueue(() => Finish(request, canceled: true, null)));
         }
 
+        _live[request] = 0;
         _work.Enqueue(() => Begin(request));
+        if (Volatile.Read(ref _disposed) != 0)
+        {
+            // Dispose may have drained before this request was tracked.
+            FailDisposed(request);
+        }
+
         return request.Source.Task;
     }
 
@@ -107,7 +116,7 @@ public sealed class SteamworksIdentity : ISteamIdentity, IDisposable
         }
 
         _api.TicketReady -= OnTicketReady;
-        Drain(new ObjectDisposedException(nameof(SteamworksIdentity)));
+        Drain();
         _api.Shutdown();
         _stop.Dispose();
     }
@@ -232,6 +241,7 @@ public sealed class SteamworksIdentity : ISteamIdentity, IDisposable
 
         request.Done = true;
         request.Registration.Dispose();
+        _live.TryRemove(request, out _);
         _pending.Remove(request);
         bool delivered = !canceled && error is null;
         if (request.Handle != 0)
@@ -261,21 +271,27 @@ public sealed class SteamworksIdentity : ISteamIdentity, IDisposable
         }
     }
 
-    private void Drain(Exception error)
+    private void Drain()
     {
         while (_work.TryDequeue(out Action? _))
         {
         }
 
-        foreach (Request r in _pending.ToArray())
+        foreach (Request r in _live.Keys)
         {
-            r.Done = true;
-            r.Registration.Dispose();
-            r.Source.TrySetException(error);
+            FailDisposed(r);
         }
 
         _pending.Clear();
         _byHandle.Clear();
+    }
+
+    private void FailDisposed(Request request)
+    {
+        request.Done = true;
+        request.Registration.Dispose();
+        _live.TryRemove(request, out _);
+        request.Source.TrySetException(new ObjectDisposedException(nameof(SteamworksIdentity)));
     }
 
     private static SteamStartFailure Failure(SteamInitResult result) => result switch

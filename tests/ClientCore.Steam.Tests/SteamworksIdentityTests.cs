@@ -55,6 +55,8 @@ public sealed class SteamworksIdentityTests
         fake.Ready.Enqueue((fake.LastHandle, true));
         identity.Pump();
 
+        Assert.True(task.IsCompleted);
+        Assert.True(task.IsCompleted);
         Assert.Equal(fake.Ticket, await task);
     }
 
@@ -72,6 +74,8 @@ public sealed class SteamworksIdentityTests
         fake.Ready.Enqueue((fake.LastHandle, true));
         identity.Pump();
 
+        Assert.True(task.IsCompleted);
+        Assert.True(task.IsCompleted);
         Assert.Equal(fake.Ticket, await task);
     }
 
@@ -86,6 +90,7 @@ public sealed class SteamworksIdentityTests
         fake.Ready.Enqueue((fake.LastHandle, false));
         identity.Pump();
 
+        Assert.True(task.IsCompleted);
         var e = await Assert.ThrowsAsync<InvalidOperationException>(() => task);
         Assert.Contains("Steam refused the ticket", e.Message, StringComparison.Ordinal);
         Assert.Equal([fake.LastHandle], fake.Cancelled);
@@ -100,6 +105,7 @@ public sealed class SteamworksIdentityTests
         Task<byte[]> task = identity.GetTicketAsync(CancellationToken.None);
         PumpUntil(identity, task);
 
+        Assert.True(task.IsCompleted);
         await Assert.ThrowsAsync<TimeoutException>(() => task);
         Assert.Equal([fake.LastHandle], fake.Cancelled);
     }
@@ -113,6 +119,7 @@ public sealed class SteamworksIdentityTests
         Task<byte[]> task = identity.GetTicketAsync(CancellationToken.None);
         identity.Pump();
 
+        Assert.True(task.IsCompleted);
         var e = await Assert.ThrowsAsync<InvalidOperationException>(() => task);
         Assert.Equal("Steam is signed out. Sign in to Steam, then try again.", e.Message);
         Assert.Equal(0, fake.Requests);
@@ -129,6 +136,7 @@ public sealed class SteamworksIdentityTests
         fake.LoggedOn = false;
         PumpUntil(identity, task);
 
+        Assert.True(task.IsCompleted);
         await Assert.ThrowsAsync<InvalidOperationException>(() => task);
     }
 
@@ -146,9 +154,11 @@ public sealed class SteamworksIdentityTests
             Thread.Sleep(5);
         }
 
+        Assert.NotEqual(0u, fake.LastHandle);
         fake.Ready.Enqueue((fake.LastHandle, true));
         identity.Pump();
 
+        Assert.True(task.IsCompleted);
         Assert.Equal(fake.Ticket, await task);
         Assert.Equal(3, fake.Requests);
     }
@@ -162,6 +172,7 @@ public sealed class SteamworksIdentityTests
         Task<byte[]> task = identity.GetTicketAsync(CancellationToken.None);
         PumpUntil(identity, task);
 
+        Assert.True(task.IsCompleted);
         await Assert.ThrowsAsync<TimeoutException>(() => task);
         Assert.Empty(fake.Cancelled);
     }
@@ -178,6 +189,7 @@ public sealed class SteamworksIdentityTests
         await cts.CancelAsync();
         identity.Pump();
 
+        Assert.True(task.IsCompleted);
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => task);
         Assert.Equal([fake.LastHandle], fake.Cancelled);
     }
@@ -193,6 +205,7 @@ public sealed class SteamworksIdentityTests
         Task<byte[]> task = identity.GetTicketAsync(cts.Token);
         identity.Pump();
 
+        Assert.True(task.IsCompleted);
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => task);
         Assert.Equal(0, fake.Requests);
     }
@@ -206,6 +219,7 @@ public sealed class SteamworksIdentityTests
         identity.Pump();
         fake.Ready.Enqueue((fake.LastHandle, true));
         identity.Pump();
+        Assert.True(task.IsCompleted);
         await task;
 
         identity.CancelTicket();
@@ -227,6 +241,7 @@ public sealed class SteamworksIdentityTests
         identity.CancelTicket();
         identity.Pump();
 
+        Assert.True(task.IsCompleted);
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => task);
         Assert.Equal([fake.LastHandle], fake.Cancelled);
     }
@@ -253,10 +268,26 @@ public sealed class SteamworksIdentityTests
 
         identity.Dispose();
 
+        Assert.True(task.IsCompleted);
         await Assert.ThrowsAsync<ObjectDisposedException>(() => task);
         await Assert.ThrowsAsync<ObjectDisposedException>(() => identity.GetTicketAsync(CancellationToken.None));
         identity.CancelTicket();
         identity.Pump();
+    }
+
+    [Fact]
+    public async Task Dispose_fails_a_request_the_pump_never_began()
+    {
+        var fake = new FakeSteam();
+        var identity = new SteamworksIdentity(fake, false, Long);
+        Task<byte[]> task = identity.GetTicketAsync(CancellationToken.None);
+
+        identity.Dispose();
+
+        Assert.True(task.IsCompleted);
+        Assert.True(task.IsCompleted);
+        await Assert.ThrowsAsync<ObjectDisposedException>(() => task);
+        Assert.Equal(0, fake.Requests);
     }
 
     [Fact]
