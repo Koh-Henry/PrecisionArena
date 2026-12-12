@@ -21,11 +21,12 @@ internal static class Program
     private const string Help = """
         SteamCheck: the plan 2 Steam check spike (App ID 480 via steam_appid.txt in the working directory).
 
-          SteamCheck client [--control <file>] [--submit-to <file>] [--null-identity]
+          SteamCheck client [--control <file>] [--submit-to <file>] [--null-identity] [--delay <ms>]
               SteamAPI.InitEx, print the Steam ID, get a ticket naming no recipient (a default
               SteamNetworkingIdentity, or a NULL pointer with --null-identity) and print it as hex.
               Keeps running and pumping callbacks. --submit-to appends "submit <hex> <steamId>" to that
-              file as soon as the ticket exists (before any callback is pumped).
+              file as soon as the ticket exists (before any callback is pumped). --delay pumps callbacks
+              for that long before the first ticket.
               Commands: ticket [null] [submit=<file>] | cancel <handle>|all | status | exit
 
           SteamCheck server [<ticketHex> <steamId>] [--control <file>] [--game-port <port>]
@@ -294,6 +295,12 @@ internal static class ClientMode
 
         void RequestTicket(bool nullIdentity, string? submitTo)
         {
+            if (!SteamUser.BLoggedOn())
+            {
+                Log.Line("TICKET refused by the spike: SteamUser.BLoggedOn() is False (Steam is signed out)");
+                return;
+            }
+
             byte[] buffer = new byte[1024];
             uint length;
             HAuthTicket handle;
@@ -308,7 +315,7 @@ internal static class ClientMode
             }
 
             string hex = Convert.ToHexString(buffer, 0, (int)length);
-            if (submitTo is not null)
+            if (submitTo is not null && length > 0)
             {
                 File.AppendAllText(submitTo, $"submit {hex} {me.m_SteamID}\n");
             }
@@ -320,6 +327,21 @@ internal static class ClientMode
             Log.Line($"TICKETHEX n={count} {hex}");
         }
 
+        // Wait (pumping) for a live Steam connection before the first ticket: a signed-out client gets handle 0.
+        for (int i = 0; i < 1500 && !SteamUser.BLoggedOn(); i++)
+        {
+            SteamAPI.RunCallbacks();
+            Thread.Sleep(10);
+        }
+
+        int delayMs = int.Parse(options.Get("--delay") ?? "0", CultureInfo.InvariantCulture);
+        for (int waited = 0; waited < delayMs; waited += 10)
+        {
+            SteamAPI.RunCallbacks();
+            Thread.Sleep(10);
+        }
+
+        Log.Line($"before the first ticket: BLoggedOn={SteamUser.BLoggedOn()} delay={delayMs} ms");
         RequestTicket(options.Has("--null-identity"), options.Get("--submit-to"));
 
         while (true)
