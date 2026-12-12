@@ -75,8 +75,8 @@ public class SteamIdentityVerifierTests
 
         public List<string> Withdrawn { get; } = new();
 
-        public Task<IdentityResult> Verify(ulong id = Id, CancellationToken ct = default) =>
-            Verifier.VerifyAsync(id, Ticket, Withdrawn.Add, ct);
+        public Task<IdentityResult> Verify(ulong id = Id, CancellationToken ct = default, List<string>? withdrawn = null) =>
+            Verifier.VerifyAsync(id, Ticket, (withdrawn ?? Withdrawn).Add, ct);
 
         public void Respond(ulong id, SteamAuthResponse response)
         {
@@ -84,9 +84,9 @@ public class SteamIdentityVerifierTests
             Verifier.Pump();
         }
 
-        public async Task<IdentityResult> Accept(ulong id = Id)
+        public async Task<IdentityResult> Accept(ulong id = Id, List<string>? withdrawn = null)
         {
-            Task<IdentityResult> task = Verify(id);
+            Task<IdentityResult> task = Verify(id, default, withdrawn);
             Verifier.Pump();
             Respond(id, SteamAuthResponse.Ok);
             return await task;
@@ -264,9 +264,11 @@ public class SteamIdentityVerifierTests
         rig.Fake.BeginResults.Enqueue(SteamBeginAuthResult.Ok);
         rig.Fake.BeginResults.Enqueue(SteamBeginAuthResult.DuplicateRequest);
         rig.Fake.BeginResults.Enqueue(SteamBeginAuthResult.Ok);
-        IdentityResult first = await rig.Accept();
+        var firstWithdrawn = new List<string>();
+        var secondWithdrawn = new List<string>();
+        IdentityResult first = await rig.Accept(Id, firstWithdrawn);
 
-        IdentityResult second = await rig.Accept();
+        IdentityResult second = await rig.Accept(Id, secondWithdrawn);
 
         Assert.Equal(IdentityVerdict.Accepted, second.Verdict);
         Assert.Equal(new[] { Id }, rig.Fake.Ends);
@@ -275,7 +277,8 @@ public class SteamIdentityVerifierTests
         Assert.Equal(new[] { Id }, rig.Fake.Ends);
 
         rig.Respond(Id, SteamAuthResponse.LoggedInElsewhere);
-        Assert.Equal(new[] { "LoggedInElsewhere" }, rig.Withdrawn);
+        Assert.Empty(firstWithdrawn);
+        Assert.Equal(new[] { "LoggedInElsewhere" }, secondWithdrawn);
         Assert.Equal(new[] { Id, Id }, rig.Fake.Ends);
     }
 
@@ -286,17 +289,21 @@ public class SteamIdentityVerifierTests
         rig.Fake.BeginResults.Enqueue(SteamBeginAuthResult.Ok);
         rig.Fake.BeginResults.Enqueue(SteamBeginAuthResult.DuplicateRequest);
         rig.Fake.BeginResults.Enqueue(SteamBeginAuthResult.InvalidTicket);
-        IdentityResult first = await rig.Accept();
+        var firstWithdrawn = new List<string>();
+        var secondWithdrawn = new List<string>();
+        IdentityResult first = await rig.Accept(Id, firstWithdrawn);
 
-        Task<IdentityResult> second = rig.Verify();
+        Task<IdentityResult> second = rig.Verify(Id, default, secondWithdrawn);
         rig.Verifier.Pump();
 
         Assert.Equal(IdentityVerdict.Rejected, (await second).Verdict);
-        Assert.Empty(rig.Withdrawn);
+        Assert.Empty(firstWithdrawn);
+        Assert.Empty(secondWithdrawn);
         first.Session!.Dispose();
         rig.Verifier.Pump();
         rig.Respond(Id, SteamAuthResponse.LoggedInElsewhere);
-        Assert.Empty(rig.Withdrawn);
+        Assert.Empty(firstWithdrawn);
+        Assert.Empty(secondWithdrawn);
         Assert.Equal(new[] { Id }, rig.Fake.Ends);
     }
 
