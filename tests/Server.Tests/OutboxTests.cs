@@ -46,4 +46,21 @@ public class OutboxTests
         Assert.False(outbox.TryPost(new byte[1]));
         Assert.False(outbox.Overflowed);
     }
+
+    [Fact]
+    public async Task After_an_overflow_nothing_more_is_posted()
+    {
+        var outbox = new Outbox(1);
+        byte[] a = [1];
+        Assert.True(outbox.TryPost(a));
+        Assert.False(outbox.TryPost([2]));
+        Assert.True(outbox.Overflowed);
+
+        Assert.True(outbox.Reader.TryRead(out byte[]? read));
+        Assert.Same(a, read);
+        Assert.False(outbox.TryPost([3]));
+        Assert.False(outbox.Reader.TryRead(out _));
+        outbox.Complete();
+        Assert.False(await outbox.Reader.WaitToReadAsync());
+    }
 }

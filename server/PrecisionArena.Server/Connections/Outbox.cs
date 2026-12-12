@@ -21,9 +21,17 @@ public sealed class Outbox
         });
     }
 
-    /// <summary>False once the outbox is full (setting <see cref="Overflowed"/>) or completed.</summary>
+    /// <summary>
+    /// False once the outbox is full (setting <see cref="Overflowed"/>), has overflowed, or is completed. After an
+    /// overflow nothing more is written, even if the reader frees room, so the frames that follow a gap never go out.
+    /// </summary>
     public bool TryPost(byte[] frame)
     {
+        if (_overflowed)
+        {
+            return false;
+        }
+
         if (_channel.Writer.TryWrite(frame))
         {
             return true;

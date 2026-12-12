@@ -32,6 +32,9 @@ internal sealed class PlayerConnection : ITickable, IFrameSink
     private const string ChannelDetachedReason = "detached";
     private const string ConnectionClosedReason = "the connection closed";
 
+    /// <summary>A ping unanswered this long is forgotten, so a client that skips pongs can't grow the map without bound.</summary>
+    private const long PingStaleUs = 10_000_000;
+
     private static readonly TimingRules Timing = TimingRules.V1;
     private static readonly string ServerVersion =
         typeof(PlayerConnection).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion ?? "unknown";
@@ -63,6 +66,7 @@ internal sealed class PlayerConnection : ITickable, IFrameSink
     private readonly RttEstimator _rtt = new(Timing.PingWindow);
     private readonly Dictionary<long, long> _pingsInFlight = new();
     private long _nextPingId;
+    private long _oldestPingId;
     private long _nextPingUs;
     private long _lastPongUs;
     private RankedRound? _round;
@@ -223,6 +227,7 @@ internal sealed class PlayerConnection : ITickable, IFrameSink
             DetachChannelLocked($"no switch within {_options.ChannelSwitchWindowMs} ms of the offer");
         }
 
+        ForgetStalePingsLocked(nowUs);
         if (nowUs >= _nextPingUs)
         {
             long pingId = _nextPingId++;
@@ -233,7 +238,7 @@ internal sealed class PlayerConnection : ITickable, IFrameSink
                 _nextPingUs = nowUs + Timing.PingIntervalMs * 1000L;
             }
 
-            PostLocked(new PingMessage { PingId = pingId, RttMs = (int)(_rtt.EstimateUs / 1000) });
+            PostLocked(new PingMessage { PingId = pingId, RttMs = (int)Math.Min(_rtt.EstimateUs / 1000, RankedPayloadLimits.MaxRttMs) });
         }
 
         if (_round is { } round)
@@ -244,6 +249,29 @@ internal sealed class PlayerConnection : ITickable, IFrameSink
         // Last, so whatever this tick enqueued goes out with it; between messages this carries resends and acknowledgements.
         // It never waits on a busy session: one thread ticks every player, so a session that's busy now goes next tick.
         _channel?.TryFlush(nowUs);
+    }
+
+    /// <summary>
+    /// Drops the pings in flight older than <see cref="PingStaleUs"/>. Ids and sent times both only go up, so it walks from
+    /// the oldest id and stops at the first one still fresh: a tick that forgets nothing costs one lookup.
+    /// </summary>
+    private void ForgetStalePingsLocked(long nowUs)
+    {
+        while (_oldestPingId < _nextPingId)
+        {
+            if (_pingsInFlight.TryGetValue(_oldestPingId, out long sentUs))
+            {
+                if (nowUs - sentUs <= PingStaleUs)
+                {
+                    return;
+                }
+
+                _pingsInFlight.Remove(_oldestPingId);
+            }
+
+            // Answered already, or just forgotten.
+            _oldestPingId++;
+        }
     }
 
     /// <summary>

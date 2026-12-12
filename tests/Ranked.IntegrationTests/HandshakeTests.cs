@@ -313,6 +313,38 @@ public class HandshakeTests
     }
 
     [Fact]
+    public async Task Pings_left_unanswered_for_ten_seconds_are_forgotten()
+    {
+        await using var server = await TestServer.StartAsync();
+        await using var client = await RawRankedClient.ConnectAsync(server.Port);
+        client.AutoPong = false;
+        await client.SignInAsync(Player);
+        long welcomeUs = client.LastReceiptUs;
+
+        // Answers every other ping, so the connection stays alive while ping 0 goes unanswered.
+        long firstUnanswered = -1;
+        while (client.LastReceiptUs - welcomeUs < 11_000_000)
+        {
+            var ping = await client.ReceiveAsync<PingMessage>(Timeout);
+            if (ping.PingId % 2 == 1)
+            {
+                await client.SendAsync(new PongMessage { PingId = ping.PingId });
+            }
+            else if (firstUnanswered < 0)
+            {
+                firstUnanswered = ping.PingId;
+            }
+        }
+
+        // From here pings are answered and skipped, so the next message the client can see is the server's error.
+        client.AutoPong = true;
+        Assert.Equal(0, firstUnanswered);
+        await client.SendAsync(new PongMessage { PingId = firstUnanswered });
+
+        await AssertClosedWithError(client, RankedErrorCodes.ProtocolViolation);
+    }
+
+    [Fact]
     public async Task A_pong_for_a_ping_already_answered_closes_with_protocolViolation()
     {
         await using var server = await TestServer.StartAsync();

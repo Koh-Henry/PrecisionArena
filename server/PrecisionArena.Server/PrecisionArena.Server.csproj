@@ -8,6 +8,9 @@
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
   </PropertyGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="PrecisionArena.Server.Tests" />
+  </ItemGroup>
   <!-- The ranked host. It must never reference ClientCore or a test assembly; Server.Tests pins that. -->
   <ItemGroup>
     <ProjectReference Include="../PrecisionArena.Ranked/PrecisionArena.Ranked.csproj" />
