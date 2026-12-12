@@ -7,12 +7,16 @@ using System.Net.Http;
 using System.Net.WebSockets;
 using System.Text;
 using System.Threading.Tasks;
+using PrecisionArena.ClientCore;
 using PrecisionArena.Protocol;
 using PrecisionArena.Ranked.TestSupport;
 using PrecisionArena.Server;
 using Xunit;
 
 namespace PrecisionArena.Ranked.IntegrationTests;
+
+// Inside the namespace: PrecisionArena.RankedBot (the namespace) would otherwise hide the class from a file-level using.
+using PrecisionArena.RankedBot;
 
 public class HandshakeTests
 {
@@ -64,6 +68,20 @@ public class HandshakeTests
 
         await AssertClosedWithError(client, RankedErrorCodes.AuthFailed);
         Assert.True(watch.Elapsed < TimeSpan.FromSeconds(2), $"closed after {watch.Elapsed}");
+    }
+
+    [Fact]
+    public async Task A_client_with_the_wrong_pin_is_refused_with_pinMismatch_before_sign_in()
+    {
+        await using var server = await TestServer.StartAsync();
+        var endpoint = server.Endpoint with { CertificatePin = "00" };
+        using var transport = new WebSocketRankedTransport(new StopwatchClock());
+        using var connection = new RankedConnection(transport, new StopwatchClock());
+
+        var failure = await Assert.ThrowsAsync<RankedSignInException>(() => connection.SignInAsync(endpoint, new FakeSteamIdentity(Player), "b1", "none", default));
+
+        Assert.Equal(RankedSignInException.PinMismatch, failure.Code);
+        Assert.Equal(0, server.Verifier.Calls);
     }
 
     [Fact]

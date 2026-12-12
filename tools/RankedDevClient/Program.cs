@@ -1,8 +1,5 @@
 using System;
 using System.IO;
-using System.Net.Security;
-using System.Net.Sockets;
-using System.Security.Authentication;
 using System.Threading;
 using System.Threading.Tasks;
 using PrecisionArena.ClientCore;
@@ -83,7 +80,7 @@ internal static class Program
                 }
                 catch (RankedSignInException e)
                 {
-                    bool pinMismatch = e.Code == RankedSignInException.ConnectionFailed && await PinMismatchAsync(host, port, pin);
+                    bool pinMismatch = e.Code == RankedSignInException.PinMismatch;
                     Console.Error.WriteLine(pinMismatch ? "Error: pin: the server's key does not match the pin" : $"Error: {e.Code}: {e.Message}");
                     return 3;
                 }
@@ -96,32 +93,6 @@ internal static class Program
         }
 
         return 0;
-    }
-
-    // The sign-in error keeps no inner exception, so after a failed connect this asks the server for its certificate again
-    // and checks the pin itself. Only a server that answers with a different key counts as a mismatch.
-    private static async Task<bool> PinMismatchAsync(string host, int port, string pin)
-    {
-        try
-        {
-            using var tcp = new TcpClient();
-            await tcp.ConnectAsync(host, port);
-            bool? matches = null;
-            using var ssl = new SslStream(tcp.GetStream(), false, (_, certificate, _, _) => (matches = CertificatePin.Matches(certificate, pin)) == true);
-            try
-            {
-                await ssl.AuthenticateAsClientAsync(host);
-            }
-            catch (AuthenticationException)
-            {
-            }
-
-            return matches == false;
-        }
-        catch (Exception e) when (e is SocketException or IOException)
-        {
-            return false;
-        }
     }
 
     // Walks up from the executable to the folder holding the solution and reads the dev certificate's pin.

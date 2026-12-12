@@ -105,6 +105,17 @@ public class RankedConnectionTests
     }
 
     [Fact]
+    public async Task SignIn_with_a_wrong_pin_fails_with_pinMismatch()
+    {
+        var (transport, connection) = Fakes.Connection();
+        transport.ConnectFailure = new RankedPinMismatchException();
+        var failure = await Assert.ThrowsAsync<RankedSignInException>(() => connection.SignInAsync(Fakes.Endpoint, Identity(), "b1", "none", default));
+        Assert.Equal(RankedSignInException.PinMismatch, failure.Code);
+        Assert.Equal("the server's key does not match the pin", failure.Message);
+        Assert.Equal(RankedConnectionState.Closed, connection.State);
+    }
+
+    [Fact]
     public async Task SignIn_fails_when_the_transport_cannot_connect()
     {
         var (transport, connection) = Fakes.Connection();

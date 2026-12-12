@@ -128,6 +128,10 @@ public sealed class RankedConnection : IDisposable
             {
                 await _transport.ConnectAsync(endpoint, linked.Token).ConfigureAwait(false);
             }
+            catch (RankedPinMismatchException)
+            {
+                throw new RankedSignInException(RankedSignInException.PinMismatch, "the server's key does not match the pin");
+            }
             catch (Exception e) when (e is not OperationCanceledException)
             {
                 throw new RankedSignInException(RankedSignInException.ConnectionFailed, "Could not connect to the ranked server: " + e.Message);

@@ -6,7 +6,8 @@ public sealed class RankedSignInException(string code, string message) : Excepti
 {
     public const string ConnectionFailed = "connectionFailed";
     public const string TimedOut = "timedOut";
+    public const string PinMismatch = "pinMismatch";
 
-    /// <summary>A <see cref="PrecisionArena.Protocol.RankedErrorCodes"/> value, <see cref="ConnectionFailed"/> or <see cref="TimedOut"/>.</summary>
+    /// <summary>A <see cref="PrecisionArena.Protocol.RankedErrorCodes"/> value, <see cref="ConnectionFailed"/>, <see cref="TimedOut"/> or <see cref="PinMismatch"/>.</summary>
     public string Code { get; } = code;
 }

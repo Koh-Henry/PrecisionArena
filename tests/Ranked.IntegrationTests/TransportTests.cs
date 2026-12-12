@@ -51,7 +51,7 @@ public class TransportTests
 
         var failure = await Assert.ThrowsAsync<RankedSignInException>(() => connection.SignInAsync(wrong, identity, "transport-tests", "none", default));
 
-        Assert.Equal(RankedSignInException.ConnectionFailed, failure.Code);
+        Assert.Equal(RankedSignInException.PinMismatch, failure.Code);
         Assert.Equal(0, server.Verifier.Calls);
         Assert.Equal(RankedConnectionState.Closed, connection.State);
         Assert.Equal(1, identity.CancelCalls);

@@ -40,10 +40,24 @@ public sealed class WebSocketRankedTransport : IRankedTransport
 
         var pin = endpoint.CertificatePin;
         var socket = new ClientWebSocket();
-        socket.Options.RemoteCertificateValidationCallback = (_, certificate, _, _) => CertificatePin.Matches(certificate, pin);
+        bool keyRejected = false;
+        socket.Options.RemoteCertificateValidationCallback = (_, certificate, _, _) =>
+        {
+            bool matches = CertificatePin.Matches(certificate, pin);
+            keyRejected |= certificate is not null && !matches;
+            return matches;
+        };
         socket.Options.KeepAliveInterval = TimeSpan.Zero;
         _socket = socket;
-        await socket.ConnectAsync(endpoint.Uri, cancellationToken).ConfigureAwait(false);
+        try
+        {
+            await socket.ConnectAsync(endpoint.Uri, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception e) when (keyRejected && e is not OperationCanceledException)
+        {
+            throw new RankedPinMismatchException(e);
+        }
+
         _ = Task.Run(() => ReceiveLoopAsync(socket));
     }
 
