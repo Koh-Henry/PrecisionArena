@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
+using System.Net;
 using System.Net.WebSockets;
 using System.Threading.Tasks;
 using PrecisionArena.Protocol;
@@ -67,6 +68,44 @@ public class LimitsTests
             await clients[0].DisposeAsync();
 
             clients.Add(await SignInOnceAdmittedAsync(server, Player));
+        }
+        finally
+        {
+            foreach (var client in clients)
+            {
+                await client.DisposeAsync();
+            }
+        }
+    }
+
+    [Fact]
+    public async Task A_connection_over_the_total_cap_is_refused_with_busy()
+    {
+        // The third comes from another address: from one address the two caps cannot be told apart, because the lower
+        // one always bites first.
+        await using var server = await TestServer.StartAsync(configure: o =>
+        {
+            o.MaxConnections = 2;
+            o.MaxConnectionsPerAddress = 8;
+            o.HelloTimeoutMs = 60_000;
+        });
+        var clients = new List<RawRankedClient>();
+        try
+        {
+            clients.Add(await RawRankedClient.ConnectAsync(server.Port));
+            clients.Add(await RawRankedClient.ConnectAsync(server.Port));
+
+            await using (var third = await RawRankedClient.ConnectAsync(server.Port, IPAddress.Parse("127.0.0.2")))
+            {
+                var error = await third.ReceiveAsync<ServerErrorMessage>(Timeout);
+                Assert.Equal((RankedErrorCodes.Busy, "the server is full"), (error.Code, error.Message));
+                Assert.Equal(WebSocketCloseStatus.PolicyViolation, await third.WaitForCloseAsync(Timeout));
+            }
+
+            // The first two are still open, and one place frees up when one of them closes.
+            Assert.Equal(Player, (await clients[0].SignInAsync(Player)).SteamId);
+            await clients[1].DisposeAsync();
+            clients.Add(await SignInOnceAdmittedAsync(server, OtherPlayer));
         }
         finally
         {

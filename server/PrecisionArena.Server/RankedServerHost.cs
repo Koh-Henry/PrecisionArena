@@ -63,7 +63,7 @@ public static class RankedServerHost
         }
 
         // Built now, so a cap below one fails the build rather than the first connection.
-        var registry = new ConnectionRegistry<PlayerConnection>(options.MaxConnections, options.MaxConnectionsPerAddress, options.MaxRounds);
+        var registry = new ConnectionRegistry<PlayerConnection>(maxConnections: options.MaxConnections, maxConnectionsPerAddress: options.MaxConnectionsPerAddress, maxRounds: options.MaxRounds);
         var address = IPAddress.Parse(options.ListenAddress);
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions { ContentRootPath = AppContext.BaseDirectory });
         builder.WebHost.ConfigureKestrel(kestrel => kestrel.Listen(address, options.Port, listen =>
