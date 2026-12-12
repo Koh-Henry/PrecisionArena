@@ -35,4 +35,16 @@ public sealed class RankedServerOptions
 
     /// <summary>How long the server waits for the answer to a ping frame before it closes the connection.</summary>
     public int KeepAliveTimeoutMs { get; set; } = 15000;
+
+    /// <summary>The most rounds running at once, across all connections; a start over it is answered with busy.</summary>
+    public int MaxRounds { get; set; } = 32;
+
+    /// <summary>The most messages one connection may send within a second, on either path; more closes it with rateLimited.</summary>
+    public int MaxMessagesPerSecond { get; set; } = 40;
+
+    /// <summary>The most shots one connection may send within a second; more closes it with rateLimited.</summary>
+    public int MaxShotsPerSecond { get; set; } = 20;
+
+    /// <summary>The most shots in one round; one more closes the connection with rateLimited.</summary>
+    public int MaxShotsPerRound { get; set; } = 1500;
 }

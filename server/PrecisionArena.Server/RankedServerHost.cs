@@ -39,9 +39,8 @@ public static class RankedServerHost
             throw new ArgumentOutOfRangeException(nameof(options), options.ChannelAdvertisedPort, "Ranked:ChannelAdvertisedPort must be a port from 1 to 65535.");
         }
 
-        // Built now, so a cap below one fails the build rather than the first connection. A round needs a connection, so
-        // until rounds have a cap of their own they're bounded by the connection cap.
-        var registry = new ConnectionRegistry<PlayerConnection>(options.MaxConnections, options.MaxConnectionsPerAddress, maxRounds: options.MaxConnections);
+        // Built now, so a cap below one fails the build rather than the first connection.
+        var registry = new ConnectionRegistry<PlayerConnection>(options.MaxConnections, options.MaxConnectionsPerAddress, options.MaxRounds);
         var address = IPAddress.Parse(options.ListenAddress);
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions { ContentRootPath = AppContext.BaseDirectory });
         builder.WebHost.ConfigureKestrel(kestrel => kestrel.Listen(address, options.Port, listen =>

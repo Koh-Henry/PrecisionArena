@@ -65,6 +65,8 @@ internal sealed class PlayerConnection : ITickable, IFrameSink
     private long _nextPingUs;
     private long _lastPongUs;
     private RankedRound? _round;
+    private int _shotsInRound;
+    private readonly MessageRateLimiter _rate;
     private WebSocketCloseStatus _closeStatus;
     private string _closeReason = "";
 
@@ -101,6 +103,7 @@ internal sealed class PlayerConnection : ITickable, IFrameSink
         _channelPort = channelPort;
         _logger = logger;
         _outbox = new Outbox(options.OutboxCapacity);
+        _rate = new MessageRateLimiter(options.MaxMessagesPerSecond, options.MaxShotsPerSecond);
         _pump = new SocketPump(socket, _outbox, this, logger);
     }
 
@@ -451,6 +454,13 @@ internal sealed class PlayerConnection : ITickable, IFrameSink
     /// </summary>
     private void OnReadyMessageLocked(RankedClientMessage message, long arrivalUs, MessagePath via)
     {
+        if (!_rate.TryCount(arrivalUs, isShot: message is ShotMessage))
+        {
+            int n = _rate.LastRefusalWasShots ? _options.MaxShotsPerSecond : _options.MaxMessagesPerSecond;
+            FailLocked(RankedErrorCodes.RateLimited, $"more than {n} {(_rate.LastRefusalWasShots ? "shots" : "messages")} a second");
+            return;
+        }
+
         switch (message)
         {
             case PongMessage pong:
@@ -491,11 +501,36 @@ internal sealed class PlayerConnection : ITickable, IFrameSink
             return;
         }
 
+        if (!_registry.TryStartRound())
+        {
+            PostLocked(new ServerErrorMessage { Code = RankedErrorCodes.Busy, Message = "the server is full" });
+            return;
+        }
+
+        try
+        {
+            StartRoundLocked(arrivalUs);
+        }
+        catch
+        {
+            // The reservation is released once, whichever step failed after it.
+            if (_round is null)
+            {
+                _registry.EndRound();
+            }
+
+            throw;
+        }
+    }
+
+    private void StartRoundLocked(long arrivalUs)
+    {
         long roundId = NewRoundId();
         string transport = PathInUse == MessagePath.Channel ? RankedTransports.Channel : RankedTransports.Wss;
         var setup = new RankedRoundSetup(
             roundId, RankedTargetSource.NewRoundKey(), _steamId!.Value, RankedBoard.CurrentId, Timing, _claims!, [.. _rtt.Recent], transport);
         _round = new RankedRound(setup, arrivalUs);
+        _shotsInRound = 0;
         PostLocked(RoundMessages.Starting(roundId));
     }
 
@@ -506,6 +541,12 @@ internal sealed class PlayerConnection : ITickable, IFrameSink
             // No round, so nothing records it: the decision names the shot's own round.
             PostLocked(RoundMessages.ToMessage(
                 shot.RoundId, new ShotDecidedEvent(shot.Sequence, ShotStatus.Rejected, RankedRejectReasons.NotRunning, shot.TargetId, 0, 0)));
+            return;
+        }
+
+        if (++_shotsInRound > _options.MaxShotsPerRound)
+        {
+            FailLocked(RankedErrorCodes.RateLimited, $"more than {_options.MaxShotsPerRound} shots in one round");
             return;
         }
 
@@ -545,13 +586,23 @@ internal sealed class PlayerConnection : ITickable, IFrameSink
     {
         if (round.Phase is RankedPhase.Completed or RankedPhase.Aborted)
         {
-            _round = null;
+            ClearRoundLocked();
             _store.Save(round.Record);
         }
 
         foreach (RankedEvent e in events)
         {
             PostLocked(RoundMessages.ToMessage(round.RoundId, e));
+        }
+    }
+
+    /// <summary>Clears the active round and releases its place in the registry, once: a no-op with no round.</summary>
+    private void ClearRoundLocked()
+    {
+        if (_round is not null)
+        {
+            _round = null;
+            _registry.EndRound();
         }
     }
 
@@ -569,7 +620,7 @@ internal sealed class PlayerConnection : ITickable, IFrameSink
         }
         catch (Exception e)
         {
-            _round = null;
+            ClearRoundLocked();
             _logger.LogError(e, "Aborting round {RoundId} of player {SteamId} failed", round.RoundId, _steamId);
         }
     }

@@ -22,7 +22,9 @@ public sealed class ConnectionRegistry<TConnection> where TConnection : class
 
     // Cancelled when the shutdown drain starts; from then on every admission is refused.
     private readonly CancellationTokenSource _drainStarted = new();
+    private readonly int _maxRounds;
     private int _open;
+    private int _runningRounds;
 
     public ConnectionRegistry(int maxConnections, int maxConnectionsPerAddress, int maxRounds)
     {
@@ -31,6 +33,7 @@ public sealed class ConnectionRegistry<TConnection> where TConnection : class
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maxRounds);
         _maxConnections = maxConnections;
         _maxConnectionsPerAddress = maxConnectionsPerAddress;
+        _maxRounds = maxRounds;
     }
 
     /// <summary>Connections admitted and not yet ended, signed in or not.</summary>
@@ -42,6 +45,47 @@ public sealed class ConnectionRegistry<TConnection> where TConnection : class
             {
                 return _open;
             }
+        }
+    }
+
+    /// <summary>Rounds started and not yet ended.</summary>
+    public int RunningRounds
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return _runningRounds;
+            }
+        }
+    }
+
+    /// <summary>Reserves a place for a round; false when the cap is reached. Every true is answered by one <see cref="EndRound"/>.</summary>
+    public bool TryStartRound()
+    {
+        lock (_gate)
+        {
+            if (_runningRounds >= _maxRounds)
+            {
+                return false;
+            }
+
+            _runningRounds++;
+            return true;
+        }
+    }
+
+    /// <summary>Releases a place <see cref="TryStartRound"/> reserved. Throws when none is reserved.</summary>
+    public void EndRound()
+    {
+        lock (_gate)
+        {
+            if (_runningRounds == 0)
+            {
+                throw new InvalidOperationException("EndRound was called with no round running.");
+            }
+
+            _runningRounds--;
         }
     }
 

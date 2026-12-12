@@ -157,6 +157,136 @@ public class LimitsTests
         Assert.Equal([Player], server.Verifier.Ended);
     }
 
+    [Fact]
+    public async Task A_start_over_the_round_cap_gets_busy_and_the_connection_stays()
+    {
+        await using var server = await TestServer.StartAsync(configure: o => o.MaxRounds = 1);
+        await using var a = await RawRankedClient.ConnectAsync(server.Port);
+        await a.SignInAsync(Player);
+        await a.SendAsync(new StartRoundMessage());
+        var starting = await a.ReceiveAsync<RoundStartingMessage>(Timeout);
+
+        await using var b = await RawRankedClient.ConnectAsync(server.Port);
+        await b.SignInAsync(OtherPlayer);
+        await b.SendAsync(new StartRoundMessage());
+        var error = await b.ReceiveAsync<ServerErrorMessage>(Timeout);
+        Assert.Equal((RankedErrorCodes.Busy, "the server is full"), (error.Code, error.Message));
+
+        // Still connected: its pings keep coming.
+        b.AutoPong = false;
+        await ReadUntilPingAsync(b, TimeSpan.FromSeconds(2));
+        b.AutoPong = true;
+
+        await a.SendAsync(new StopRoundMessage { RoundId = starting.RoundId, Reason = RankedStopReasons.Restart });
+        await ReadUntilAsync<RoundEndedMessage>(a);
+
+        // The slot is released as the server handles the stop; retry until it's free.
+        var watch = Stopwatch.StartNew();
+        while (true)
+        {
+            await b.SendAsync(new StartRoundMessage());
+            if (await ReadUntilStartingOrBusyAsync(b) is not null)
+            {
+                break;
+            }
+
+            Assert.True(watch.Elapsed < Timeout, "the freed round place was never given to b");
+            await Task.Delay(20);
+        }
+    }
+
+    [Fact]
+    public async Task A_message_flood_closes_with_rateLimited()
+    {
+        await using var server = await TestServer.StartAsync();
+        await using var client = await RawRankedClient.ConnectAsync(server.Port);
+        await client.SignInAsync(Player);
+
+        // A stop for a round that isn't running is ignored, but counts.
+        for (int i = 0; i < 41; i++)
+        {
+            await client.SendAsync(new StopRoundMessage { RoundId = 1, Reason = RankedStopReasons.Restart });
+        }
+
+        var error = await ReadErrorAsync(client);
+        Assert.Equal((RankedErrorCodes.RateLimited, "more than 40 messages a second"), (error.Code, error.Message));
+        Assert.Equal(WebSocketCloseStatus.PolicyViolation, await client.WaitForCloseAsync(Timeout));
+    }
+
+    [Fact]
+    public async Task A_shot_flood_closes_with_rateLimited_and_aborts_the_round_as_protocolViolation()
+    {
+        await using var server = await TestServer.StartAsync();
+        await using var client = await RawRankedClient.ConnectAsync(server.Port);
+        await client.SignInAsync(Player);
+        await client.SendAsync(new StartRoundMessage());
+        var starting = await client.ReceiveAsync<RoundStartingMessage>(Timeout);
+
+        for (int i = 0; i < 21; i++)
+        {
+            await client.SendAsync(Shot(starting.RoundId, i));
+        }
+
+        var error = await ReadErrorAsync(client);
+        Assert.Equal((RankedErrorCodes.RateLimited, "more than 20 shots a second"), (error.Code, error.Message));
+        Assert.Equal(WebSocketCloseStatus.PolicyViolation, await client.WaitForCloseAsync(Timeout));
+        await WaitForStoredRoundAsync(server);
+        Assert.Equal("protocolViolation", server.Store.Snapshot().Single().Envelope.End.AbortReason);
+    }
+
+    [Fact]
+    public async Task The_shot_after_the_per_round_cap_closes_with_rateLimited()
+    {
+        await using var server = await TestServer.StartAsync(configure: o => o.MaxShotsPerRound = 3);
+        await using var client = await RawRankedClient.ConnectAsync(server.Port);
+        await client.SignInAsync(Player);
+        await client.SendAsync(new StartRoundMessage());
+        var starting = await client.ReceiveAsync<RoundStartingMessage>(Timeout);
+
+        for (int i = 0; i < 4; i++)
+        {
+            await client.SendAsync(Shot(starting.RoundId, i));
+        }
+
+        var error = await ReadErrorAsync(client);
+        Assert.Equal((RankedErrorCodes.RateLimited, "more than 3 shots in one round"), (error.Code, error.Message));
+        Assert.Equal(WebSocketCloseStatus.PolicyViolation, await client.WaitForCloseAsync(Timeout));
+        await WaitForStoredRoundAsync(server);
+        Assert.Equal("protocolViolation", server.Store.Snapshot().Single().Envelope.End.AbortReason);
+    }
+
+    private static ShotMessage Shot(long roundId, int sequence) =>
+        new() { RoundId = roundId, Sequence = sequence, TargetId = 1, TargetTick = 30, X = 100_000, Y = 100_000 };
+
+    /// <summary>Reads to the closing error, past shot decisions and round messages.</summary>
+    private static async Task<ServerErrorMessage> ReadErrorAsync(RawRankedClient client) => (await ReadUntilErrorAsync(client)).Error;
+
+    /// <summary>The first roundStarting (returned) or busy error (null) next in line, past anything else.</summary>
+    private static async Task<RoundStartingMessage?> ReadUntilStartingOrBusyAsync(RawRankedClient client)
+    {
+        while (true)
+        {
+            switch (await client.ReceiveAsync<RankedServerMessage>(Timeout))
+            {
+                case RoundStartingMessage starting:
+                    return starting;
+                case ServerErrorMessage { Code: RankedErrorCodes.Busy }:
+                    return null;
+            }
+        }
+    }
+
+    private static async Task WaitForStoredRoundAsync(TestServer server)
+    {
+        var watch = Stopwatch.StartNew();
+        while (server.Store.Snapshot().Count == 0 && watch.Elapsed < Timeout)
+        {
+            await Task.Delay(10);
+        }
+
+        Assert.NotEmpty(server.Store.Snapshot());
+    }
+
     /// <summary>Connects and signs in, again and again while the server answers busy, until a place comes free.</summary>
     private static async Task<RawRankedClient> SignInOnceAdmittedAsync(TestServer server, ulong steamId)
     {

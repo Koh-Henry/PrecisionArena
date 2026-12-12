@@ -14,6 +14,29 @@ public class ConnectionRegistryTests
     private sealed class Connection;
 
     [Fact]
+    public void Rounds_over_the_cap_are_refused_and_ending_one_frees_a_slot()
+    {
+        var registry = new ConnectionRegistry<Connection>(64, 4, 2);
+        Assert.True(registry.TryStartRound());
+        Assert.True(registry.TryStartRound());
+        Assert.False(registry.TryStartRound());
+        Assert.Equal(2, registry.RunningRounds);
+
+        registry.EndRound();
+
+        Assert.Equal(1, registry.RunningRounds);
+        Assert.True(registry.TryStartRound());
+    }
+
+    [Fact]
+    public void Ending_a_round_that_was_never_started_throws()
+    {
+        var registry = new ConnectionRegistry<Connection>(64, 4, 2);
+        Assert.Throws<InvalidOperationException>(registry.EndRound);
+        Assert.Equal(0, registry.RunningRounds);
+    }
+
+    [Fact]
     public void A_fifth_admission_from_one_address_is_refused_with_busy()
     {
         var registry = new ConnectionRegistry<Connection>(64, 4, 32);
