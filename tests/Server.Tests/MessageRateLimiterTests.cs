@@ -56,22 +56,25 @@ public class MessageRateLimiterTests
         Assert.False(limiter.TryCount(500_000, false));
         for (int i = 0; i < 40; i++)
         {
-            Assert.True(limiter.TryCount(1_500_000, false));
+            Assert.True(limiter.TryCount(1_499_999, false));
         }
 
-        Assert.False(limiter.TryCount(1_500_000, false));
+        Assert.False(limiter.TryCount(1_499_999, false));
     }
 
     [Fact]
     public void An_arrival_earlier_than_the_last_counts_as_the_last()
     {
         var limiter = new MessageRateLimiter(40, 20);
-        for (int i = 0; i < 40; i++)
+        Assert.True(limiter.TryCount(1_000_000, false));
+        for (int i = 0; i < 20; i++)
         {
-            Assert.True(limiter.TryCount(1_000_000, false));
+            // Stamped long before the latest arrival, so counted at 1_000_000.
+            Assert.True(limiter.TryCount(10, true));
         }
 
-        Assert.False(limiter.TryCount(10, false));
+        // Counted at their own stamp these would have left the window by now.
+        Assert.False(limiter.TryCount(1_500_000, true));
     }
 
     [Fact]
