@@ -29,9 +29,14 @@ public static class RankedServerHost
     /// <summary>What the host's shutdown timeout leaves, after the drain, for closing the last connections and services.</summary>
     private static readonly TimeSpan ShutdownMargin = TimeSpan.FromSeconds(15);
 
-    /// <summary><paramref name="blockList"/> defaults to <see cref="EmptyBlockList.Instance"/>.</summary>
+    /// <summary><paramref name="blockList"/> defaults to <see cref="EmptyBlockList.Instance"/>; <paramref name="logging"/> adjusts the host's logging.</summary>
     public static WebApplication Build(
-        RankedServerOptions options, X509Certificate2 certificate, IIdentityVerifier verifier, IRoundStore store, IBlockList? blockList = null)
+        RankedServerOptions options,
+        X509Certificate2 certificate,
+        IIdentityVerifier verifier,
+        IRoundStore store,
+        IBlockList? blockList = null,
+        Action<ILoggingBuilder>? logging = null)
     {
         ArgumentNullException.ThrowIfNull(options);
         ArgumentNullException.ThrowIfNull(certificate);
@@ -45,6 +50,11 @@ public static class RankedServerHost
         if (options.ShutdownDrainMs < 0)
         {
             throw new ArgumentOutOfRangeException(nameof(options), options.ShutdownDrainMs, "Ranked:ShutdownDrainMs must not be negative.");
+        }
+
+        if (options.StatsIntervalMs < 1)
+        {
+            throw new ArgumentOutOfRangeException(nameof(options), options.StatsIntervalMs, "Ranked:StatsIntervalMs must be at least 1.");
         }
 
         // Built now, so a cap below one fails the build rather than the first connection.
@@ -61,6 +71,9 @@ public static class RankedServerHost
         builder.Services.AddSingleton(store);
         builder.Services.AddSingleton(blockList ?? EmptyBlockList.Instance);
         builder.Services.AddSingleton(registry);
+        builder.Services.AddSingleton<ServerStats>();
+        builder.Services.AddHostedService<ServerStatsLog>();
+        logging?.Invoke(builder.Logging);
         builder.Services.AddSingleton<RoundScheduler>();
         builder.Services.AddHostedService(services => services.GetRequiredService<RoundScheduler>());
         if (options.ChannelEnabled)
@@ -130,6 +143,7 @@ public static class RankedServerHost
         IPAddress remote = context.Connection.RemoteIpAddress ?? IPAddress.None;
         if (!registry.TryAdmit(remote, out IDisposable? admission, out string? refusal))
         {
+            services.GetRequiredService<ServerStats>().ConnectionRefused();
             await RefuseAsync(context, refusal, services.GetRequiredService<ILogger<PlayerConnection>>());
             return;
         }
@@ -147,6 +161,7 @@ public static class RankedServerHost
                 services.GetRequiredService<IRoundStore>(),
                 services.GetRequiredService<RoundScheduler>(),
                 registry,
+                services.GetRequiredService<ServerStats>(),
                 services.GetRequiredService<IBlockList>(),
                 services.GetService<ChannelTokens<PlayerConnection>>(),
                 listener is null ? 0 : options.ChannelAdvertisedPort ?? listener.Port,
@@ -164,7 +179,7 @@ public static class RankedServerHost
         bool stopping = code == RankedErrorCodes.ServerShutdown;
         var error = new ServerErrorMessage { Code = code, Message = stopping ? "the server is stopping" : "the server is full" };
         var status = stopping ? WebSocketCloseStatus.EndpointUnavailable : WebSocketCloseStatus.PolicyViolation;
-        logger.LogInformation("Refused a connection from {Remote}: {Code}", context.Connection.RemoteIpAddress, code);
+        logger.LogDebug("Refused a connection from {Remote}: {Code}", context.Connection.RemoteIpAddress, code);
         using WebSocket socket = await context.WebSockets.AcceptWebSocketAsync();
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(context.RequestAborted);
         timeout.CancelAfter(RefusalTimeout);

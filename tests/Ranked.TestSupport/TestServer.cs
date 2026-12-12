@@ -5,6 +5,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using PrecisionArena.ClientCore;
 using PrecisionArena.Server;
 
@@ -19,6 +20,7 @@ public sealed class TestServer : IAsyncDisposable
     private TestServer(
         WebApplication app, int port, ChannelListener? channelListener, X509Certificate2 certificate, FakeIdentityVerifier verifier, InMemoryRoundStore store)
     {
+        Stats = app.Services.GetRequiredService<ServerStats>();
         _app = app;
         Port = port;
         ChannelListener = channelListener;
@@ -46,24 +48,36 @@ public sealed class TestServer : IAsyncDisposable
 
     public InMemoryRoundStore Store { get; }
 
+    /// <summary>The counts behind the stats log; taking a snapshot resets them, so a test that does needs a long StatsIntervalMs.</summary>
+    public ServerStats Stats { get; }
+
     /// <summary>
     /// Every client connects from 127.0.0.1, so at most four at once unless <paramref name="configure"/> raises the cap.
     /// Stopping aborts the rounds still running at once unless it sets a <see cref="RankedServerOptions.ShutdownDrainMs"/>.
+    /// With <paramref name="logs"/> the host logs every category at Trace to it, whatever its configuration says.
     /// </summary>
     public static async Task<TestServer> StartAsync(
-        FakeIdentityVerifier? verifier = null, Action<RankedServerOptions>? configure = null, IBlockList? blockList = null)
+        FakeIdentityVerifier? verifier = null, Action<RankedServerOptions>? configure = null, IBlockList? blockList = null, ILoggerProvider? logs = null)
     {
         var options = new RankedServerOptions { ListenAddress = "127.0.0.1", Port = 0, ShutdownDrainMs = 0 };
         configure?.Invoke(options);
         verifier ??= new FakeIdentityVerifier();
         var store = new InMemoryRoundStore();
         var certificate = TestCertificates.CreateServer();
-        var app = RankedServerHost.Build(options, certificate, verifier, store, blockList);
+        var app = RankedServerHost.Build(options, certificate, verifier, store, blockList, logs is null ? null : logging => TraceTo(logging, logs));
         await app.StartAsync();
 
         // Port 0 binds a free port; the bound address is known only once the host has started.
         int port = new Uri(app.Urls.Single()).Port;
         return new TestServer(app, port, app.Services.GetService<ChannelListener>(), certificate, verifier, store);
+    }
+
+    private static void TraceTo(ILoggingBuilder logging, ILoggerProvider logs)
+    {
+        // A provider's own rule beats the configuration's category rules, so none of them can hold a line back from it.
+        logging.SetMinimumLevel(LogLevel.Trace);
+        logging.Services.Configure<LoggerFilterOptions>(filters => filters.Rules.Add(new LoggerFilterRule(logs.GetType().FullName, null, LogLevel.Trace, null)));
+        logging.AddProvider(logs);
     }
 
     /// <summary>

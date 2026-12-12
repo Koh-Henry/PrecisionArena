@@ -42,6 +42,7 @@ internal sealed class PlayerConnection : ITickable, IFrameSink
     private readonly IRoundStore _store;
     private readonly RoundScheduler _scheduler;
     private readonly ConnectionRegistry<PlayerConnection> _registry;
+    private readonly ServerStats _stats;
     private readonly IBlockList _blockList;
     private readonly ChannelTokens<PlayerConnection>? _channelTokens;
     private readonly int _channelPort;
@@ -89,6 +90,7 @@ internal sealed class PlayerConnection : ITickable, IFrameSink
         IRoundStore store,
         RoundScheduler scheduler,
         ConnectionRegistry<PlayerConnection> registry,
+        ServerStats stats,
         IBlockList blockList,
         ChannelTokens<PlayerConnection>? channelTokens,
         int channelPort,
@@ -99,6 +101,7 @@ internal sealed class PlayerConnection : ITickable, IFrameSink
         _store = store;
         _scheduler = scheduler;
         _registry = registry;
+        _stats = stats;
         _blockList = blockList;
         _channelTokens = channelTokens;
         _channelPort = channelPort;
@@ -566,6 +569,7 @@ internal sealed class PlayerConnection : ITickable, IFrameSink
         var setup = new RankedRoundSetup(
             roundId, RankedTargetSource.NewRoundKey(), _steamId!.Value, RankedBoard.CurrentId, Timing, _claims!, [.. _rtt.Recent], transport);
         _round = new RankedRound(setup, arrivalUs);
+        _stats.RoundStarted();
         _shotsInRound = 0;
         PostLocked(RoundMessages.Starting(roundId));
     }
@@ -611,6 +615,7 @@ internal sealed class PlayerConnection : ITickable, IFrameSink
         var sample = new PingSample(sentUs, arrivalUs);
         _rtt.Add(sample);
         _round?.NotePing(sample);
+        _stats.Rtt(sample.RttUs);
         _lastPongUs = arrivalUs;
     }
 
@@ -624,12 +629,17 @@ internal sealed class PlayerConnection : ITickable, IFrameSink
         bool ended = round.Phase is RankedPhase.Completed or RankedPhase.Aborted;
         if (ended)
         {
-            ClearRoundLocked();
+            ClearRoundLocked(completed: round.Phase is RankedPhase.Completed);
             _store.Save(round.Record);
         }
 
         foreach (RankedEvent e in events)
         {
+            if (e is ShotDecidedEvent { Status: ShotStatus.Rejected, Reason: RankedRejectReasons.Late })
+            {
+                _stats.LateRejection();
+            }
+
             PostLocked(RoundMessages.ToMessage(round.RoundId, e));
         }
 
@@ -641,11 +651,12 @@ internal sealed class PlayerConnection : ITickable, IFrameSink
     }
 
     /// <summary>Clears the active round and releases its place in the registry, once: a no-op with no round.</summary>
-    private void ClearRoundLocked()
+    private void ClearRoundLocked(bool completed)
     {
         if (_round is not null)
         {
             _round = null;
+            _stats.RoundEnded(completed);
             _registry.EndRound();
         }
     }
@@ -664,7 +675,7 @@ internal sealed class PlayerConnection : ITickable, IFrameSink
         }
         catch (Exception e)
         {
-            ClearRoundLocked();
+            ClearRoundLocked(completed: false);
             _logger.LogError(e, "Aborting round {RoundId} of player {SteamId} failed", round.RoundId, _steamId);
         }
     }
@@ -700,6 +711,7 @@ internal sealed class PlayerConnection : ITickable, IFrameSink
     private async Task VerifyAsync(ulong steamId, byte[] ticket)
     {
         string? failure;
+        bool gaveUp = false;
         IDisposable? session = null;
         Task<IdentityResult>? verifying = null;
         try
@@ -720,6 +732,9 @@ internal sealed class PlayerConnection : ITickable, IFrameSink
         catch (OperationCanceledException)
         {
             failure = "the login service did not answer in time";
+
+            // The connection's own end cancelled it, not the verification's timeout: nothing failed to sign in.
+            gaveUp = _aborted.IsCancellationRequested;
             EndLateSession(verifying, steamId);
         }
         catch (Exception e)
@@ -738,10 +753,16 @@ internal sealed class PlayerConnection : ITickable, IFrameSink
             {
                 if (failure is not null)
                 {
+                    if (!gaveUp)
+                    {
+                        _stats.SignInFailed();
+                    }
+
                     FailLocked(RankedErrorCodes.AuthFailed, failure);
                 }
                 else if (_withdrawnWhileVerifying is { } withdrawnReason)
                 {
+                    _stats.SignInFailed();
                     FailLocked(RankedErrorCodes.AuthFailed, $"Steam withdrew the sign-in: {withdrawnReason}");
                 }
                 else if (blocked is null)

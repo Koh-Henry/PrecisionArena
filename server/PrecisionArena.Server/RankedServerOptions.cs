@@ -50,4 +50,7 @@ public sealed class RankedServerOptions
 
     /// <summary>How long a stopping server lets the rounds already running play on before it aborts them; 0 aborts them at once.</summary>
     public int ShutdownDrainMs { get; set; } = 70000;
+
+    /// <summary>How often the server logs one line of counts.</summary>
+    public int StatsIntervalMs { get; set; } = 60000;
 }
