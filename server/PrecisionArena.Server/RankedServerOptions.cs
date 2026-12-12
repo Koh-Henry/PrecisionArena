@@ -53,4 +53,7 @@ public sealed class RankedServerOptions
 
     /// <summary>How often the server logs one line of counts.</summary>
     public int StatsIntervalMs { get; set; } = 60000;
+
+    /// <summary>The most datagrams per second one address may send the round channel before they have passed the DTLS cookie exchange; more are dropped unanswered.</summary>
+    public int ChannelMaxUnverifiedPerAddressPerSecond { get; set; } = 10;
 }

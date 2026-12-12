@@ -57,6 +57,11 @@ public static class RankedServerHost
             throw new ArgumentOutOfRangeException(nameof(options), options.StatsIntervalMs, "Ranked:StatsIntervalMs must be at least 1.");
         }
 
+        if (options.ChannelMaxUnverifiedPerAddressPerSecond < 1)
+        {
+            throw new ArgumentOutOfRangeException(nameof(options), options.ChannelMaxUnverifiedPerAddressPerSecond, "Ranked:ChannelMaxUnverifiedPerAddressPerSecond must be at least 1.");
+        }
+
         // Built now, so a cap below one fails the build rather than the first connection.
         var registry = new ConnectionRegistry<PlayerConnection>(options.MaxConnections, options.MaxConnectionsPerAddress, options.MaxRounds);
         var address = IPAddress.Parse(options.ListenAddress);
@@ -83,7 +88,7 @@ public static class RankedServerHost
             builder.Services.AddSingleton<ChannelTokens<PlayerConnection>>();
             builder.Services.AddSingleton<ChannelBinder>();
             builder.Services.AddSingleton(services => new ChannelListener(
-                new ChannelListenerOptions(address, options.ChannelPort ?? options.Port),
+                new ChannelListenerOptions(address, options.ChannelPort ?? options.Port, MaxUnverifiedPerAddressPerSecond: options.ChannelMaxUnverifiedPerAddressPerSecond),
                 credentials,
                 services.GetRequiredService<ChannelBinder>(),
                 services.GetRequiredService<ILogger<ChannelListener>>()));
