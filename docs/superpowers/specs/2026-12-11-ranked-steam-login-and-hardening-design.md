@@ -137,7 +137,8 @@ From the foundation spec's limits table, with the numbers unchanged:
   - connections without a round are closed with `serverShutdown` right away (my call)
   - running rounds play out for up to 70 s; any still running then are aborted with `serverShutdown`
 - The host's shutdown timeout is raised above 70 s, so .NET's default of 30 s doesn't cut the drain short. This works for Ctrl+C on Windows and SIGTERM on Linux.
-- A round that ends on the channel during the drain has its last datagram sent once, so a lost datagram can cost the player the result screen. The round is stored either way.
+- When a round ends on the channel during the drain, its connection closes once the game has acknowledged the round's end, or after 2 s. A lost datagram is resent meanwhile.
+- What's left: a round that ended within about one round trip before the stop can still lose its result screen. The round is stored either way.
 
 ### The stats log
 Once a minute the server logs the counts the foundation spec lists: connections, sign-in failures, rounds started, completed and aborted, late rejections, and RTT p50 and p95. A test checks that no log line holds a ticket, a key or a round key.
