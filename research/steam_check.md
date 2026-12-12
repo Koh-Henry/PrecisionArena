@@ -21,7 +21,7 @@ Times are UTC. The owner's Steam ID is redacted here as `<owner>`; no ticket byt
 | 3. Windows client ticket → game server | **PASS.** A ticket from the owner's running Steam is accepted by a game server on the same PC: `BeginAuthSession` OK, then `k_EAuthSessionResponseOK` after 1.16 s. A corrupted copy, or the genuine ticket under another Steam ID, is refused with `InvalidTicket`. Pack-size check passes. |
 | 4. Linux (WSL) game server | **PASS.** A Windows client's ticket is accepted by the server under WSL Ubuntu (OK after 1.28 s), using SteamCMD's `steamclient.so` in `~/.steam/sdk64/`. Pack-size check passes. |
 | 5. Ticket timing and no recipient | **PASS.** A `default(SteamNetworkingIdentity)` ticket (no recipient) is accepted. A ticket used within 20 ms of being made, before `GetAuthSessionTicketResponse_t`, still validates OK; the server answers about 1.2 s after the ticket was made either way. One first ticket, 27 ms after `InitEx`, failed once with handle 0 and didn't recur. |
-| 6. Second ticket for a signed-in Steam ID | **Done.** It's refused at once with `k_EBeginAuthSessionResultDuplicateRequest`, and session 1 carries on. After `EndAuthSession`, the same ticket begins OK. |
+| 6. Second ticket for a signed-in Steam ID | **Done.** It's refused at once with `k_EBeginAuthSessionResultDuplicateRequest`, and session 1 carries on. After `EndAuthSession`, the same ticket begins OK. A corrupted ticket for that Steam ID gets `InvalidTicket`, not `DuplicateRequest` (Task 10). |
 | 7. Ports | **Done** on Windows and Linux. No fixed port: one ephemeral UDP socket and one loopback-only TCP listener. Outbound TCP to Valve on 443 and 27018 and to Akamai on 80 and 443. The same with a session open. |
 | 8. Withdrawal delay | **Done.** `CancelAuthTicket`: `AuthTicketCanceled` after 1.2 s. Graceful exit (`SteamAPI.Shutdown`): `AuthTicketCanceled` after 3.3–3.6 s (5 of 6; one wasn't reported within 10 min). Killed process: no callback within 10 min 44 s, and its tickets stayed valid (one was accepted 12 min after the kill). |
 | 9. An account that has never run Spacewar | **Done: OK.** This account already held the App ID 480 license. An account without it was not checked; that becomes a plan 4 tester row, and the NoLicenseOrExpired-on-480 rule is built as written. A corrupted ticket is refused, so Steam checks the ticket and Steam ID. |
@@ -345,8 +345,30 @@ server  23:59:17.885Z CB ValidateAuthTicketResponse_t steamId=<owner> response=k
 
 - **A second ticket for a Steam ID with an open session is refused at once with `k_EBeginAuthSessionResultDuplicateRequest` (2), and the first session carries on.** Nothing arrives for it.
 - **After `EndAuthSession`, the same second ticket begins OK** and validates OK about 1.2 s later. Ending session 1 sends no callback, and client 1's ticket 2 isn't cancelled by it. Session 1 simply stops being tracked.
-- For the replacement design (Task 10): the server can't learn whether a second ticket is good while the first session is open. It has to end session 1 before Steam will judge ticket 2. If ticket 2 then fails, the player's original session is gone; it would need a new `BeginAuthSession`, and ticket 1 still works for that (see item 8: an unused, uncancelled ticket stayed valid for at least 14 minutes). Alternatively, ticket 2 could be checked on a second game-server instance. This wasn't tested.
+- For the replacement design (Task 10): the server can't learn whether a second ticket is good while the first session is open. It has to end session 1 before Steam will judge ticket 2. If ticket 2 then fails, the player's original session is gone. A new `BeginAuthSession` with ticket 1 doesn't bring it back: that ticket answers `AuthTicketCanceled` once its session has been ended (see the corrupted-ticket check below). Alternatively, ticket 2 could be checked on a second game-server instance. This wasn't tested.
 - **`GetAuthSessionTicketResponse_t` is delivered to every process of the same Steam user**, not only the one that asked: client 1 got client 2's handle 5. Ticket handles are numbered by the Steam client across processes (client 2's first ticket was handle 5). The game side has to match the callback's `m_hAuthTicket` to its own handle.
+
+**A corrupted ticket for a Steam ID with an open session (Task 10, 2026-12-12).** The question: does Steam answer `DuplicateRequest` for a bad ticket naming a signed-in Steam ID before it checks the ticket? If it did, a bogus `hello` would send the verifier down its supersede path and end the signed-in player's Steam session.
+- The setup: one `server` process and one `client` process on the owner's running Steam. Both took their commands over stdin from a scratch driver that held the ticket in memory, so no ticket bytes were written anywhere.
+- The corrupted copy is the genuine ticket with byte 218 of 234 (16 from the end) inverted, as in item 3.
+
+```
+server 04:42:15.880Z BeginAuthSession steamId=<owner> len=234 sha256[0..6]=D6A2978F87B9 -> k_EBeginAuthSessionResultOK (0)
+server 04:42:17.015Z CB ValidateAuthTicketResponse_t steamId=<owner> response=k_EAuthSessionResponseOK (0) ownerSteamId=<owner> (1138 ms after its BeginAuthSession)
+#      session 1 open; the corrupted copy, same Steam ID:
+server 04:42:17.048Z BeginAuthSession steamId=<owner> len=234 sha256[0..6]=B3A9477147F7 -> k_EBeginAuthSessionResultInvalidTicket (1)
+#      no callback for session 1 in the next 12 s
+server 04:42:30.204Z EndAuthSession steamId=<owner> done
+server 04:42:30.205Z BeginAuthSession steamId=<owner> len=234 sha256[0..6]=B3A9477147F7 -> k_EBeginAuthSessionResultInvalidTicket (1)
+#      the genuine ticket again, after its session was ended:
+server 04:42:35.282Z BeginAuthSession steamId=<owner> len=234 sha256[0..6]=D6A2978F87B9 -> k_EBeginAuthSessionResultOK (0)
+server 04:42:36.459Z CB ValidateAuthTicketResponse_t steamId=<owner> response=k_EAuthSessionResponseAuthTicketCanceled (6) ownerSteamId=0 (1178 ms after its BeginAuthSession)
+client 04:42:36.475Z command: exit      <- after that callback, so the client's shutdown didn't cause it
+```
+
+- **`InvalidTicket`, not `DuplicateRequest`.** Steam judged the corrupted ticket before it looked for the open session, so a bogus hello like this one can't end a signed-in player's Steam session. The verifier's first `BeginAuthSession` answers `InvalidTicket`, so it never takes the supersede path and returns `Rejected`. Session 1 carried on, with no callback. Only this one corruption was tried: a single byte 16 from the end.
+- **A ticket whose session was ended can't open another.** `BeginAuthSession` accepts it, then `ValidateAuthTicketResponse_t` answers `AuthTicketCanceled` about 1.2 s later. Item 8's long-lived tickets were never validated. This was seen once.
+- **Not tested: a genuine ticket from another account naming the signed-in Steam ID.** That needs a second account. Whether Steam checks the ID mismatch or the open session first decides whether such a hello reaches the supersede path. If it does, it ends the signed-in player's Steam session while their connection plays on.
 
 ## 7. Ports and outbound access
 
