@@ -87,7 +87,9 @@ public static class Program
 
     private static async Task<GateReport> RunAsync(Arguments arguments)
     {
-        await using TestServer server = await TestServer.StartAsync();
+        // Every bot connects from loopback, and a finished bot's connection can still be closing as the next one connects,
+        // so the per-address cap is lifted to the total; every other limit stays on.
+        await using TestServer server = await TestServer.StartAsync(configure: o => o.MaxConnectionsPerAddress = o.MaxConnections);
         using var limiter = new SemaphoreSlim(arguments.Parallel);
         Task<(BotRoundReport? Report, string? Failure)>[] bots = Enumerable.Range(0, arguments.Rounds).Select(async i =>
         {
