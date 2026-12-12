@@ -51,6 +51,24 @@ Every run had 0 audit failures, 20 of 20 records stored, 0 failed rounds, and th
 - **The round channel passes all three profiles.** B loses 0.049 s per round (budget 0.5 s) and C 0.266 s (budget 1 s), with every shot accepted.
 - **Rounds run on the channel.** The decision is in ADR-0003.
 
+## Profile B with plan 2's limits
+Plan 2 added rate limits, connection caps and a limit on unverified channel datagrams. Profile B ran again over the channel to check that they don't trip an honest player.
+
+| Item | Value |
+|---|---|
+| Date | 2026-12-12 |
+| Commit | `0b6492f` |
+| Machine and emulator | As in Setup, the same kernel; Windows is now build 26300 |
+| Rounds | 20, over the round channel |
+
+| Run | Accepted | Lost mean | Lost max | Clock jumps (s/round) | Charged mean | RTT p50 / p95 | Shot age p50 / p95 / max (ticks) | Late rejections | Other-transport rounds | Result |
+|---|---|---|---|---|---|---|---|---|---|---|
+| B, plan 2's limits | 100% (2,767 of 2,767) | 0.056 s | 0.108 s | 46 (0.054) | 0.002 s | 100 / 113 ms | 15 / 16 / 18 | 0 | 0 | pass |
+| B, 2026-12-04 (above) | 100% | 0.049 s | 0.117 s | 41 (0.048) | 0.000 s | 100 / 113 ms | 15 / 16 / 18 | 0 | 0 | pass |
+
+- The run had 0 audit failures, 20 of 20 records stored, 0 failed rounds, and no connection closed with `rateLimited`. It is within the budget, and close to the earlier run.
+- **Two limits were raised, both per address,** because every bot is on 127.0.0.1: connections per address (4 to 64) and unverified channel datagrams per address (10 to 640 a second). Every other limit was at its default.
+
 ## How the handshake reached 200 of 200
 The first run (at `13f90f4`) was A 200/200 (p50 355 ms, p95 1,844 ms, max 2,849 ms), B 199/200 and C 199/200. Two causes were found:
 - **Port reuse.** A disposed game link left its server session open. A later link on the same local port had its new ClientHello sent to the stale session. 16 of 1,000 handshakes timed out, matching random port collisions. Fixed as RFC 6347 §4.2.8 says: a cookie-verified ClientHello at an established endpoint replaces the session (`3f1a8fa`). After this alone, A and B were 200/200 and C 198/200.
