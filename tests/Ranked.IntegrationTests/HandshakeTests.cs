@@ -425,6 +425,23 @@ public class HandshakeTests
         Assert.Equal(1, server.Verifier.Ended.Count(id => id == Player));
     }
 
+    [Fact]
+    public async Task A_withdrawal_before_the_accept_is_applied_fails_the_sign_in_with_authFailed()
+    {
+        await using var server = await TestServer.StartAsync(new FakeIdentityVerifier { AcceptAfter = TimeSpan.FromMilliseconds(500) });
+        await using var client = await RawRankedClient.ConnectAsync(server.Port);
+        await client.SendAsync(Hello(Player, FakeIdentityVerifier.TicketFor(Player)));
+        await Task.Delay(100);
+
+        server.Verifier.Withdraw(Player, "AuthTicketCanceled");
+
+        // The first message is the error: a welcome would mean the connection reached Ready.
+        Assert.Equal(RankedErrorCodes.AuthFailed, (await client.ReceiveAsync<ServerErrorMessage>(Timeout)).Code);
+        await WaitForEndedAsync(server, Player);
+        await Task.Delay(200);
+        Assert.Equal(1, server.Verifier.Ended.Count(id => id == Player));
+    }
+
     private static async Task WaitForEndedAsync(TestServer server, ulong steamId)
     {
         var watch = Stopwatch.StartNew();

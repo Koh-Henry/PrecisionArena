@@ -34,7 +34,7 @@ public sealed class FakeIdentityVerifier : IIdentityVerifier
     /// <summary>The Steam IDs whose session was disposed, once each.</summary>
     public IReadOnlyCollection<ulong> Ended => _ended.ToArray();
 
-    /// <summary>Reports Steam withdrawing the ticket of the player's open session.</summary>
+    /// <summary>Reports Steam withdrawing the ticket of the player's pending or open session, at most once.</summary>
     public void Withdraw(ulong steamId, string reason)
     {
         if (_open.TryGetValue(steamId, out var withdrawn))
@@ -46,6 +46,7 @@ public sealed class FakeIdentityVerifier : IIdentityVerifier
     public async Task<IdentityResult> VerifyAsync(ulong steamId, ReadOnlyMemory<byte> ticket, Action<string> withdrawn, CancellationToken cancellationToken)
     {
         Interlocked.Increment(ref _calls);
+        _open[steamId] = Once(withdrawn);
         if (AcceptAfter is { } delay)
         {
             await Task.Delay(delay);
@@ -72,8 +73,19 @@ public sealed class FakeIdentityVerifier : IIdentityVerifier
 
     private IdentityResult Open(ulong steamId, Action<string> withdrawn)
     {
-        _open[steamId] = withdrawn;
         return IdentityResult.Accepted(new Session(this, steamId));
+    }
+
+    private static Action<string> Once(Action<string> withdrawn)
+    {
+        int called = 0;
+        return reason =>
+        {
+            if (Interlocked.Exchange(ref called, 1) == 0)
+            {
+                withdrawn(reason);
+            }
+        };
     }
 
     private sealed class Session(FakeIdentityVerifier owner, ulong steamId) : IDisposable

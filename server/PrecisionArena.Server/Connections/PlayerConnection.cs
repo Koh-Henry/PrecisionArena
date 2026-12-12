@@ -53,6 +53,7 @@ internal sealed class PlayerConnection : ITickable, IFrameSink
     private ulong? _steamId;
     private ClientClaims? _claims;
     private IDisposable? _identitySession;
+    private string? _withdrawnWhileVerifying;
     private Task? _verification;
     private readonly RttEstimator _rtt = new(Timing.PingWindow);
     private readonly Dictionary<long, long> _pingsInFlight = new();
@@ -629,7 +630,11 @@ internal sealed class PlayerConnection : ITickable, IFrameSink
         {
             if (_state == ConnectionState.Verifying)
             {
-                if (failure is null)
+                if (failure is null && _withdrawnWhileVerifying is { } withdrawnReason)
+                {
+                    FailLocked(RankedErrorCodes.AuthFailed, $"Steam withdrew the sign-in: {withdrawnReason}");
+                }
+                else if (failure is null)
                 {
                     AcceptLocked(steamId, session!);
                     accepted = true;
@@ -672,11 +677,20 @@ internal sealed class PlayerConnection : ITickable, IFrameSink
         }
     }
 
-    /// <summary>Steam withdrew the ticket: while signed in, the connection closes and its round aborts as steamInvalid.</summary>
+    /// <summary>
+    /// Steam withdrew the ticket: while signed in, the connection closes and its round aborts as steamInvalid. While
+    /// verifying, the withdrawal is kept and fails the sign-in when its accept is applied.
+    /// </summary>
     private void Withdraw(ulong steamId, string reason)
     {
         lock (_gate)
         {
+            if (_state == ConnectionState.Verifying)
+            {
+                _withdrawnWhileVerifying ??= reason;
+                return;
+            }
+
             if (_state != ConnectionState.Ready)
             {
                 return;
