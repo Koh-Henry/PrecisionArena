@@ -160,7 +160,7 @@ public sealed class RankedBot(RankedServerEndpoint endpoint, ISteamIdentity iden
 
         if (failure is { } error)
         {
-            throw new InvalidOperationException($"The ranked round failed: {error.Code}: {error.Message}");
+            throw new RankedRoundFailedException(error.Code, error.Message);
         }
 
         wall.Stop();

@@ -4,6 +4,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using PrecisionArena.ClientCore;
 using PrecisionArena.ClientCore.Steam;
+using PrecisionArena.Protocol;
 
 namespace PrecisionArena.RankedDevClient;
 
@@ -76,12 +77,26 @@ internal static class Program
                 try
                 {
                     var report = await new RankedBot(endpoint, identity, options).PlayRoundAsync(CancellationToken.None);
+
+                    // An aborted round is a failure: playing on would sign in again, and a replaced client would replace the other.
+                    if (report.Result.Terminal != RankedTerminals.Completed)
+                    {
+                        Console.Error.WriteLine($"Error: {report.Result.AbortReason ?? report.Result.Terminal}: the round was aborted");
+                        return 3;
+                    }
+
                     Console.WriteLine($"Round {round}: {report.Transport}, score {report.Result.Score}, hits {report.Result.Hits}, misses {report.Result.Misses}");
                 }
                 catch (RankedSignInException e)
                 {
                     bool pinMismatch = e.Code == RankedSignInException.PinMismatch;
                     Console.Error.WriteLine(pinMismatch ? "Error: pin: the server's key does not match the pin" : $"Error: {e.Code}: {e.Message}");
+                    return 3;
+                }
+                catch (RankedRoundFailedException e)
+                {
+                    // The same abort as above when the server's error reached the session before its roundEnded.
+                    Console.Error.WriteLine($"Error: {e.Code}: {e.Detail}");
                     return 3;
                 }
                 catch (Exception e)
