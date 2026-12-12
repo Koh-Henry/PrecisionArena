@@ -52,7 +52,7 @@ internal sealed class PlayerConnection : ITickable, IFrameSink
     private ConnectionState _state = ConnectionState.AwaitingHello;
     private ulong? _steamId;
     private ClientClaims? _claims;
-    private bool _accepted;
+    private IDisposable? _identitySession;
     private Task? _verification;
     private readonly RttEstimator _rtt = new(Timing.PingWindow);
     private readonly Dictionary<long, long> _pingsInFlight = new();
@@ -574,11 +574,14 @@ internal sealed class PlayerConnection : ITickable, IFrameSink
         _ => throw new ArgumentOutOfRangeException(nameof(reason), reason, "The codec admits only the known stop reasons."),
     };
 
-    /// <summary>Why closing aborts the round: a protocol violation or the server stopping, and otherwise a lost connection.</summary>
+    /// <summary>Why closing aborts the round: the error that closed it, and otherwise a lost connection.</summary>
     private static RankedAbortReason CloseReason(string? errorCode) => errorCode switch
     {
         RankedErrorCodes.ProtocolViolation => RankedAbortReason.ProtocolViolation,
         RankedErrorCodes.ServerShutdown => RankedAbortReason.ServerShutdown,
+        RankedErrorCodes.AuthFailed => RankedAbortReason.SteamInvalid,
+        RankedErrorCodes.Replaced => RankedAbortReason.Replaced,
+        RankedErrorCodes.RateLimited => RankedAbortReason.ProtocolViolation,
         _ => RankedAbortReason.ConnectionLost,
     };
 
@@ -593,14 +596,19 @@ internal sealed class PlayerConnection : ITickable, IFrameSink
     private async Task VerifyAsync(ulong steamId, byte[] ticket)
     {
         string? failure;
+        IDisposable? session = null;
+        Task<IdentityResult>? verifying = null;
         try
         {
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(_aborted);
             timeout.CancelAfter(_options.VerifyTimeoutMs);
-            IdentityVerdict verdict = await _verifier.VerifyAsync(steamId, ticket, timeout.Token).WaitAsync(timeout.Token);
-            failure = verdict switch
+            verifying = _verifier.VerifyAsync(steamId, ticket, reason => Withdraw(steamId, reason), timeout.Token);
+            IdentityResult result = await verifying.WaitAsync(timeout.Token);
+            session = result.Session;
+            failure = result.Verdict switch
             {
-                IdentityVerdict.Accepted => null,
+                IdentityVerdict.Accepted when session is not null => null,
+                IdentityVerdict.Accepted => "the login service accepted without a session",
                 IdentityVerdict.Rejected => "the ticket was rejected",
                 _ => "the login service is unavailable",
             };
@@ -608,6 +616,7 @@ internal sealed class PlayerConnection : ITickable, IFrameSink
         catch (OperationCanceledException)
         {
             failure = "the login service did not answer in time";
+            EndLateSession(verifying, steamId);
         }
         catch (Exception e)
         {
@@ -615,30 +624,74 @@ internal sealed class PlayerConnection : ITickable, IFrameSink
             failure = "the login service failed";
         }
 
+        bool accepted = false;
         lock (_gate)
         {
-            if (_state != ConnectionState.Verifying)
+            if (_state == ConnectionState.Verifying)
+            {
+                if (failure is null)
+                {
+                    AcceptLocked(steamId, session!);
+                    accepted = true;
+                }
+                else
+                {
+                    FailLocked(RankedErrorCodes.AuthFailed, failure);
+                }
+
+                CloseIfOverflowedLocked();
+            }
+        }
+
+        if (!accepted)
+        {
+            // A result that arrived after the connection left Verifying, or a failure that came with a session.
+            DisposeSession(session, steamId);
+        }
+    }
+
+    /// <summary>A verification the connection stopped waiting for may still succeed; its session must not outlive us.</summary>
+    private void EndLateSession(Task<IdentityResult>? verifying, ulong steamId)
+    {
+        verifying?.ContinueWith(
+            t => DisposeSession(t.Result.Session, steamId),
+            CancellationToken.None,
+            TaskContinuationOptions.OnlyOnRanToCompletion | TaskContinuationOptions.ExecuteSynchronously,
+            TaskScheduler.Default);
+    }
+
+    private void DisposeSession(IDisposable? session, ulong? steamId)
+    {
+        try
+        {
+            session?.Dispose();
+        }
+        catch (Exception e)
+        {
+            _logger.LogError(e, "Ending the login session of player {SteamId} failed", steamId);
+        }
+    }
+
+    /// <summary>Steam withdrew the ticket: while signed in, the connection closes and its round aborts as steamInvalid.</summary>
+    private void Withdraw(ulong steamId, string reason)
+    {
+        lock (_gate)
+        {
+            if (_state != ConnectionState.Ready)
             {
                 return;
             }
 
-            if (failure is null)
-            {
-                AcceptLocked(steamId);
-            }
-            else
-            {
-                FailLocked(RankedErrorCodes.AuthFailed, failure);
-            }
-
+            _logger.LogWarning("Steam withdrew the sign-in of player {SteamId}: {Reason}", steamId, reason);
+            FailLocked(RankedErrorCodes.AuthFailed, $"Steam withdrew the sign-in: {reason}");
             CloseIfOverflowedLocked();
         }
     }
 
-    private void AcceptLocked(ulong steamId)
+    private void AcceptLocked(ulong steamId, IDisposable session)
     {
         _state = ConnectionState.Ready;
-        _accepted = true;
+        _identitySession = session;
         long nowUs = ServerClock.NowUs;
         PostLocked(new WelcomeMessage
         {
@@ -784,26 +837,17 @@ internal sealed class PlayerConnection : ITickable, IFrameSink
     private void EndSession()
     {
         ulong? steamId;
-        bool accepted;
+        IDisposable? session;
         string reason;
         lock (_gate)
         {
             steamId = _steamId;
-            accepted = _accepted;
+            session = _identitySession;
+            _identitySession = null;
             reason = _closeReason;
         }
 
         _logger.LogInformation("Player {SteamId} disconnected: {Reason}", steamId, reason);
-        if (accepted && steamId is { } id)
-        {
-            try
-            {
-                _verifier.End(id);
-            }
-            catch (Exception e)
-            {
-                _logger.LogError(e, "Ending the login session of player {SteamId} failed", id);
-            }
-        }
+        DisposeSession(session, steamId);
     }
 }

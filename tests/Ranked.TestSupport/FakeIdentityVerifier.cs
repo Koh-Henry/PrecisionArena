@@ -2,6 +2,7 @@ using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Linq;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
@@ -13,6 +14,7 @@ namespace PrecisionArena.Ranked.TestSupport;
 public sealed class FakeIdentityVerifier : IIdentityVerifier
 {
     private readonly ConcurrentQueue<ulong> _ended = new();
+    private readonly ConcurrentDictionary<ulong, Action<string>> _open = new();
     private int _calls;
 
     public static byte[] TicketFor(ulong steamId) =>
@@ -24,13 +26,32 @@ public sealed class FakeIdentityVerifier : IIdentityVerifier
     /// <summary>When true, verification never answers until it is cancelled.</summary>
     public bool Hang { get; set; }
 
+    /// <summary>When set, verification ignores cancellation, waits this long, then returns Accepted.</summary>
+    public TimeSpan? AcceptAfter { get; set; }
+
     public int Calls => Volatile.Read(ref _calls);
 
+    /// <summary>The Steam IDs whose session was disposed, once each.</summary>
     public IReadOnlyCollection<ulong> Ended => _ended.ToArray();
 
-    public async Task<IdentityVerdict> VerifyAsync(ulong steamId, ReadOnlyMemory<byte> ticket, CancellationToken cancellationToken)
+    /// <summary>Reports Steam withdrawing the ticket of the player's open session.</summary>
+    public void Withdraw(ulong steamId, string reason)
+    {
+        if (_open.TryGetValue(steamId, out var withdrawn))
+        {
+            withdrawn(reason);
+        }
+    }
+
+    public async Task<IdentityResult> VerifyAsync(ulong steamId, ReadOnlyMemory<byte> ticket, Action<string> withdrawn, CancellationToken cancellationToken)
     {
         Interlocked.Increment(ref _calls);
+        if (AcceptAfter is { } delay)
+        {
+            await Task.Delay(delay);
+            return Open(steamId, withdrawn);
+        }
+
         if (Hang)
         {
             await Task.Delay(Timeout.Infinite, cancellationToken);
@@ -38,11 +59,34 @@ public sealed class FakeIdentityVerifier : IIdentityVerifier
 
         if (ForcedVerdict is { } forced)
         {
-            return forced;
+            return forced switch
+            {
+                IdentityVerdict.Accepted => Open(steamId, withdrawn),
+                IdentityVerdict.Rejected => IdentityResult.Rejected,
+                _ => IdentityResult.Unavailable,
+            };
         }
 
-        return ticket.Span.SequenceEqual(TicketFor(steamId)) ? IdentityVerdict.Accepted : IdentityVerdict.Rejected;
+        return ticket.Span.SequenceEqual(TicketFor(steamId)) ? Open(steamId, withdrawn) : IdentityResult.Rejected;
     }
 
-    public void End(ulong steamId) => _ended.Enqueue(steamId);
+    private IdentityResult Open(ulong steamId, Action<string> withdrawn)
+    {
+        _open[steamId] = withdrawn;
+        return IdentityResult.Accepted(new Session(this, steamId));
+    }
+
+    private sealed class Session(FakeIdentityVerifier owner, ulong steamId) : IDisposable
+    {
+        private int _disposed;
+
+        public void Dispose()
+        {
+            if (Interlocked.Exchange(ref _disposed, 1) == 0)
+            {
+                owner._open.TryRemove(steamId, out _);
+                owner._ended.Enqueue(steamId);
+            }
+        }
+    }
 }

@@ -48,8 +48,9 @@ public class ArchitectureTests
             .ToList();
 
         Assert.Equal([typeof(UnavailableIdentityVerifier)], verifiers);
-        var verdict = await new UnavailableIdentityVerifier().VerifyAsync(76561198000000001, new byte[] { 1, 2, 3 }, default);
-        Assert.Equal(IdentityVerdict.Unavailable, verdict);
+        var result = await new UnavailableIdentityVerifier().VerifyAsync(76561198000000001, new byte[] { 1, 2, 3 }, _ => { }, default);
+        Assert.Equal(IdentityVerdict.Unavailable, result.Verdict);
+        Assert.Null(result.Session);
     }
 
     private static string RepositoryRoot()
