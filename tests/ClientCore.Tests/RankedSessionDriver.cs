@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
+using System.Threading.Tasks;
 using PrecisionArena.Protocol;
 using PrecisionArena.Simulation;
 using Xunit;
@@ -265,7 +266,7 @@ internal sealed class RankedSessionDriver
     {
         public ulong SteamId => 76561198000000001;
 
-        public byte[] GetTicket() => new byte[] { 0x0a, 0x0b };
+        public Task<byte[]> GetTicketAsync(CancellationToken cancellationToken) => Task.FromResult(new byte[] { 0x0a, 0x0b });
 
         public void CancelTicket()
         {

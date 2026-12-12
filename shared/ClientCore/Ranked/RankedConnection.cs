@@ -98,7 +98,15 @@ public sealed class RankedConnection : IDisposable
         string ticket;
         try
         {
-            ticket = Convert.ToHexStringLower(identity.GetTicket());
+            ticket = Convert.ToHexStringLower(await identity.GetTicketAsync(cancellationToken).ConfigureAwait(false));
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            // The ticket request may still be pending with Steam, so cancel it as sign-in ends.
+            Close("sign-in cancelled");
+            identity.CancelTicket();
+            _transport.Dispose();
+            throw;
         }
         catch (Exception e)
         {
