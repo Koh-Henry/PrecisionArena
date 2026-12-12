@@ -137,6 +137,7 @@ From the foundation spec's limits table, with the numbers unchanged:
   - connections without a round are closed with `serverShutdown` right away (my call)
   - running rounds play out for up to 70 s; any still running then are aborted with `serverShutdown`
 - The host's shutdown timeout is raised above 70 s, so .NET's default of 30 s doesn't cut the drain short. This works for Ctrl+C on Windows and SIGTERM on Linux.
+- A round that ends on the channel during the drain has its last datagram sent once, so a lost datagram can cost the player the result screen. The round is stored either way.
 
 ### The stats log
 Once a minute the server logs the counts the foundation spec lists: connections, sign-in failures, rounds started, completed and aborted, late rejections, and RTT p50 and p95. A test checks that no log line holds a ticket, a key or a round key.
@@ -156,16 +157,16 @@ From the channel work:
 - **Hostile channel tests:** oversized datagrams, handshake spam from many ports, the 64-session cap and the 4-per-address cap.
 - **Two residuals stay, and the threat tables say so:**
   - A captured hello from an earlier session, replayed from the same address and port, still passes the cookie check (BouncyCastle's cookies never rotate). It needs a capture plus port reuse, and the worst it does is end that one session.
-  - One host spoofing a player's address can starve that player's channel until the round is lost. Per-source limits bound the server's cost but can't tell the spoofer from the player.
+  - Per-source limits bound the server's cost but can't tell a spoofer from a player. A host spoofing many source addresses can keep new addresses off the channel, and players behind one public address share the limit. The player carries on over WSS (see the threat table).
 
 ## Threats (changes to the foundation spec's table)
 | Threat | Control | What's left |
 |---|---|---|
-| Playing as someone else | Steam's game-server API checks the session ticket; the Steam ID comes from the connection only; one login per player, and only a ticket Steam accepts replaces it | a stolen Steam account; **on App ID 480 only**, a ticket the player handed to another developer's 480 game server can be forwarded to ours, because tickets name no recipient (closes with our own App ID); whatever the replacement design can't rule out |
+| Playing as someone else | Steam's game-server API checks the session ticket; the Steam ID comes from the connection only; one login per player, and only a ticket Steam accepts replaces it; a corrupted ticket naming a signed-in player is refused and doesn't end their Steam session (checked) | a stolen Steam account; **on App ID 480 only**, a ticket the player handed to another developer's 480 game server can be forwarded to ours, because tickets name no recipient (closes with our own App ID); a ticket whose game was killed stayed valid for at least 12 minutes in the Steam check, so a forwarded ticket works at least that long; another account's genuine ticket under a signed-in player's ID was refused when that player had no open session, but it wasn't checked with one open |
 | Steam can't be reached | fail closed: nobody new signs in; players already in carry on | none |
-| A player Steam has withdrawn | the connection closes and the round is aborted as `SteamInvalid` | the time Steam takes to report it (measured by the Steam check) |
+| A player Steam has withdrawn | the connection closes and the round is aborted as `SteamInvalid` | a killed game is never reported by Steam (nothing in 10 min 44 s), so only the server's own close ends it; a cancelled ticket is reported in about 1.2 s and a normal exit in 3.3 to 3.6 s, but one normal exit wasn't reported in 10 min |
 | Flooding connections or messages | the connection caps, rate limits and per-round shot cap; the per-source limit on unauthenticated datagrams | a determined distributed attack (out of scope) |
-| UDP floods | as the channel spec, plus the per-source limit | a distributed attack, **or one host spoofing a player's address**, which can starve that player's channel until the round is lost |
+| UDP floods | as the channel spec, plus the per-source limit | a distributed attack; one host spoofing about 1,024 source addresses a second keeps new addresses off the channel; players behind one public address share the 10 unverified datagrams a second; IPv6 is counted per full address, so it needs another look before the server listens on IPv6. In all three cases the player carries on over WSS |
 | Replayed datagrams | DTLS replay protection; duplicate sequences dropped | **a hello captured from an earlier session**, replayed from the same address and port, still passes the cookie check and can end that one session |
 
 ## Testing and gates

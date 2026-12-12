@@ -191,8 +191,8 @@ sequenceDiagram
 | Reading or changing traffic | TLS on WSS and DTLS on the channel, both checked against the pinned key | the private key on the server |
 | Using someone else's channel | a single-use, 10 s token, sent only over their TLS connection and bound to it | a broken TLS session |
 | Spoofed UDP and amplification | the DTLS cookie exchange before any state or large reply | none |
-| UDP floods | datagram rate and session limits; unauthenticated datagrams dropped by DTLS; only records DTLS authenticates count toward the rate limit | a determined distributed attack (out of scope) |
-| Replayed datagrams | DTLS replay protection; duplicate sequences dropped | none |
+| UDP floods | datagram rate and session limits; unauthenticated datagrams dropped by DTLS; only records DTLS authenticates count toward the rate limit; at most 10 datagrams a second per address before the cookie exchange | a determined distributed attack (out of scope); spoofed source addresses, a shared public address and IPv6, as the foundation spec says (the player carries on over WSS) |
+| Replayed datagrams | DTLS replay protection; duplicate sequences dropped | a hello captured from an earlier session can end that one session (see the foundation spec) |
 
 ## Testing and gates
 - **The spike, the first milestone, before anything else is built:**
