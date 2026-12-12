@@ -35,6 +35,9 @@ internal sealed class PlayerConnection : ITickable, IFrameSink
     /// <summary>A ping unanswered this long is forgotten, so a client that skips pongs can't grow the map without bound.</summary>
     private const long PingStaleUs = 10_000_000;
 
+    /// <summary>How long after a round's end a draining connection waits for the game to acknowledge the result on the channel.</summary>
+    private const long ResultGraceUs = 2_000_000;
+
     private static readonly TimingRules Timing = TimingRules.V1;
     private static readonly string ServerVersion =
         typeof(PlayerConnection).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion ?? "unknown";
@@ -70,8 +73,14 @@ internal sealed class PlayerConnection : ITickable, IFrameSink
     private long _nextPingUs;
     private long _lastPongUs;
     private RankedRound? _round;
+    private bool _holdsRoundPlace;
     private int _shotsInRound;
     private bool _draining;
+
+    // Set once a round has ended on the channel during the drain: its roundEnded's sequence there, and when to stop waiting
+    // for the game to acknowledge it.
+    private uint? _resultSequence;
+    private long _resultDeadlineUs;
     private readonly MessageRateLimiter _rate;
     private WebSocketCloseStatus _closeStatus;
     private string _closeReason = "";
@@ -125,7 +134,8 @@ internal sealed class PlayerConnection : ITickable, IFrameSink
 
     /// <summary>
     /// Runs the connection until it has closed. The registry's drain closes it with serverShutdown: as the drain starts
-    /// when no round is running, otherwise once its round has ended, and at the latest as the drain ends.
+    /// when no round is running, otherwise once its round has ended and the game has had its result, and at the latest as
+    /// the drain ends.
     /// </summary>
     public async Task RunAsync(CancellationToken aborted)
     {
@@ -219,6 +229,13 @@ internal sealed class PlayerConnection : ITickable, IFrameSink
         if (nowUs - _lastPongUs > _options.PongTimeoutMs * 1000L)
         {
             LoseLocked($"no pong within {_options.PongTimeoutMs} ms");
+            return;
+        }
+
+        // The game's count of messages received passes a sequence once it has that message.
+        if (_resultSequence is { } result && (_channel?.AcknowledgedByPeer > result || nowUs >= _resultDeadlineUs))
+        {
+            FailStoppingLocked();
             return;
         }
 
@@ -574,16 +591,17 @@ internal sealed class PlayerConnection : ITickable, IFrameSink
             return;
         }
 
+        _holdsRoundPlace = true;
         try
         {
             StartRoundLocked(arrivalUs);
         }
         catch
         {
-            // The reservation is released once, whichever step failed after it.
+            // With a round, its end releases the place.
             if (_round is null)
             {
-                _registry.EndRound();
+                ReleaseRoundPlaceLocked();
             }
 
             throw;
@@ -650,17 +668,23 @@ internal sealed class PlayerConnection : ITickable, IFrameSink
     /// <summary>
     /// Takes what one <see cref="RankedRound"/> call returned, once it has returned: a round that has just ended is
     /// cleared and saved, exactly once, and then the call's events go out in order. While the server drains, the connection
-    /// closes behind them.
+    /// closes behind them: at once over WSS, where the closing error follows them in order, but on the channel only once the
+    /// game has acknowledged roundEnded (see <see cref="TickReadyLocked"/>), because that error goes over WSS and could
+    /// overtake it. Until then the round keeps its place, so the drain waits too.
     /// </summary>
     private void AfterRoundCallLocked(RankedRound round, IReadOnlyList<RankedEvent> events)
     {
         bool ended = round.Phase is RankedPhase.Completed or RankedPhase.Aborted;
+
+        // Not when it was a close that aborted the round: the connection has left Ready then, and waits for nothing.
+        bool awaitsResult = ended && _draining && _switched && _state == ConnectionState.Ready;
         if (ended)
         {
-            ClearRoundLocked(completed: round.Phase is RankedPhase.Completed);
+            ClearRoundLocked(completed: round.Phase is RankedPhase.Completed, keepPlace: awaitsResult);
             _store.Save(round.Record);
         }
 
+        uint? resultSequence = null;
         foreach (RankedEvent e in events)
         {
             if (e is ShotDecidedEvent { Status: ShotStatus.Rejected, Reason: RankedRejectReasons.Late })
@@ -668,23 +692,48 @@ internal sealed class PlayerConnection : ITickable, IFrameSink
                 _stats.LateRejection();
             }
 
-            PostLocked(RoundMessages.ToMessage(round.RoundId, e));
+            uint? sequence = PostLocked(RoundMessages.ToMessage(round.RoundId, e));
+            if (e is RoundEndedEvent)
+            {
+                resultSequence = sequence;
+            }
         }
 
-        // Nothing happens when it was a close that aborted the round: the connection is closed already.
-        if (ended && _draining)
+        if (awaitsResult && resultSequence is not null)
         {
+            _resultSequence = resultSequence;
+            _resultDeadlineUs = ServerClock.NowUs + ResultGraceUs;
+        }
+        else if (ended && _draining)
+        {
+            // Nothing happens when it was a close that aborted the round: the connection is closed already.
             FailStoppingLocked();
         }
     }
 
-    /// <summary>Clears the active round and releases its place in the registry, once: a no-op with no round.</summary>
-    private void ClearRoundLocked(bool completed)
+    /// <summary>
+    /// Clears the active round and releases its place in the registry, unless <paramref name="keepPlace"/> leaves that to
+    /// the connection's close: a no-op with no round.
+    /// </summary>
+    private void ClearRoundLocked(bool completed, bool keepPlace = false)
     {
         if (_round is not null)
         {
             _round = null;
             _stats.RoundEnded(completed);
+            if (!keepPlace)
+            {
+                ReleaseRoundPlaceLocked();
+            }
+        }
+    }
+
+    /// <summary>Gives back the place <see cref="ConnectionRegistry{TConnection}.TryStartRound"/> reserved, if it's still held.</summary>
+    private void ReleaseRoundPlaceLocked()
+    {
+        if (_holdsRoundPlace)
+        {
+            _holdsRoundPlace = false;
             _registry.EndRound();
         }
     }
@@ -923,23 +972,24 @@ internal sealed class PlayerConnection : ITickable, IFrameSink
     /// <summary>
     /// Posts the message on its path. Once switched, the messages <see cref="TravelsOnChannel"/> names go on the channel
     /// and never over WSS: if the channel is already gone, the connection is closing and they're dropped. Everything
-    /// else, and everything before the switch, goes over WSS.
+    /// else, and everything before the switch, goes over WSS. Returns the message's sequence on the channel, or null when
+    /// it isn't on its way there.
     /// </summary>
     /// <remarks>
     /// Posting never closes the connection. When a post overflows the outbox or the channel,
     /// <see cref="CloseIfOverflowedLocked"/> closes it once the handler has finished, so a close never falls between a
     /// round call and the posting of its events.
     /// </remarks>
-    private void PostLocked(RankedServerMessage message)
+    private uint? PostLocked(RankedServerMessage message)
     {
         if (_switched && TravelsOnChannel(message))
         {
             // A refused enqueue marks the channel overflowed.
-            _channel?.TryEnqueue(EncodeForChannel(message), out _);
-            return;
+            return _channel is { } channel && channel.TryEnqueue(EncodeForChannel(message), out uint sequence) ? sequence : null;
         }
 
         _outbox.TryPost(RankedCodec.Encode(message));
+        return null;
     }
 
     /// <summary>
@@ -1015,6 +1065,9 @@ internal sealed class PlayerConnection : ITickable, IFrameSink
         _closeStatus = status;
         _closeReason = errorCode is null ? $"connection lost: {detail}" : $"{errorCode}: {detail}";
         AbortRoundLocked(CloseReason(errorCode));
+
+        // Still held only by a round whose result the game hasn't acknowledged; however that wait ends, it ends here.
+        ReleaseRoundPlaceLocked();
         if (errorCode is not null)
         {
             string message = detail.Length > PayloadLimits.MaxMessageLength ? detail[..PayloadLimits.MaxMessageLength] : detail;

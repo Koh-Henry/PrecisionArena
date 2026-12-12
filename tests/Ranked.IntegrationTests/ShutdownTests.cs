@@ -131,6 +131,161 @@ public class ShutdownTests
         AssertChannelRoundPlaysOnAsync(server => server.StopAsCtrlCDoesAsync());
 
     [Fact]
+    public async Task A_channel_player_gets_the_result_of_a_round_that_ends_during_the_drain()
+    {
+        RankedServerOptions? options = null;
+        await using var server = await TestServer.StartAsync(configure: o =>
+        {
+            o.ShutdownDrainMs = LongDrainMs;
+            options = o;
+        });
+
+        // The server's datagrams take longer than WSS, so an error that doesn't wait for the result gets there first. Each
+        // connection reads the advertised port as it signs in, so it can be set once the relay has one.
+        using var relay = new UdpRelay(
+            server.ChannelPort,
+            datagram => [datagram],
+            datagram =>
+            {
+                Thread.Sleep(20);
+                return [datagram];
+            });
+        options!.ChannelAdvertisedPort = relay.Port;
+        await using var idle = await SignedInAsync(server, OtherPlayer);
+        var clock = new StopwatchClock();
+        var transport = new ChannelRankedTransport(clock);
+        using var connection = new RankedConnection(transport, clock);
+        await connection.SignInAsync(server.Endpoint, new FakeSteamIdentity(Player), "shutdown-tests", "none", default);
+        await WaitUntilAsync(() => transport.ChannelState == ChannelState.Bound, "the channel to be bound");
+        using var session = new RankedSessionClient(connection, clock);
+        SessionResultDto? result = null;
+        SessionError? failure = null;
+        session.Completed += r => result = r;
+        session.Failed += e => failure ??= e;
+        session.Start(new SessionStartRequest { SchemaVersion = 1, RulesetId = "chaos_click_v1", InputCategory = "bot", CustomRules = null });
+        await WaitUntilAsync(
+            () =>
+            {
+                session.Pump();
+                return session.RoundId != RankedSessionClient.NoRound;
+            },
+            "the round to start");
+        long roundId = session.RoundId;
+
+        // Past the session, whose own Stop would no longer expect a result: to the session the round ends as if it had run out.
+        Task stopping = server.StopAsync();
+        await NextAsync<ServerErrorMessage>(idle);
+        var watch = Stopwatch.StartNew();
+        connection.Post(new StopRoundMessage { RoundId = roundId, Reason = RankedStopReasons.Restart });
+        await WaitUntilAsync(
+            () =>
+            {
+                // Read first, so the pump takes whatever came before the close.
+                bool closed = connection.State == RankedConnectionState.Closed;
+                session.Pump();
+                return closed;
+            },
+            "the connection to close");
+        var waited = watch.Elapsed;
+
+        Assert.True(failure is null, $"the round failed with {failure?.Code}: {failure?.Message}");
+        Assert.Equal((roundId, RankedTerminals.Aborted, "restart"), (result?.RoundId, result?.Terminal, result?.AbortReason));
+
+        // The acknowledgement closes it, not the end of the 2 s grace.
+        Assert.True(waited < TimeSpan.FromSeconds(1.8), $"the connection took {waited} to close");
+        await stopping.WaitAsync(Timeout);
+    }
+
+    [Fact]
+    public async Task A_result_lost_on_the_channel_is_resent_before_the_connection_closes_for_the_drain()
+    {
+        await using var server = await TestServer.StartAsync(configure: o => o.ShutdownDrainMs = LongDrainMs);
+        bool dropping = false;
+        int dropped = 0;
+        using var relay = new UdpRelay(
+            server.ChannelPort,
+            datagram => [datagram],
+            datagram =>
+            {
+                if (!Volatile.Read(ref dropping))
+                {
+                    return [datagram];
+                }
+
+                Interlocked.Increment(ref dropped);
+                return [];
+            });
+        await using var idle = await SignedInAsync(server, OtherPlayer);
+        await using var wss = await SignedInAsync(server, Player);
+        await using var channel = await SwitchToChannelAsync(server, wss, relay.Port);
+        long roundId = await StartRoundAsync(channel);
+
+        Task stopping = server.StopAsync();
+        await NextAsync<ServerErrorMessage>(idle);
+        Volatile.Write(ref dropping, true);
+        await channel.SendAsync(new StopRoundMessage { RoundId = roundId, Reason = RankedStopReasons.Restart });
+        await WaitUntilAsync(() => server.Store.Snapshot().Count == 1, "the round to end");
+
+        // Two, because one may be a ping that was already on its way; the datagram with the result is among them.
+        await WaitUntilAsync(() => Volatile.Read(ref dropped) >= 2, "the result to be sent and lost");
+        Volatile.Write(ref dropping, false);
+        var ended = await NextAsync<RoundEndedMessage>(channel);
+        var error = await NextAsync<ServerErrorMessage>(wss);
+
+        Assert.Equal((roundId, RankedTerminals.Aborted, "restart"), (ended.RoundId, ended.Terminal, ended.AbortReason));
+        Assert.Equal((RankedErrorCodes.ServerShutdown, "the server is stopping"), (error.Code, error.Message));
+        Assert.Equal(WebSocketCloseStatus.EndpointUnavailable, await wss.WaitForCloseAsync(Timeout));
+        await stopping.WaitAsync(Timeout);
+        Assert.Empty(StoredRounds.AuditFailures(server.Store));
+    }
+
+    [Fact]
+    public async Task A_game_that_never_acknowledges_the_result_is_closed_within_the_grace()
+    {
+        // The drain is far longer than every wait here, so only the grace can end them in time.
+        await using var server = await TestServer.StartAsync(configure: o => o.ShutdownDrainMs = 60_000);
+        await using var idle = await SignedInAsync(server, OtherPlayer);
+        await using var wss = await SignedInAsync(server, Player);
+        await using var channel = await SwitchToChannelAsync(server, wss, server.ChannelPort);
+        long roundId = await StartRoundAsync(channel);
+
+        Task stopping = server.StopAsync();
+        await NextAsync<ServerErrorMessage>(idle);
+        channel.Acknowledge = false;
+        var watch = Stopwatch.StartNew();
+        await channel.SendAsync(new StopRoundMessage { RoundId = roundId, Reason = RankedStopReasons.Restart });
+        var error = await NextAsync<ServerErrorMessage>(wss);
+        var waited = watch.Elapsed;
+
+        // The grace is 2 s from the round's end; the rest of the range is for a slow machine.
+        Assert.InRange(waited, TimeSpan.FromSeconds(1.9), TimeSpan.FromSeconds(7));
+        Assert.Equal((RankedErrorCodes.ServerShutdown, "the server is stopping"), (error.Code, error.Message));
+        Assert.Equal(WebSocketCloseStatus.EndpointUnavailable, await wss.WaitForCloseAsync(Timeout));
+        await stopping.WaitAsync(Timeout);
+        Assert.Equal("restart", Assert.Single(server.Store.Snapshot()).Envelope.End.AbortReason);
+    }
+
+    [Fact]
+    public async Task A_game_that_leaves_before_acknowledging_the_result_does_not_hold_up_the_stop()
+    {
+        await using var server = await TestServer.StartAsync(configure: o => o.ShutdownDrainMs = 60_000);
+        await using var idle = await SignedInAsync(server, OtherPlayer);
+        await using var wss = await SignedInAsync(server, Player);
+        await using var channel = await SwitchToChannelAsync(server, wss, server.ChannelPort);
+        long roundId = await StartRoundAsync(channel);
+
+        Task stopping = server.StopAsync();
+        await NextAsync<ServerErrorMessage>(idle);
+        channel.Acknowledge = false;
+        await channel.SendAsync(new StopRoundMessage { RoundId = roundId, Reason = RankedStopReasons.Restart });
+        await WaitUntilAsync(() => server.Store.Snapshot().Count == 1, "the round to end");
+        Assert.False(stopping.IsCompleted);
+        await wss.DisposeAsync();
+
+        await stopping.WaitAsync(Timeout);
+    }
+
+    [Fact]
     public async Task The_drain_ends_early_when_the_host_gives_up_waiting()
     {
         await using var server = await TestServer.StartAsync(configure: o => o.ShutdownDrainMs = 60_000);
@@ -184,7 +339,7 @@ public class ShutdownTests
         Assert.Equal(ChannelState.Bound, transport.ChannelState);
         Assert.False(stopping.IsCompleted);
 
-        // The channel's closing flush is best effort, so the round's end is read from the store, not from the game.
+        // What the game sees of the round's end is A_channel_player_gets_the_result_of_a_round_that_ends_during_the_drain's.
         connection.Post(new StopRoundMessage { RoundId = roundId, Reason = RankedStopReasons.Restart });
         await stopping.WaitAsync(Timeout);
         var envelope = Assert.Single(server.Store.Snapshot()).Envelope;
@@ -211,6 +366,23 @@ public class ShutdownTests
         }
 
         return roundId;
+    }
+
+    /// <summary>Binds a channel to <paramref name="port"/> for a signed-in player; whatever it sends next switches the server to it.</summary>
+    private static async Task<RawChannelClient> SwitchToChannelAsync(TestServer server, RawRankedClient wss, int port)
+    {
+        var offer = await wss.OfferAsync(Timeout);
+        var channel = await RawChannelClient.ConnectAsync("127.0.0.1", port, server.Pin);
+        await channel.SendAsync(new BindMessage { Token = offer.Token });
+        await channel.ReceiveAsync<BoundMessage>(Timeout);
+        return channel;
+    }
+
+    /// <summary>Starts a round on the channel, without waiting for its countdown.</summary>
+    private static async Task<long> StartRoundAsync(RawChannelClient channel)
+    {
+        await channel.SendAsync(new StartRoundMessage());
+        return (await NextAsync<RoundStartingMessage>(channel)).RoundId;
     }
 
     /// <summary>The server still judges the round's shots, and still ticks: a ping comes, which only the scheduler sends.</summary>
@@ -242,11 +414,18 @@ public class ShutdownTests
     /// The next <typeparamref name="T"/>; only target spawns and changes, and pings that came while they weren't answered
     /// automatically, may come before it, so an early end or error fails.
     /// </summary>
-    private static async Task<T> NextAsync<T>(RawRankedClient client) where T : RankedServerMessage
+    private static Task<T> NextAsync<T>(RawRankedClient client) where T : RankedServerMessage =>
+        NextAsync<T>(() => client.ReceiveAsync<RankedServerMessage>(Timeout));
+
+    /// <summary>As <see cref="NextAsync{T}(RawRankedClient)"/>, from the channel.</summary>
+    private static Task<T> NextAsync<T>(RawChannelClient channel) where T : RankedServerMessage =>
+        NextAsync<T>(() => channel.ReceiveAsync<RankedServerMessage>(Timeout));
+
+    private static async Task<T> NextAsync<T>(Func<Task<RankedServerMessage>> receive) where T : RankedServerMessage
     {
         while (true)
         {
-            var message = await client.ReceiveAsync<RankedServerMessage>(Timeout);
+            var message = await receive();
             if (message is T wanted)
             {
                 return wanted;

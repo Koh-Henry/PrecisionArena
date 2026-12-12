@@ -55,7 +55,10 @@ public sealed class ConnectionRegistry<TConnection> where TConnection : class
         }
     }
 
-    /// <summary>Rounds started and not yet ended.</summary>
+    /// <summary>
+    /// Places taken by rounds: those running and, while draining, those that have ended but whose game doesn't have the
+    /// result yet.
+    /// </summary>
     public int RunningRounds
     {
         get
@@ -100,7 +103,7 @@ public sealed class ConnectionRegistry<TConnection> where TConnection : class
     /// <summary>Cancels <see cref="DrainEnded"/>. A second call does nothing.</summary>
     public void EndDrain() => _drainEnded.Cancel();
 
-    /// <summary>Completes once no round is running. Only after <see cref="BeginDrain"/> does that mean none will run again.</summary>
+    /// <summary>Completes once no round holds a place. Only after <see cref="BeginDrain"/> does that mean none will run again.</summary>
     public Task WhenNoRoundsAsync(CancellationToken cancellationToken)
     {
         Task noRounds;

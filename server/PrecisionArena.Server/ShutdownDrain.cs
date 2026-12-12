@@ -8,8 +8,8 @@ namespace PrecisionArena.Server;
 
 /// <summary>
 /// Stopping the server: new connections and rounds are refused and connections without a round close at once, while
-/// running rounds play on for up to <see cref="RankedServerOptions.ShutdownDrainMs"/>. The rounds left then are aborted,
-/// and the round channel stops.
+/// running rounds play on, and their results reach the games, for up to <see cref="RankedServerOptions.ShutdownDrainMs"/>.
+/// The rounds left then are aborted, and the round channel stops.
 /// </summary>
 /// <remarks>
 /// All of it happens in <see cref="StoppingAsync"/>, which the host finishes before it stops any service: the scheduler
@@ -41,6 +41,7 @@ internal sealed class ShutdownDrain : IHostedLifecycleService
             "The server is stopping: {Rounds} rounds are running and have up to {DrainMs} ms to finish", _registry.RunningRounds, _options.ShutdownDrainMs);
         await WaitForRoundsAsync(cancellationToken);
 
+        // Also counts a round that has just ended, if its game hasn't acknowledged the result yet.
         int cutOff = _registry.RunningRounds;
         Attempt(_registry.EndDrain);
         _logger.LogInformation("The shutdown drain has ended: {Rounds} rounds were cut off", cutOff);
