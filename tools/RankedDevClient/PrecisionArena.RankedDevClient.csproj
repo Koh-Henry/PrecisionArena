@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <RootNamespace>PrecisionArena.RankedDevClient</RootNamespace>
+    <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
+  </PropertyGroup>
+  <!-- Starts Steam on this PC (App ID 480) and plays bot rounds on a ranked server. A dev tool: nothing ships it. -->
+  <ItemGroup>
+    <ProjectReference Include="../../shared/ClientCore.Steam/PrecisionArena.ClientCore.Steam.csproj" />
+    <ProjectReference Include="../RankedBot/PrecisionArena.RankedBot.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="steam_appid.txt" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+  <Import Project="../steamworks/Steamworks.Natives.targets" />
+</Project>
