@@ -253,4 +253,21 @@ public class RankedConnectionTests
         Assert.Equal(1, identity.Cancels);
         Assert.True(transport.Disposed);
     }
+
+    [Theory]
+    [InlineData(RankedErrorCodes.Busy)]
+    [InlineData(RankedErrorCodes.ServerShutdown)]
+    public async Task An_error_that_arrives_before_connect_returns_fails_the_sign_in_with_its_code(string code)
+    {
+        var (transport, connection) = Fakes.Connection();
+        transport.OnConnect = () =>
+        {
+            transport.Deliver(new ServerErrorMessage { Code = code, Message = "refused" });
+            transport.Close("server closed");
+        };
+
+        var failure = await Assert.ThrowsAsync<RankedSignInException>(() => connection.SignInAsync(Fakes.Endpoint, Identity(), "b1", "none", default));
+
+        Assert.Equal(code, failure.Code);
+    }
 }

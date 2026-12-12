@@ -216,7 +216,8 @@ public sealed class RankedConnection : IDisposable
             case WelcomeMessage welcome when SetReady(welcome):
                 _welcome?.TrySetResult(welcome);
                 return;
-            case ServerErrorMessage error when State == RankedConnectionState.SigningIn:
+            // The server may refuse right after the upgrade, before ConnectAsync has returned and the state moved on.
+            case ServerErrorMessage error when State is RankedConnectionState.Connecting or RankedConnectionState.SigningIn:
                 _welcome?.TrySetException(new RankedSignInException(error.Code, error.Message));
                 return;
         }
