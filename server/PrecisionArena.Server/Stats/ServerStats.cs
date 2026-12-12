@@ -10,8 +10,11 @@ namespace PrecisionArena.Server;
 /// </summary>
 public sealed class ServerStats
 {
-    /// <summary>The most round-trip samples kept per interval; the rest are dropped.</summary>
-    public const int MaxRttSamples = 10_000;
+    /// <summary>
+    /// The most round-trip samples kept per interval; the rest are dropped. A full server (64 connections) pings
+    /// 4 times a second, so one connection gives 240 samples a minute and 64 give 15,360.
+    /// </summary>
+    public const int MaxRttSamples = 16_000;
 
     private readonly Lock _gate = new();
 
