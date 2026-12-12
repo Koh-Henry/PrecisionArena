@@ -1,0 +1,26 @@
+{
+  "version": 1,
+  "dependencies": {
+    "net10.0": {
+      "Steamworks.NET.AnyCPU": {
+        "type": "Direct",
+        "requested": "[2026.165.3, 2026.165.3]",
+        "resolved": "2026.165.3",
+        "contentHash": "d5FVt7mSCRmLHIy9ROW3XJGPy0dn5zUYeIek1Aal6O0eBOD11GOTrD+CF1sOfVYDttcGV7nVuYvDX80amWdV5w=="
+      },
+      "precisionarena.clientcore": {
+        "type": "Project",
+        "dependencies": {
+          "PrecisionArena.Protocol": "[1.0.0, )",
+          "PrecisionArena.Simulation": "[1.0.0, )"
+        }
+      },
+      "precisionarena.protocol": {
+        "type": "Project"
+      },
+      "precisionarena.simulation": {
+        "type": "Project"
+      }
+    }
+  }
+}

@@ -42,6 +42,24 @@ public class ArchitectureTests
         Assert.DoesNotContain("ClientCore.Channel", project, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public void Only_ClientCore_Steam_references_steamworks()
+    {
+        // The ranked assembly is covered in ClientCore.Steam.Tests, which can reference it.
+        foreach (var assembly in new[] { typeof(ISessionClient).Assembly, typeof(PrecisionArena.Protocol.ProtocolVersion).Assembly, typeof(PrecisionArena.Simulation.CircleHitTest).Assembly })
+        {
+            Assert.DoesNotContain(assembly.GetReferencedAssemblies(), n => (n.Name ?? string.Empty).StartsWith("Steamworks", StringComparison.Ordinal));
+        }
+    }
+
+    [Fact]
+    public void The_game_does_not_reference_the_steam_project_yet()
+    {
+        string project = File.ReadAllText(Path.Combine(RepoRoot(), "client", "PrecisionArena.Client.csproj"));
+
+        Assert.DoesNotContain("ClientCore.Steam", project, StringComparison.Ordinal);
+    }
+
     [Theory]
     [InlineData("client/features")]
     [InlineData("client/input")]
