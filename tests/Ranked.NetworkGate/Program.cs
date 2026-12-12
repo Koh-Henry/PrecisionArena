@@ -89,7 +89,13 @@ public static class Program
     {
         // Every bot connects from loopback, and a finished bot's connection can still be closing as the next one connects,
         // so the per-address cap is lifted to the total; every other limit stays on.
-        await using TestServer server = await TestServer.StartAsync(configure: o => o.MaxConnectionsPerAddress = o.MaxConnections);
+        await using TestServer server = await TestServer.StartAsync(configure: o =>
+            {
+                o.MaxConnectionsPerAddress = o.MaxConnections;
+
+                // Every bot is on 127.0.0.1, so their channel handshakes would otherwise share the default of 10 unverified datagrams a second.
+                o.ChannelMaxUnverifiedPerAddressPerSecond = o.MaxConnections * 10;
+            });
         using var limiter = new SemaphoreSlim(arguments.Parallel);
         Task<(BotRoundReport? Report, string? Failure)>[] bots = Enumerable.Range(0, arguments.Rounds).Select(async i =>
         {
