@@ -67,6 +67,12 @@ public sealed class RoundScheduler : IHostedService
             _logger.LogWarning("Raising the Windows timer resolution failed, so target changes may be sent up to ~16 ms late");
         }
 
+        // Windows 11 can otherwise ignore the 1 ms request for a process with no visible window.
+        if (OperatingSystem.IsWindows() && !WindowsTimerResolution.TryIgnoreThrottling())
+        {
+            _logger.LogWarning("Opting out of Windows timer throttling failed, so on a machine that throttles, ticks may come up to ~16 ms late");
+        }
+
         try
         {
             while (!_stopping)
