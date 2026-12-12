@@ -1,7 +1,7 @@
 using System.Diagnostics;
 using PrecisionArena.ClientCore;
 
-namespace PrecisionArena.Ranked.TestSupport;
+namespace PrecisionArena.RankedBot;
 
 /// <summary>A monotonic microsecond clock counting from its creation. Share one instance between the transport and the session client.</summary>
 public sealed class StopwatchClock : ISessionClock

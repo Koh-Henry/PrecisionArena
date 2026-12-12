@@ -8,6 +8,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Logging.Abstractions;
 using PrecisionArena.ClientCore;
+using PrecisionArena.RankedBot;
 using PrecisionArena.ClientCore.Channel;
 using PrecisionArena.Ranked.TestSupport;
 using PrecisionArena.Server;

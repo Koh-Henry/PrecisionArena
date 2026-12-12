@@ -11,6 +11,9 @@ using PrecisionArena.Ranked.TestSupport;
 
 namespace PrecisionArena.Ranked.NetworkGate;
 
+// Inside the namespace: PrecisionArena.RankedBot (the namespace) would otherwise hide the RankedBot class from a file-level using.
+using PrecisionArena.RankedBot;
+
 /// <summary>
 /// Plays full ranked rounds with bots against an in-process server and scores them against one network profile. The
 /// shell script shapes the loopback interface with netem first; <c>--netem</c> prints the profile's arguments for it.
@@ -94,7 +97,7 @@ public static class Program
                 // A hung round is cut off, and any failure counts against the profile instead of ending the whole run.
                 using var timeout = new CancellationTokenSource(RoundTimeout);
                 var options = new BotOptions(Seed: 1000 + i, UseChannel: arguments.Transport == RankedTransports.Channel);
-                BotRoundReport report = await new RankedBot(server.Endpoint, 76561198100000000UL + (ulong)i, options).PlayRoundAsync(timeout.Token);
+                BotRoundReport report = await new RankedBot(server.Endpoint, new FakeSteamIdentity(76561198100000000UL + (ulong)i), options).PlayRoundAsync(timeout.Token);
                 return (report, (string?)null);
             }
             catch (Exception ex)

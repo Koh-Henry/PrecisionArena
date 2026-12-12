@@ -5,6 +5,7 @@ using System.Threading.Channels;
 using System.Threading.Tasks;
 using PrecisionArena.ClientCore.Channel;
 using PrecisionArena.Protocol;
+using PrecisionArena.RankedBot;
 
 namespace PrecisionArena.Ranked.TestSupport;
 

@@ -8,7 +8,7 @@ using PrecisionArena.ClientCore.Channel;
 using PrecisionArena.Protocol;
 using PrecisionArena.Ranked;
 
-namespace PrecisionArena.Ranked.TestSupport;
+namespace PrecisionArena.RankedBot;
 
 /// <param name="AcquisitionMinMs">Shortest time from a target first showing to the bot's shot.</param>
 /// <param name="AcquisitionMaxMs">Longest time from a target first showing to the bot's shot.</param>
@@ -31,12 +31,12 @@ public sealed record BotRoundReport(
 /// Plays one ranked round through the real game-side client on a dedicated frame thread, clicking each target's centre
 /// after a random acquisition time. It asserts nothing: it reports what it saw, and throws when the round fails.
 /// </summary>
-public sealed class RankedBot(RankedServerEndpoint endpoint, ulong steamId, BotOptions options)
+public sealed class RankedBot(RankedServerEndpoint endpoint, ISteamIdentity identity, BotOptions options)
 {
     public Task<BotRoundReport> PlayRoundAsync(CancellationToken cancellationToken)
     {
         var completion = new TaskCompletionSource<BotRoundReport>(TaskCreationOptions.RunContinuationsAsynchronously);
-        var thread = new Thread(() => Run(completion, cancellationToken)) { IsBackground = true, Name = $"ranked-bot-{steamId}" };
+        var thread = new Thread(() => Run(completion, cancellationToken)) { IsBackground = true, Name = $"ranked-bot-{identity.SteamId}" };
         thread.Start();
         return completion.Task;
     }
@@ -64,7 +64,7 @@ public sealed class RankedBot(RankedServerEndpoint endpoint, ulong steamId, BotO
         IRankedTransport transport = options.UseChannel ? new ChannelRankedTransport(clock) : new WebSocketRankedTransport(clock);
         using var transportOwner = transport;
         using var connection = new RankedConnection(transport, clock);
-        connection.SignInAsync(endpoint, new FakeSteamIdentity(steamId), "ranked-bot", "none", cancellationToken).GetAwaiter().GetResult();
+        connection.SignInAsync(endpoint, identity, "ranked-bot", "none", cancellationToken).GetAwaiter().GetResult();
         using var session = new RankedSessionClient(connection, clock);
 
         var random = new Random(options.Seed);

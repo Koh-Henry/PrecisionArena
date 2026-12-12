@@ -5,6 +5,9 @@ using Xunit;
 
 namespace PrecisionArena.Ranked.IntegrationTests;
 
+// Inside the namespace: PrecisionArena.RankedBot (the namespace) would otherwise hide the RankedBot class from a file-level using.
+using PrecisionArena.RankedBot;
+
 public class FullRoundTests
 {
     [Fact(Timeout = 150_000)]
@@ -12,8 +15,8 @@ public class FullRoundTests
     {
         await using var server = await TestServer.StartAsync();
         var reports = await Task.WhenAll(
-            new RankedBot(server.Endpoint, 76561198000000001, new BotOptions(Seed: 1)).PlayRoundAsync(default),
-            new RankedBot(server.Endpoint, 76561198000000002, new BotOptions(Seed: 2)).PlayRoundAsync(default));
+            new RankedBot(server.Endpoint, new FakeSteamIdentity(76561198000000001), new BotOptions(Seed: 1)).PlayRoundAsync(default),
+            new RankedBot(server.Endpoint, new FakeSteamIdentity(76561198000000002), new BotOptions(Seed: 2)).PlayRoundAsync(default));
         foreach (var r in reports)
         {
             Assert.Equal(("Ranked", "completed"), (r.Result.Origin, r.Result.Terminal));

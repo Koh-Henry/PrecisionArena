@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <RootNamespace>PrecisionArena.RankedBot</RootNamespace>
+  </PropertyGroup>
+  <!-- Plays full ranked rounds through the real game-side client. No packages, so no lock file. -->
+  <ItemGroup>
+    <ProjectReference Include="../../shared/ClientCore/PrecisionArena.ClientCore.csproj" />
+    <ProjectReference Include="../../shared/ClientCore.Channel/PrecisionArena.ClientCore.Channel.csproj" />
+    <ProjectReference Include="../../shared/Protocol/PrecisionArena.Protocol.csproj" />
+    <ProjectReference Include="../../server/PrecisionArena.Ranked/PrecisionArena.Ranked.csproj" />
+  </ItemGroup>
+</Project>

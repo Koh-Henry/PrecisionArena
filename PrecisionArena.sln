@@ -85,6 +85,8 @@ Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "ClientCore.Steam.Tests", "C
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "PrecisionArena.ClientCore.Steam.Tests", "tests\ClientCore.Steam.Tests\PrecisionArena.ClientCore.Steam.Tests.csproj", "{59193DE6-38C4-4C6E-936A-7AD00F272662}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "PrecisionArena.RankedBot", "tools\RankedBot\PrecisionArena.RankedBot.csproj", "{B0D87544-798A-4DDD-80FE-1A1792E765FF}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -347,6 +349,18 @@ Global
 		{59193DE6-38C4-4C6E-936A-7AD00F272662}.Release|x64.Build.0 = Release|Any CPU
 		{59193DE6-38C4-4C6E-936A-7AD00F272662}.Release|x86.ActiveCfg = Release|Any CPU
 		{59193DE6-38C4-4C6E-936A-7AD00F272662}.Release|x86.Build.0 = Release|Any CPU
+		{B0D87544-798A-4DDD-80FE-1A1792E765FF}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{B0D87544-798A-4DDD-80FE-1A1792E765FF}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{B0D87544-798A-4DDD-80FE-1A1792E765FF}.Debug|x64.ActiveCfg = Debug|Any CPU
+		{B0D87544-798A-4DDD-80FE-1A1792E765FF}.Debug|x64.Build.0 = Debug|Any CPU
+		{B0D87544-798A-4DDD-80FE-1A1792E765FF}.Debug|x86.ActiveCfg = Debug|Any CPU
+		{B0D87544-798A-4DDD-80FE-1A1792E765FF}.Debug|x86.Build.0 = Debug|Any CPU
+		{B0D87544-798A-4DDD-80FE-1A1792E765FF}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{B0D87544-798A-4DDD-80FE-1A1792E765FF}.Release|Any CPU.Build.0 = Release|Any CPU
+		{B0D87544-798A-4DDD-80FE-1A1792E765FF}.Release|x64.ActiveCfg = Release|Any CPU
+		{B0D87544-798A-4DDD-80FE-1A1792E765FF}.Release|x64.Build.0 = Release|Any CPU
+		{B0D87544-798A-4DDD-80FE-1A1792E765FF}.Release|x86.ActiveCfg = Release|Any CPU
+		{B0D87544-798A-4DDD-80FE-1A1792E765FF}.Release|x86.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE
@@ -388,5 +402,6 @@ Global
 		{01E2AF69-1C98-4460-8A8A-D881662FF91D} = {23A49EBC-2F30-6170-F488-DBDDCB64EEF6}
 		{C082EA57-91F8-81D0-E12B-D3BC935F2014} = {0AB3BF05-4346-4AA6-1389-037BE0695223}
 		{59193DE6-38C4-4C6E-936A-7AD00F272662} = {C082EA57-91F8-81D0-E12B-D3BC935F2014}
+		{B0D87544-798A-4DDD-80FE-1A1792E765FF} = {07C2787E-EAC7-C090-1BA3-A61EC2A24D84}
 	EndGlobalSection
 EndGlobal

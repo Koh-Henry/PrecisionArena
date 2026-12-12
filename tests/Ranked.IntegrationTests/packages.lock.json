@@ -132,7 +132,17 @@
         "dependencies": {
           "PrecisionArena.ClientCore": "[1.0.0, )",
           "PrecisionArena.ClientCore.Channel": "[1.0.0, )",
+          "PrecisionArena.RankedBot": "[1.0.0, )",
           "PrecisionArena.Server": "[1.0.0, )"
+        }
+      },
+      "precisionarena.rankedbot": {
+        "type": "Project",
+        "dependencies": {
+          "PrecisionArena.ClientCore": "[1.0.0, )",
+          "PrecisionArena.ClientCore.Channel": "[1.0.0, )",
+          "PrecisionArena.Protocol": "[1.0.0, )",
+          "PrecisionArena.Ranked": "[1.0.0, )"
         }
       },
       "precisionarena.server": {
