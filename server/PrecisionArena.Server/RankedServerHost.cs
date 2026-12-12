@@ -57,6 +57,21 @@ public static class RankedServerHost
             throw new ArgumentOutOfRangeException(nameof(options), options.StatsIntervalMs, "Ranked:StatsIntervalMs must be at least 1.");
         }
 
+        if (options.MaxMessagesPerSecond < 1)
+        {
+            throw new ArgumentOutOfRangeException(nameof(options), options.MaxMessagesPerSecond, "Ranked:MaxMessagesPerSecond must be at least 1.");
+        }
+
+        if (options.MaxShotsPerSecond < 1)
+        {
+            throw new ArgumentOutOfRangeException(nameof(options), options.MaxShotsPerSecond, "Ranked:MaxShotsPerSecond must be at least 1.");
+        }
+
+        if (options.MaxShotsPerRound < 1)
+        {
+            throw new ArgumentOutOfRangeException(nameof(options), options.MaxShotsPerRound, "Ranked:MaxShotsPerRound must be at least 1.");
+        }
+
         if (options.ChannelMaxUnverifiedPerAddressPerSecond < 1)
         {
             throw new ArgumentOutOfRangeException(nameof(options), options.ChannelMaxUnverifiedPerAddressPerSecond, "Ranked:ChannelMaxUnverifiedPerAddressPerSecond must be at least 1.");

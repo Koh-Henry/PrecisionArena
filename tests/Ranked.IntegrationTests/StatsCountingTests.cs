@@ -96,4 +96,18 @@ public class StatsCountingTests
         var ex = await Record.ExceptionAsync(() => TestServer.StartAsync(configure: o => o.StatsIntervalMs = 0));
         Assert.IsType<ArgumentOutOfRangeException>(ex);
     }
+
+    [Theory]
+    [InlineData(nameof(RankedServerOptions.MaxMessagesPerSecond))]
+    [InlineData(nameof(RankedServerOptions.MaxShotsPerSecond))]
+    [InlineData(nameof(RankedServerOptions.MaxShotsPerRound))]
+    [InlineData(nameof(RankedServerOptions.ChannelMaxUnverifiedPerAddressPerSecond))]
+    public async Task A_limit_below_one_fails_the_build(string option)
+    {
+        var ex = await Record.ExceptionAsync(() => TestServer.StartAsync(configure: o =>
+            typeof(RankedServerOptions).GetProperty(option)!.SetValue(o, 0)));
+
+        var failure = Assert.IsType<ArgumentOutOfRangeException>(ex);
+        Assert.Contains($"Ranked:{option} must be at least 1.", failure.Message);
+    }
 }
