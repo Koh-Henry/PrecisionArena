@@ -157,7 +157,8 @@ From the channel work:
 - **Hostile channel tests:** oversized datagrams, handshake spam from many ports, the 64-session cap and the 4-per-address cap.
 - **Two residuals stay, and the threat tables say so:**
   - A captured hello from an earlier session, replayed from the same address and port, still passes the cookie check (BouncyCastle's cookies never rotate). It needs a capture plus port reuse, and the worst it does is end that one session.
-  - Per-source limits bound the server's cost but can't tell a spoofer from a player. A host spoofing many source addresses can keep new addresses off the channel, and players behind one public address share the limit. The player carries on over WSS (see the threat table).
+  - One host spoofing a player's address can starve that player's channel until the round is lost. Per-source limits bound the server's cost but can't tell the spoofer from the player.
+- Three other limits of the per-source limit cost a player only the channel, not the round: one host spoofing many source addresses keeps new addresses off the channel, players behind one public address share the limit, and IPv6 is counted per full address. The player carries on over WSS.
 
 ## Threats (changes to the foundation spec's table)
 | Threat | Control | What's left |
@@ -166,7 +167,7 @@ From the channel work:
 | Steam can't be reached | fail closed: nobody new signs in; players already in carry on | none |
 | A player Steam has withdrawn | the connection closes and the round is aborted as `SteamInvalid` | a killed game is never reported by Steam (nothing in 10 min 44 s), so only the server's own close ends it; a cancelled ticket is reported in about 1.2 s and a normal exit in 3.3 to 3.6 s, but one normal exit wasn't reported in 10 min |
 | Flooding connections or messages | the connection caps, rate limits and per-round shot cap; the per-source limit on unauthenticated datagrams | a determined distributed attack (out of scope) |
-| UDP floods | as the channel spec, plus the per-source limit | a distributed attack; one host spoofing about 1,024 source addresses a second keeps new addresses off the channel; players behind one public address share the 10 unverified datagrams a second; IPv6 is counted per full address, so it needs another look before the server listens on IPv6. In all three cases the player carries on over WSS |
+| UDP floods | as the channel spec, plus the per-source limit | a distributed attack; **one host spoofing a player's address**, which can starve that player's channel until the round is lost; also three cases where the player carries on over WSS: one host spoofing about 1,024 source addresses a second keeps new addresses off the channel, players behind one public address share the 10 unverified datagrams a second, and IPv6 is counted per full address, so it needs another look before the server listens on IPv6 |
 | Replayed datagrams | DTLS replay protection; duplicate sequences dropped | **a hello captured from an earlier session**, replayed from the same address and port, still passes the cookie check and can end that one session |
 
 ## Testing and gates
