@@ -115,6 +115,22 @@ These versions were resolved with `dotnet add package` on 2026-11-16 and pinned 
 | Server publish | self-contained `linux-x64` (`dotnet publish`), run as a systemd service |
 | Network gate emulator | WSL2 Ubuntu, kernel 6.18.33.1-microsoft-standard-WSL2, with iproute2 `tc netem` on loopback, run as root by `tools/network_gate.sh` (2026-12-04) |
 
+## Steamworks
+
+| Item | Value |
+|---|---|
+| Package | `Steamworks.NET.AnyCPU` `[2026.165.3]` (Steamworks SDK 1.65, `net10.0`), `ExcludeAssets="native"` |
+| Why a fork | The package is Akarinnnnn's fork of Steamworks.NET (NuGet owner `Fa_ge`); upstream publishes no NuGet package of its own. The owner accepted it on 2026-12-11. It is built in public CI from a tagged commit |
+| Package natives | The package bundles Valve's natives under `runtimes/<rid>/native/`. They are excluded and never ship; `tools/steamworks/Steamworks.Natives.targets` copies the SDK's files instead, and does nothing when `PRECISION_ARENA_STEAMWORKS` is unset |
+| Steamworks SDK | 1.65, `steamworks_sdk_165.zip`, SHA-256 `8c42792e09100988e31e3dc069de2eb1bc60702a0445bb37298ba0c54067c202`. `PRECISION_ARENA_STEAMWORKS` points at its `<redistributable_bin>` folder |
+| `win64/steam_api64.dll` | 319,128 bytes, SHA-256 `e6d9bafb9a41e42fba7b21553db49f8719027af3f0deb23ff86cfc44d60e776d` |
+| `linux64/libsteam_api.so` | 385,840 bytes, SHA-256 `eb2dd015b84177cf4f4326fe578aab375fd8931bbbd719c7492420d9777007fe` |
+| Linux `steamclient.so` | From SteamCMD app 1007 ("Steamworks SDK Redist"), buildid `25329704`, 46,728,928 bytes, SHA-256 `1a99f39637a505ce2dbfec697dafa118c2d1b8df7dea1412557e2d5ad0a2c7d4`, placed in `~/.steam/sdk64/` |
+| SteamCMD | Installed in the owner's WSL Ubuntu; its installer `steamcmd_linux.tar.gz` has SHA-256 `cebf0046bfd08cf45da6bc094ae47aa39ebf4155e5ede41373b579b8f1071e7c` |
+| Windows game server | Runs off the installed Steam client's `steamclient64.dll`, `tier0_s64.dll` and `vstdlib_s64.dll`; only `steam_api64.dll` is copied |
+
+The checks behind these are in `research/steam_check.md`.
+
 ## Deviations from the plan
 
 1. **`client/PrecisionArena.Client.sln` added.** Godot's C# exporter refuses to export unless a `.sln` named after the project sits beside `project.godot`; the first export produced no assemblies without it. The plan's root `PrecisionArena.sln` is deferred to M1, which should decide whether both coexist.

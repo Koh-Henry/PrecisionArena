@@ -15,7 +15,8 @@ public sealed record ChannelListenerOptions(
     int Port,
     int MaxSessions = ChannelLimits.MaxSessions,
     int MaxSessionsPerAddress = ChannelLimits.MaxSessionsPerAddress,
-    int MaxDatagramsPerSecond = ChannelLimits.MaxDatagramsPerSecond);
+    int MaxDatagramsPerSecond = ChannelLimits.MaxDatagramsPerSecond,
+    int MaxUnverifiedPerAddressPerSecond = 10);
 
 /// <summary>
 /// What the listener reports. Each call comes from the session's own thread, never under a listener lock, in order:
@@ -84,6 +85,10 @@ public sealed class ChannelListener : IDisposable
     private readonly IChannelSessionSink _sink;
     private readonly ILogger _logger;
     private readonly DtlsVerifier _verifier = ChannelDtlsServer.CreateVerifier();
+
+    // Only the listener thread calls Verify, so only it touches the limiter and the backoff: neither takes a lock.
+    private readonly UnverifiedDatagramLimiter _unverified;
+    private readonly ReceiveBackoff _backoff = new();
     private readonly Lock _gate = new();
     private readonly Dictionary<IPEndPoint, ChannelSession> _sessions = [];
     private readonly HashSet<ChannelSession> _running = [];
@@ -98,6 +103,7 @@ public sealed class ChannelListener : IDisposable
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(options.MaxSessions);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(options.MaxSessionsPerAddress);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(options.MaxDatagramsPerSecond);
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(options.MaxUnverifiedPerAddressPerSecond);
         ArgumentNullException.ThrowIfNull(credentials);
         ArgumentNullException.ThrowIfNull(sink);
         ArgumentNullException.ThrowIfNull(logger);
@@ -105,6 +111,7 @@ public sealed class ChannelListener : IDisposable
         _credentials = credentials;
         _sink = sink;
         _logger = logger;
+        _unverified = new UnverifiedDatagramLimiter(options.MaxUnverifiedPerAddressPerSecond);
     }
 
     /// <summary>The bound UDP port, valid after <see cref="Start"/>.</summary>
@@ -226,6 +233,7 @@ public sealed class ChannelListener : IDisposable
                 }
 
                 length = socket.ReceiveFrom(buffer, ref from);
+                _backoff.Succeeded();
             }
             catch (SocketException e) when (e.SocketErrorCode == SocketError.ConnectionReset)
             {
@@ -234,7 +242,14 @@ public sealed class ChannelListener : IDisposable
             }
             catch (SocketException e)
             {
-                _logger.LogWarning(e, "Receiving on the round channel failed");
+                var delay = _backoff.Failed(out var log);
+                if (log)
+                {
+                    _logger.LogWarning(e, "Receiving on the round channel failed; waiting {DelayMs} ms before the next try", delay.TotalMilliseconds);
+                }
+
+                // Sleeps on the listener thread: at most 100 ms, so Dispose still finishes promptly.
+                Thread.Sleep(delay);
                 continue;
             }
 
@@ -297,10 +312,17 @@ public sealed class ChannelListener : IDisposable
 
     /// <summary>
     /// The cookie exchange: either a HelloVerifyRequest goes back and nothing is kept (null), or the cookie checks out,
-    /// which proves the sender receives at that address and port.
+    /// which proves the sender receives at that address and port. Every datagram that gets here counts against the
+    /// address's unverified limit; over it, the datagram is dropped with no reply and no log above Debug.
     /// </summary>
     private DtlsRequest? Verify(Socket socket, IPEndPoint remote, byte[] buffer, int length)
     {
+        if (!_unverified.TryCount(remote.Address, ServerClock.NowUs))
+        {
+            _logger.LogDebug("Dropped an unverified round channel datagram from {Remote}: over the per-address limit", remote);
+            return null;
+        }
+
         try
         {
             return _verifier.VerifyRequest(ClientId(remote), buffer, 0, length, new EndpointSender(socket, remote));

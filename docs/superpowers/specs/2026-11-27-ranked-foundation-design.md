@@ -1,5 +1,5 @@
 # Ranked Foundation (Phase 2): Design
-2026-11-27 · PrecisionArena · Workstream P2 · Status: draft
+2026-11-27 · PrecisionArena · Workstream P2 · Status: approved
 
 This design builds on the roadmap (`Precision_Arena_Development_Plan_v0.1.md` §3, §5 and §9) and on the Phase 1 specs:
 - core: `2026-11-16-phase1-core-spec.md`
@@ -74,7 +74,7 @@ Any of these would make the work a failure even if ranked technically works:
 ## Approaches
 **A. A plain .NET server: secure WebSocket (WSS) for sign-in and the lobby, a UDP round channel (DTLS) for rounds. Chosen.**
 - The server is an ordinary .NET program that runs the same `shared/Simulation` code as the game.
-- Encryption is standard TLS.
+- Encryption is standard TLS on WSS. The round channel uses DTLS.
 - Ranked becomes another `ISessionClient` in `shared/ClientCore`, so tests run the real client against the real server inside `dotnet test`.
 - The Linux build is a single `dotnet publish`.
 - **Downside:** WSS runs over TCP, so one lost packet holds up the messages behind it for about a round trip. The roadmap (§5.1) allows WSS only if the network gate shows the cost is acceptable.
@@ -301,10 +301,11 @@ The game still raises `SessionResultDto` through `ISessionClient.Completed`. Its
 | Check | Rule | On failure |
 |---|---|---|
 | Handshake | `hello` within 5 s; Steam answer within 10 s | close |
-| Connections | at most 64 open; at most 4 per IP address | refuse |
+| Connections | at most 64 open; at most 4 per IP address; both count connections still signing in | `busy`, close |
 | One per player | a new login replaces the old connection | old round aborted (`replaced`) |
 | Rounds | one active round per connection; at most 32 at once on the server | `busy` |
-| Rate | at most 40 messages/s per connection, of which at most 20 are shots | `protocolViolation`, close, round aborted |
+| Rate | at most 40 messages/s per connection, of which at most 20 are shots | `rateLimited`, close, round aborted |
+| Shots per round | at most 1,500 | `rateLimited`, close, round aborted |
 | Size | frame ≤ 4 KB; ticket ≤ 1024 bytes; friend list ≤ 250 | `protocolViolation`, close |
 | Liveness | a `pong` at least every 3 s | connection lost, round aborted |
 | Shape | every field range-checked; unknown `type` or member, null where not allowed | `protocolViolation`, close, round aborted |
@@ -313,6 +314,7 @@ The game still raises `SessionResultDto` through `ISessionClient.Completed`. Its
 | Channel offer | `channelOffer` token: 32 random bytes, single use, valid 10 s, tied to its WSS connection | wrong, expired or reused: drop the DTLS session |
 | Channel handshake | DTLS handshake within 5 s; the first message must be `bind`; the session switches to the channel within 10 s of the offer | drop the session |
 | Channel sessions | at most 64, and 4 per IP address | refuse |
+| Channel, before the cookie exchange | at most 10 datagrams a second per IP address; at most 1,024 addresses tracked at once | dropped, no reply |
 | Channel datagrams | one DTLS record each; at most 1,200 bytes; a message at most 1,100 bytes; at most 250 a second from a bound peer | `protocolViolation`, connection lost, round aborted |
 | Channel delivery | more than 64 unacknowledged messages, or a malformed datagram | connection lost, round aborted |
 | Transport | a round message on the path not in use; `bind` during a round | `protocolViolation` or drop the session |
@@ -465,16 +467,18 @@ tests/
 ## Threats this work addresses
 | Threat | Control | What's left |
 |---|---|---|
-| Playing as someone else | Steam session ticket checked by Steam's game-server API; identity taken from the connection only | a stolen Steam account |
+| Playing as someone else | Steam's game-server API checks the session ticket; the Steam ID comes from the connection only; one login per player, and only a ticket Steam accepts replaces it; a corrupted ticket naming a signed-in player is refused and doesn't end their Steam session (checked) | a stolen Steam account; **on App ID 480 only**, a ticket the player handed to another developer's 480 game server can be forwarded to ours, because tickets name no recipient (closes with our own App ID); a ticket whose game was killed stayed valid for at least 12 minutes in the Steam check, so a forwarded ticket works at least that long; another account's genuine ticket under a signed-in player's ID was refused when that player had no open session, but it wasn't checked with one open |
+| Steam can't be reached | fail closed: nobody new signs in; players already in carry on | none |
+| A player Steam has withdrawn | the connection closes and the round is aborted as `SteamInvalid` | a killed game is never reported by Steam (nothing in 10 min 44 s), so only the server's own close ends it; a cancelled ticket is reported in about 1.2 s and a normal exit in 3.3 to 3.6 s, but one normal exit wasn't reported in 10 min; a player who signs in a second time with their own stale ticket can end their first Steam session, so the second sign-in is refused and the first connection plays on, but a later withdrawal never reaches it (from reading the code and a unit test, not checked against Steam) |
 | Claiming a score, hit or time | the server computes everything; no message has a field for it | none in P2's scope |
 | Learning the seed | never sent; per-target values from a keyed cryptographic generator | steering within one target (above) |
 | Backdating shots | age must fit W, which is bounded by measured ping and the Cap; age and W are recorded | a modified game faking lag gains up to the Cap minus its real ping per target |
 | Reading or changing traffic | TLS on WSS and DTLS on the round channel, both checked against the pinned key | the private key on the server |
 | Using someone else's channel | a single-use, 10 s token, sent only over their TLS connection and bound to it | a broken TLS session |
 | Spoofed UDP and amplification | the DTLS cookie exchange before any state or large reply | none |
-| UDP floods | datagram rate and session limits; unauthenticated datagrams dropped by DTLS; only records DTLS authenticates count toward the rate limit | a determined distributed attack (out of scope) |
-| Replayed datagrams | DTLS replay protection; duplicate sequences dropped | none |
-| Flooding or malformed input | the limits table; strict parsing; bounded queues | a determined distributed attack (out of scope) |
+| UDP floods | datagram rate and session limits; unauthenticated datagrams dropped by DTLS; only records DTLS authenticates count toward the rate limit; at most 10 datagrams a second per address before the cookie exchange | a distributed attack; **one host spoofing a player's address**, which can starve that player's channel until the round is lost; also three cases where the player carries on over WSS: one host spoofing about 1,024 source addresses a second keeps new addresses off the channel, players behind one public address share the 10 unverified datagrams a second, and IPv6 is counted per full address, so it needs another look before the server listens on IPv6 |
+| Replayed datagrams | DTLS replay protection; duplicate sequences dropped | **a hello captured from an earlier session**, replayed from the same address and port, still passes the cookie check and can end that one session |
+| Flooding or malformed input | the limits table, including the connection caps, rate limits and per-round shot cap; strict parsing; bounded queues | a determined distributed attack (out of scope); the caps count a connection only once its WebSocket request arrives, so a host that opens TLS connections and sends nothing isn't counted, and plan 4 adds a per-address cap ahead of TLS before the server gets a public address |
 | Tampering with stored results | the database is server-only; admin runs locally; one write per round; a replay hash per round | someone with shell access to the server |
 | Aimbots, macros, modified games | none in P2: protection status and build id are recorded as claims | P3, P4 and P5 |
 

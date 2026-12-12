@@ -68,6 +68,17 @@ public class SchedulerTests(ITestOutputHelper output)
     }
 
     [Fact]
+    public void On_windows_the_process_opts_out_of_timer_throttling()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        Assert.True(WindowsTimerResolution.TryIgnoreThrottling());
+    }
+
+    [Fact]
     public void ServerClock_never_goes_backwards()
     {
         long previous = ServerClock.NowUs;

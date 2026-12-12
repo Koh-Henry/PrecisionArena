@@ -23,12 +23,20 @@ namespace PrecisionArena.Server;
 /// <remarks>
 /// <see cref="_gate"/> may be held while a <see cref="BoundChannel"/>'s own lock is taken or its session sends, never
 /// the reverse: the session's thread reads each datagram under the channel's lock, releases it, and only then calls
-/// <see cref="OnChannelReceipt"/>.
+/// <see cref="OnChannelReceipt"/>. The same goes for the <see cref="ConnectionRegistry{TConnection}"/>, whose lock calls
+/// nothing: its drain tokens call in here with that lock released. No thread ever holds two connections'
+/// <see cref="_gate"/>: a connection a sign-in displaces is told only once the new connection's lock is released.
 /// </remarks>
 internal sealed class PlayerConnection : ITickable, IFrameSink
 {
     private const string ChannelDetachedReason = "detached";
     private const string ConnectionClosedReason = "the connection closed";
+
+    /// <summary>A ping unanswered this long is forgotten, so a client that skips pongs can't grow the map without bound.</summary>
+    private const long PingStaleUs = 10_000_000;
+
+    /// <summary>How long after a round's end a draining connection waits for the game to acknowledge the result on the channel.</summary>
+    private const long ResultGraceUs = 2_000_000;
 
     private static readonly TimingRules Timing = TimingRules.V1;
     private static readonly string ServerVersion =
@@ -39,6 +47,9 @@ internal sealed class PlayerConnection : ITickable, IFrameSink
     private readonly IIdentityVerifier _verifier;
     private readonly IRoundStore _store;
     private readonly RoundScheduler _scheduler;
+    private readonly ConnectionRegistry<PlayerConnection> _registry;
+    private readonly ServerStats _stats;
+    private readonly IBlockList _blockList;
     private readonly ChannelTokens<PlayerConnection>? _channelTokens;
     private readonly int _channelPort;
     private readonly ILogger<PlayerConnection> _logger;
@@ -52,14 +63,25 @@ internal sealed class PlayerConnection : ITickable, IFrameSink
     private ConnectionState _state = ConnectionState.AwaitingHello;
     private ulong? _steamId;
     private ClientClaims? _claims;
-    private bool _accepted;
+    private IDisposable? _identitySession;
+    private string? _withdrawnWhileVerifying;
     private Task? _verification;
     private readonly RttEstimator _rtt = new(Timing.PingWindow);
     private readonly Dictionary<long, long> _pingsInFlight = new();
     private long _nextPingId;
+    private long _oldestPingId;
     private long _nextPingUs;
     private long _lastPongUs;
     private RankedRound? _round;
+    private bool _holdsRoundPlace;
+    private int _shotsInRound;
+    private bool _draining;
+
+    // Set once a round has ended on the channel during the drain: its roundEnded's sequence there, and when to stop waiting
+    // for the game to acknowledge it.
+    private uint? _resultSequence;
+    private long _resultDeadlineUs;
+    private readonly MessageRateLimiter _rate;
     private WebSocketCloseStatus _closeStatus;
     private string _closeReason = "";
 
@@ -80,6 +102,9 @@ internal sealed class PlayerConnection : ITickable, IFrameSink
         IIdentityVerifier verifier,
         IRoundStore store,
         RoundScheduler scheduler,
+        ConnectionRegistry<PlayerConnection> registry,
+        ServerStats stats,
+        IBlockList blockList,
         ChannelTokens<PlayerConnection>? channelTokens,
         int channelPort,
         ILogger<PlayerConnection> logger)
@@ -88,10 +113,14 @@ internal sealed class PlayerConnection : ITickable, IFrameSink
         _verifier = verifier;
         _store = store;
         _scheduler = scheduler;
+        _registry = registry;
+        _stats = stats;
+        _blockList = blockList;
         _channelTokens = channelTokens;
         _channelPort = channelPort;
         _logger = logger;
         _outbox = new Outbox(options.OutboxCapacity);
+        _rate = new MessageRateLimiter(options.MaxMessagesPerSecond, options.MaxShotsPerSecond);
         _pump = new SocketPump(socket, _outbox, this, logger);
     }
 
@@ -103,8 +132,12 @@ internal sealed class PlayerConnection : ITickable, IFrameSink
     /// <summary>The path rounds and pings use: the channel once switched, otherwise WSS. Read it under <see cref="_gate"/>.</summary>
     private MessagePath PathInUse => _switched ? MessagePath.Channel : MessagePath.Wss;
 
-    /// <summary>Runs the connection until it has closed: <paramref name="stopping"/> closes it with serverShutdown.</summary>
-    public async Task RunAsync(CancellationToken stopping, CancellationToken aborted)
+    /// <summary>
+    /// Runs the connection until it has closed. The registry's drain closes it with serverShutdown: as the drain starts
+    /// when no round is running, otherwise once its round has ended and the game has had its result, and at the latest as
+    /// the drain ends.
+    /// </summary>
+    public async Task RunAsync(CancellationToken aborted)
     {
         using var abort = CancellationTokenSource.CreateLinkedTokenSource(aborted);
         _aborted = abort.Token;
@@ -113,7 +146,9 @@ internal sealed class PlayerConnection : ITickable, IFrameSink
         Task receiving = _pump.ReceiveLoopAsync(_aborted);
         try
         {
-            using (stopping.Register(() => Fail(RankedErrorCodes.ServerShutdown, "the server is stopping")))
+            // Either callback runs at once when its token was cancelled before this connection got here.
+            using (_registry.DrainStarted.Register(OnDrainStarted))
+            using (_registry.DrainEnded.Register(OnDrainEnded))
             {
                 await _closing.Task;
             }
@@ -137,6 +172,29 @@ internal sealed class PlayerConnection : ITickable, IFrameSink
         {
             EndSession();
             _scheduler.Unregister(this);
+        }
+    }
+
+    private void OnDrainStarted()
+    {
+        lock (_gate)
+        {
+            if (_round is null)
+            {
+                FailStoppingLocked();
+            }
+            else
+            {
+                _draining = true;
+            }
+        }
+    }
+
+    private void OnDrainEnded()
+    {
+        lock (_gate)
+        {
+            FailStoppingLocked();
         }
     }
 
@@ -174,11 +232,19 @@ internal sealed class PlayerConnection : ITickable, IFrameSink
             return;
         }
 
+        // The game's count of messages received passes a sequence once it has that message.
+        if (_resultSequence is { } result && (_channel?.AcknowledgedByPeer > result || nowUs >= _resultDeadlineUs))
+        {
+            FailStoppingLocked();
+            return;
+        }
+
         if (_channel is not null && !_switched && nowUs - _offerUs > _options.ChannelSwitchWindowMs * 1000L)
         {
             DetachChannelLocked($"no switch within {_options.ChannelSwitchWindowMs} ms of the offer");
         }
 
+        ForgetStalePingsLocked(nowUs);
         if (nowUs >= _nextPingUs)
         {
             long pingId = _nextPingId++;
@@ -189,7 +255,7 @@ internal sealed class PlayerConnection : ITickable, IFrameSink
                 _nextPingUs = nowUs + Timing.PingIntervalMs * 1000L;
             }
 
-            PostLocked(new PingMessage { PingId = pingId, RttMs = (int)(_rtt.EstimateUs / 1000) });
+            PostLocked(new PingMessage { PingId = pingId, RttMs = (int)Math.Min(_rtt.EstimateUs / 1000, RankedPayloadLimits.MaxRttMs) });
         }
 
         if (_round is { } round)
@@ -200,6 +266,29 @@ internal sealed class PlayerConnection : ITickable, IFrameSink
         // Last, so whatever this tick enqueued goes out with it; between messages this carries resends and acknowledgements.
         // It never waits on a busy session: one thread ticks every player, so a session that's busy now goes next tick.
         _channel?.TryFlush(nowUs);
+    }
+
+    /// <summary>
+    /// Drops the pings in flight older than <see cref="PingStaleUs"/>. Ids and sent times both only go up, so it walks from
+    /// the oldest id and stops at the first one still fresh: a tick that forgets nothing costs one lookup.
+    /// </summary>
+    private void ForgetStalePingsLocked(long nowUs)
+    {
+        while (_oldestPingId < _nextPingId)
+        {
+            if (_pingsInFlight.TryGetValue(_oldestPingId, out long sentUs))
+            {
+                if (nowUs - sentUs <= PingStaleUs)
+                {
+                    return;
+                }
+
+                _pingsInFlight.Remove(_oldestPingId);
+            }
+
+            // Answered already, or just forgotten.
+            _oldestPingId++;
+        }
     }
 
     /// <summary>
@@ -312,7 +401,7 @@ internal sealed class PlayerConnection : ITickable, IFrameSink
                     break;
                 case ChannelCloseReasons.Stopped:
                     // The listener stops only with the server, whichever of the two hears of it first.
-                    FailLocked(RankedErrorCodes.ServerShutdown, "the server is stopping");
+                    FailStoppingLocked();
                     break;
                 default:
                     LoseLocked($"channel lost: {reason}");
@@ -442,6 +531,13 @@ internal sealed class PlayerConnection : ITickable, IFrameSink
     /// </summary>
     private void OnReadyMessageLocked(RankedClientMessage message, long arrivalUs, MessagePath via)
     {
+        if (!_rate.TryCount(arrivalUs, isShot: message is ShotMessage))
+        {
+            int n = _rate.LastRefusalWasShots ? _options.MaxShotsPerSecond : _options.MaxMessagesPerSecond;
+            FailLocked(RankedErrorCodes.RateLimited, $"more than {n} {(_rate.LastRefusalWasShots ? "shots" : "messages")} a second");
+            return;
+        }
+
         switch (message)
         {
             case PongMessage pong:
@@ -482,11 +578,45 @@ internal sealed class PlayerConnection : ITickable, IFrameSink
             return;
         }
 
+        if (!_registry.TryStartRound())
+        {
+            if (_registry.IsDraining)
+            {
+                // The drain has started, but hasn't reached this connection yet.
+                FailStoppingLocked();
+                return;
+            }
+
+            PostLocked(new ServerErrorMessage { Code = RankedErrorCodes.Busy, Message = "the server is full" });
+            return;
+        }
+
+        _holdsRoundPlace = true;
+        try
+        {
+            StartRoundLocked(arrivalUs);
+        }
+        catch
+        {
+            // With a round, its end releases the place.
+            if (_round is null)
+            {
+                ReleaseRoundPlaceLocked();
+            }
+
+            throw;
+        }
+    }
+
+    private void StartRoundLocked(long arrivalUs)
+    {
         long roundId = NewRoundId();
         string transport = PathInUse == MessagePath.Channel ? RankedTransports.Channel : RankedTransports.Wss;
         var setup = new RankedRoundSetup(
             roundId, RankedTargetSource.NewRoundKey(), _steamId!.Value, RankedBoard.CurrentId, Timing, _claims!, [.. _rtt.Recent], transport);
         _round = new RankedRound(setup, arrivalUs);
+        _stats.RoundStarted();
+        _shotsInRound = 0;
         PostLocked(RoundMessages.Starting(roundId));
     }
 
@@ -497,6 +627,12 @@ internal sealed class PlayerConnection : ITickable, IFrameSink
             // No round, so nothing records it: the decision names the shot's own round.
             PostLocked(RoundMessages.ToMessage(
                 shot.RoundId, new ShotDecidedEvent(shot.Sequence, ShotStatus.Rejected, RankedRejectReasons.NotRunning, shot.TargetId, 0, 0)));
+            return;
+        }
+
+        if (++_shotsInRound > _options.MaxShotsPerRound)
+        {
+            FailLocked(RankedErrorCodes.RateLimited, $"more than {_options.MaxShotsPerRound} shots in one round");
             return;
         }
 
@@ -525,24 +661,80 @@ internal sealed class PlayerConnection : ITickable, IFrameSink
         var sample = new PingSample(sentUs, arrivalUs);
         _rtt.Add(sample);
         _round?.NotePing(sample);
+        _stats.Rtt(sample.RttUs);
         _lastPongUs = arrivalUs;
     }
 
     /// <summary>
     /// Takes what one <see cref="RankedRound"/> call returned, once it has returned: a round that has just ended is
-    /// cleared and saved, exactly once, and then the call's events go out in order.
+    /// cleared and saved, exactly once, and then the call's events go out in order. While the server drains, the connection
+    /// closes behind them: at once over WSS, where the closing error follows them in order, but on the channel only once the
+    /// game has acknowledged roundEnded (see <see cref="TickReadyLocked"/>), because that error goes over WSS and could
+    /// overtake it. Until then the round keeps its place, so the drain waits too.
     /// </summary>
     private void AfterRoundCallLocked(RankedRound round, IReadOnlyList<RankedEvent> events)
     {
-        if (round.Phase is RankedPhase.Completed or RankedPhase.Aborted)
+        bool ended = round.Phase is RankedPhase.Completed or RankedPhase.Aborted;
+
+        // Not when it was a close that aborted the round: the connection has left Ready then, and waits for nothing.
+        bool awaitsResult = ended && _draining && _switched && _state == ConnectionState.Ready;
+        if (ended)
         {
-            _round = null;
+            ClearRoundLocked(completed: round.Phase is RankedPhase.Completed, keepPlace: awaitsResult);
             _store.Save(round.Record);
         }
 
+        uint? resultSequence = null;
         foreach (RankedEvent e in events)
         {
-            PostLocked(RoundMessages.ToMessage(round.RoundId, e));
+            if (e is ShotDecidedEvent { Status: ShotStatus.Rejected, Reason: RankedRejectReasons.Late })
+            {
+                _stats.LateRejection();
+            }
+
+            uint? sequence = PostLocked(RoundMessages.ToMessage(round.RoundId, e));
+            if (e is RoundEndedEvent)
+            {
+                resultSequence = sequence;
+            }
+        }
+
+        if (awaitsResult && resultSequence is not null)
+        {
+            _resultSequence = resultSequence;
+            _resultDeadlineUs = ServerClock.NowUs + ResultGraceUs;
+        }
+        else if (ended && _draining)
+        {
+            // Nothing happens when it was a close that aborted the round: the connection is closed already.
+            FailStoppingLocked();
+        }
+    }
+
+    /// <summary>
+    /// Clears the active round and releases its place in the registry, unless <paramref name="keepPlace"/> leaves that to
+    /// the connection's close: a no-op with no round.
+    /// </summary>
+    private void ClearRoundLocked(bool completed, bool keepPlace = false)
+    {
+        if (_round is not null)
+        {
+            _round = null;
+            _stats.RoundEnded(completed);
+            if (!keepPlace)
+            {
+                ReleaseRoundPlaceLocked();
+            }
+        }
+    }
+
+    /// <summary>Gives back the place <see cref="ConnectionRegistry{TConnection}.TryStartRound"/> reserved, if it's still held.</summary>
+    private void ReleaseRoundPlaceLocked()
+    {
+        if (_holdsRoundPlace)
+        {
+            _holdsRoundPlace = false;
+            _registry.EndRound();
         }
     }
 
@@ -560,7 +752,7 @@ internal sealed class PlayerConnection : ITickable, IFrameSink
         }
         catch (Exception e)
         {
-            _round = null;
+            ClearRoundLocked(completed: false);
             _logger.LogError(e, "Aborting round {RoundId} of player {SteamId} failed", round.RoundId, _steamId);
         }
     }
@@ -574,11 +766,14 @@ internal sealed class PlayerConnection : ITickable, IFrameSink
         _ => throw new ArgumentOutOfRangeException(nameof(reason), reason, "The codec admits only the known stop reasons."),
     };
 
-    /// <summary>Why closing aborts the round: a protocol violation or the server stopping, and otherwise a lost connection.</summary>
+    /// <summary>Why closing aborts the round: the error that closed it, and otherwise a lost connection.</summary>
     private static RankedAbortReason CloseReason(string? errorCode) => errorCode switch
     {
         RankedErrorCodes.ProtocolViolation => RankedAbortReason.ProtocolViolation,
         RankedErrorCodes.ServerShutdown => RankedAbortReason.ServerShutdown,
+        RankedErrorCodes.AuthFailed => RankedAbortReason.SteamInvalid,
+        RankedErrorCodes.Replaced => RankedAbortReason.Replaced,
+        RankedErrorCodes.RateLimited => RankedAbortReason.ProtocolViolation,
         _ => RankedAbortReason.ConnectionLost,
     };
 
@@ -593,14 +788,20 @@ internal sealed class PlayerConnection : ITickable, IFrameSink
     private async Task VerifyAsync(ulong steamId, byte[] ticket)
     {
         string? failure;
+        bool gaveUp = false;
+        IDisposable? session = null;
+        Task<IdentityResult>? verifying = null;
         try
         {
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(_aborted);
             timeout.CancelAfter(_options.VerifyTimeoutMs);
-            IdentityVerdict verdict = await _verifier.VerifyAsync(steamId, ticket, timeout.Token).WaitAsync(timeout.Token);
-            failure = verdict switch
+            verifying = _verifier.VerifyAsync(steamId, ticket, reason => Withdraw(steamId, reason), timeout.Token);
+            IdentityResult result = await verifying.WaitAsync(timeout.Token);
+            session = result.Session;
+            failure = result.Verdict switch
             {
-                IdentityVerdict.Accepted => null,
+                IdentityVerdict.Accepted when session is not null => null,
+                IdentityVerdict.Accepted => "the login service accepted without a session",
                 IdentityVerdict.Rejected => "the ticket was rejected",
                 _ => "the login service is unavailable",
             };
@@ -608,6 +809,10 @@ internal sealed class PlayerConnection : ITickable, IFrameSink
         catch (OperationCanceledException)
         {
             failure = "the login service did not answer in time";
+
+            // The connection's own end cancelled it, not the verification's timeout: nothing failed to sign in.
+            gaveUp = _aborted.IsCancellationRequested;
+            EndLateSession(verifying, steamId);
         }
         catch (Exception e)
         {
@@ -615,30 +820,125 @@ internal sealed class PlayerConnection : ITickable, IFrameSink
             failure = "the login service failed";
         }
 
+        // Asked outside the lock: a list backed by a store may take a moment. Null when the check itself failed.
+        bool? blocked = failure is null ? IsBlocked(steamId) : false;
+        bool accepted = false;
+        PlayerConnection? displaced = null;
         lock (_gate)
         {
-            if (_state != ConnectionState.Verifying)
+            if (_state == ConnectionState.Verifying)
+            {
+                if (failure is not null)
+                {
+                    if (!gaveUp)
+                    {
+                        _stats.SignInFailed();
+                    }
+
+                    FailLocked(RankedErrorCodes.AuthFailed, failure);
+                }
+                else if (_withdrawnWhileVerifying is { } withdrawnReason)
+                {
+                    _stats.SignInFailed();
+                    FailLocked(RankedErrorCodes.AuthFailed, $"Steam withdrew the sign-in: {withdrawnReason}");
+                }
+                else if (blocked is null)
+                {
+                    FailLocked(RankedErrorCodes.InternalError, "internal error");
+                }
+                else if (blocked.Value)
+                {
+                    FailLocked(RankedErrorCodes.Blocked, "this player is blocked");
+                }
+                else
+                {
+                    AcceptLocked(steamId, session!);
+                    displaced = _registry.SignIn(steamId, this);
+                    accepted = true;
+                }
+
+                CloseIfOverflowedLocked();
+            }
+        }
+
+        if (!accepted)
+        {
+            // A result that arrived after the connection left Verifying, or a refusal or failure that came with a session.
+            DisposeSession(session, steamId);
+        }
+
+        if (displaced is not null)
+        {
+            // Only now, with this connection's lock released: the displaced one takes its own.
+            _logger.LogInformation("Player {SteamId} signed in again: the earlier connection is replaced", steamId);
+            displaced.Fail(RankedErrorCodes.Replaced, "signed in elsewhere");
+        }
+    }
+
+    private bool? IsBlocked(ulong steamId)
+    {
+        try
+        {
+            return _blockList.IsBlocked(steamId);
+        }
+        catch (Exception e)
+        {
+            _logger.LogError(e, "Checking the block list for player {SteamId} failed", steamId);
+            return null;
+        }
+    }
+
+    /// <summary>A verification the connection stopped waiting for may still succeed; its session must not outlive us.</summary>
+    private void EndLateSession(Task<IdentityResult>? verifying, ulong steamId)
+    {
+        verifying?.ContinueWith(
+            t => DisposeSession(t.Result.Session, steamId),
+            CancellationToken.None,
+            TaskContinuationOptions.OnlyOnRanToCompletion | TaskContinuationOptions.ExecuteSynchronously,
+            TaskScheduler.Default);
+    }
+
+    private void DisposeSession(IDisposable? session, ulong? steamId)
+    {
+        try
+        {
+            session?.Dispose();
+        }
+        catch (Exception e)
+        {
+            _logger.LogError(e, "Ending the login session of player {SteamId} failed", steamId);
+        }
+    }
+
+    /// <summary>
+    /// Steam withdrew the ticket: while signed in, the connection closes and its round aborts as steamInvalid. While
+    /// verifying, the withdrawal is kept and fails the sign-in when its accept is applied.
+    /// </summary>
+    private void Withdraw(ulong steamId, string reason)
+    {
+        lock (_gate)
+        {
+            if (_state == ConnectionState.Verifying)
+            {
+                _withdrawnWhileVerifying ??= reason;
+                return;
+            }
+
+            if (_state != ConnectionState.Ready)
             {
                 return;
             }
 
-            if (failure is null)
-            {
-                AcceptLocked(steamId);
-            }
-            else
-            {
-                FailLocked(RankedErrorCodes.AuthFailed, failure);
-            }
-
+            _logger.LogWarning("Steam withdrew the sign-in of player {SteamId}: {Reason}", steamId, reason);
+            FailLocked(RankedErrorCodes.AuthFailed, $"Steam withdrew the sign-in: {reason}");
             CloseIfOverflowedLocked();
         }
     }
 
-    private void AcceptLocked(ulong steamId)
+    private void AcceptLocked(ulong steamId, IDisposable session)
     {
         _state = ConnectionState.Ready;
-        _accepted = true;
+        _identitySession = session;
         long nowUs = ServerClock.NowUs;
         PostLocked(new WelcomeMessage
         {
@@ -672,23 +972,24 @@ internal sealed class PlayerConnection : ITickable, IFrameSink
     /// <summary>
     /// Posts the message on its path. Once switched, the messages <see cref="TravelsOnChannel"/> names go on the channel
     /// and never over WSS: if the channel is already gone, the connection is closing and they're dropped. Everything
-    /// else, and everything before the switch, goes over WSS.
+    /// else, and everything before the switch, goes over WSS. Returns the message's sequence on the channel, or null when
+    /// it isn't on its way there.
     /// </summary>
     /// <remarks>
     /// Posting never closes the connection. When a post overflows the outbox or the channel,
     /// <see cref="CloseIfOverflowedLocked"/> closes it once the handler has finished, so a close never falls between a
     /// round call and the posting of its events.
     /// </remarks>
-    private void PostLocked(RankedServerMessage message)
+    private uint? PostLocked(RankedServerMessage message)
     {
         if (_switched && TravelsOnChannel(message))
         {
             // A refused enqueue marks the channel overflowed.
-            _channel?.TryEnqueue(EncodeForChannel(message), out _);
-            return;
+            return _channel is { } channel && channel.TryEnqueue(EncodeForChannel(message), out uint sequence) ? sequence : null;
         }
 
         _outbox.TryPost(RankedCodec.Encode(message));
+        return null;
     }
 
     /// <summary>
@@ -734,6 +1035,8 @@ internal sealed class PlayerConnection : ITickable, IFrameSink
         BeginCloseLocked(code, detail, status);
     }
 
+    private void FailStoppingLocked() => FailLocked(RankedErrorCodes.ServerShutdown, "the server is stopping");
+
     /// <summary>Closes without an error message: the client is gone, silent or not reading.</summary>
     private void LoseLocked(string detail) => BeginCloseLocked(null, detail, WebSocketCloseStatus.PolicyViolation);
 
@@ -752,10 +1055,19 @@ internal sealed class PlayerConnection : ITickable, IFrameSink
             return;
         }
 
+        if (_state == ConnectionState.Ready)
+        {
+            // Every close of a signed-in connection comes through here. A replacement has already taken the Steam ID, and keeps it.
+            _registry.SignOut(_steamId!.Value, this);
+        }
+
         _state = ConnectionState.Closed;
         _closeStatus = status;
         _closeReason = errorCode is null ? $"connection lost: {detail}" : $"{errorCode}: {detail}";
         AbortRoundLocked(CloseReason(errorCode));
+
+        // Still held only by a round whose result the game hasn't acknowledged; however that wait ends, it ends here.
+        ReleaseRoundPlaceLocked();
         if (errorCode is not null)
         {
             string message = detail.Length > PayloadLimits.MaxMessageLength ? detail[..PayloadLimits.MaxMessageLength] : detail;
@@ -784,26 +1096,17 @@ internal sealed class PlayerConnection : ITickable, IFrameSink
     private void EndSession()
     {
         ulong? steamId;
-        bool accepted;
+        IDisposable? session;
         string reason;
         lock (_gate)
         {
             steamId = _steamId;
-            accepted = _accepted;
+            session = _identitySession;
+            _identitySession = null;
             reason = _closeReason;
         }
 
         _logger.LogInformation("Player {SteamId} disconnected: {Reason}", steamId, reason);
-        if (accepted && steamId is { } id)
-        {
-            try
-            {
-                _verifier.End(id);
-            }
-            catch (Exception e)
-            {
-                _logger.LogError(e, "Ending the login session of player {SteamId} failed", id);
-            }
-        }
+        DisposeSession(session, steamId);
     }
 }

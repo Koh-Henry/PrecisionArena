@@ -41,15 +41,12 @@ public class ArchitectureTests
     }
 
     [Fact]
-    public async Task The_only_identity_verifier_in_the_server_fails_closed()
+    public void The_only_identity_verifier_in_the_server_is_steams()
     {
         var verifiers = typeof(IIdentityVerifier).Assembly.GetTypes()
             .Where(t => t is { IsClass: true, IsAbstract: false } && typeof(IIdentityVerifier).IsAssignableFrom(t))
             .ToList();
-
-        Assert.Equal([typeof(UnavailableIdentityVerifier)], verifiers);
-        var verdict = await new UnavailableIdentityVerifier().VerifyAsync(76561198000000001, new byte[] { 1, 2, 3 }, default);
-        Assert.Equal(IdentityVerdict.Unavailable, verdict);
+        Assert.Equal([typeof(SteamIdentityVerifier)], verifiers);
     }
 
     private static string RepositoryRoot()

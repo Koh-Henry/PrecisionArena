@@ -8,6 +8,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Logging.Abstractions;
 using PrecisionArena.ClientCore;
+using PrecisionArena.RankedBot;
 using PrecisionArena.ClientCore.Channel;
 using PrecisionArena.Ranked.TestSupport;
 using PrecisionArena.Server;
@@ -29,8 +30,10 @@ public static class HandshakeRun
 
         // A disposed link aborts without a close_notify, so its server session lingers until the listener drops it. Every
         // link comes from loopback, so the session limits are raised to the run's size: only handshakes are measured here.
+        // The same goes for the unverified-datagram limit: each handshake sends a couple (a hello, then one with the cookie)
+        // and more when a flight is lost, so a run's worth from one address would otherwise trip the default of 10 a second.
         using var listener = new ChannelListener(
-            new ChannelListenerOptions(IPAddress.Loopback, 0, MaxSessions: attempts, MaxSessionsPerAddress: attempts),
+            new ChannelListenerOptions(IPAddress.Loopback, 0, MaxSessions: attempts, MaxSessionsPerAddress: attempts, MaxUnverifiedPerAddressPerSecond: attempts * 10),
             ChannelCredentials.FromCertificate(certificate),
             new IdleSink(),
             NullLogger.Instance);

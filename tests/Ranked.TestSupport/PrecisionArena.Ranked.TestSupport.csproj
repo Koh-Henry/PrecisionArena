@@ -11,5 +11,6 @@
     <ProjectReference Include="../../server/PrecisionArena.Server/PrecisionArena.Server.csproj" />
     <ProjectReference Include="../../shared/ClientCore/PrecisionArena.ClientCore.csproj" />
     <ProjectReference Include="../../shared/ClientCore.Channel/PrecisionArena.ClientCore.Channel.csproj" />
+    <ProjectReference Include="../../tools/RankedBot/PrecisionArena.RankedBot.csproj" />
   </ItemGroup>
 </Project>

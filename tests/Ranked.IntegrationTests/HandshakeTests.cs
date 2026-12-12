@@ -7,12 +7,16 @@ using System.Net.Http;
 using System.Net.WebSockets;
 using System.Text;
 using System.Threading.Tasks;
+using PrecisionArena.ClientCore;
 using PrecisionArena.Protocol;
 using PrecisionArena.Ranked.TestSupport;
 using PrecisionArena.Server;
 using Xunit;
 
 namespace PrecisionArena.Ranked.IntegrationTests;
+
+// Inside the namespace: PrecisionArena.RankedBot (the namespace) would otherwise hide the class from a file-level using.
+using PrecisionArena.RankedBot;
 
 public class HandshakeTests
 {
@@ -64,6 +68,20 @@ public class HandshakeTests
 
         await AssertClosedWithError(client, RankedErrorCodes.AuthFailed);
         Assert.True(watch.Elapsed < TimeSpan.FromSeconds(2), $"closed after {watch.Elapsed}");
+    }
+
+    [Fact]
+    public async Task A_client_with_the_wrong_pin_is_refused_with_pinMismatch_before_sign_in()
+    {
+        await using var server = await TestServer.StartAsync();
+        var endpoint = server.Endpoint with { CertificatePin = "00" };
+        using var transport = new WebSocketRankedTransport(new StopwatchClock());
+        using var connection = new RankedConnection(transport, new StopwatchClock());
+
+        var failure = await Assert.ThrowsAsync<RankedSignInException>(() => connection.SignInAsync(endpoint, new FakeSteamIdentity(Player), "b1", "none", default));
+
+        Assert.Equal(RankedSignInException.PinMismatch, failure.Code);
+        Assert.Equal(0, server.Verifier.Calls);
     }
 
     [Fact]
@@ -295,6 +313,38 @@ public class HandshakeTests
     }
 
     [Fact]
+    public async Task Pings_left_unanswered_for_ten_seconds_are_forgotten()
+    {
+        await using var server = await TestServer.StartAsync();
+        await using var client = await RawRankedClient.ConnectAsync(server.Port);
+        client.AutoPong = false;
+        await client.SignInAsync(Player);
+        long welcomeUs = client.LastReceiptUs;
+
+        // Answers every other ping, so the connection stays alive while ping 0 goes unanswered.
+        long firstUnanswered = -1;
+        while (client.LastReceiptUs - welcomeUs < 11_000_000)
+        {
+            var ping = await client.ReceiveAsync<PingMessage>(Timeout);
+            if (ping.PingId % 2 == 1)
+            {
+                await client.SendAsync(new PongMessage { PingId = ping.PingId });
+            }
+            else if (firstUnanswered < 0)
+            {
+                firstUnanswered = ping.PingId;
+            }
+        }
+
+        // From here pings are answered and skipped, so the next message the client can see is the server's error.
+        client.AutoPong = true;
+        Assert.Equal(0, firstUnanswered);
+        await client.SendAsync(new PongMessage { PingId = firstUnanswered });
+
+        await AssertClosedWithError(client, RankedErrorCodes.ProtocolViolation);
+    }
+
+    [Fact]
     public async Task A_pong_for_a_ping_already_answered_closes_with_protocolViolation()
     {
         await using var server = await TestServer.StartAsync();
@@ -367,6 +417,93 @@ public class HandshakeTests
 
         Assert.Equal(HttpStatusCode.BadRequest, (await http.GetAsync(new Uri(RankedProtocol.Path, UriKind.Relative))).StatusCode);
         Assert.Equal(HttpStatusCode.NotFound, (await http.GetAsync(new Uri("/ranked/v2", UriKind.Relative))).StatusCode);
+    }
+
+    [Fact]
+    public async Task A_withdrawn_sign_in_closes_with_authFailed_and_aborts_the_round_as_steamInvalid()
+    {
+        await using var server = await TestServer.StartAsync();
+        await using var client = await RawRankedClient.ConnectAsync(server.Port);
+        await client.SignInAsync(Player);
+        await client.SendAsync(new StartRoundMessage());
+        await client.ReceiveAsync<RoundStartingMessage>(Timeout);
+
+        server.Verifier.Withdraw(Player, "AuthTicketCanceled");
+
+        var ended = await client.ReceiveAsync<RoundEndedMessage>(Timeout);
+        Assert.Equal("steamInvalid", ended.AbortReason);
+        Assert.Equal(RankedErrorCodes.AuthFailed, (await client.ReceiveAsync<ServerErrorMessage>(Timeout)).Code);
+        await WaitForEndedAsync(server, Player);
+        Assert.Equal("steamInvalid", server.Store.Snapshot().Single().Envelope.End.AbortReason);
+        Assert.Contains(Player, server.Verifier.Ended);
+    }
+
+    [Fact]
+    public async Task An_accept_that_arrives_after_the_connection_closed_ends_its_session()
+    {
+        await using var server = await TestServer.StartAsync(new FakeIdentityVerifier { AcceptAfter = TimeSpan.FromMilliseconds(500) });
+        var client = await RawRankedClient.ConnectAsync(server.Port);
+        await client.SendAsync(Hello(Player, FakeIdentityVerifier.TicketFor(Player)));
+        await client.DisposeAsync();
+
+        await WaitForEndedAsync(server, Player);
+        Assert.Contains(Player, server.Verifier.Ended);
+    }
+
+    [Fact]
+    public async Task A_verification_that_times_out_ends_the_session_it_returns_late()
+    {
+        await using var server = await TestServer.StartAsync(new FakeIdentityVerifier { AcceptAfter = TimeSpan.FromMilliseconds(600) }, o => o.VerifyTimeoutMs = 200);
+        await using var client = await RawRankedClient.ConnectAsync(server.Port);
+        await client.SendAsync(Hello(Player, FakeIdentityVerifier.TicketFor(Player)));
+
+        Assert.Equal(RankedErrorCodes.AuthFailed, (await client.ReceiveAsync<ServerErrorMessage>(Timeout)).Code);
+        await WaitForEndedAsync(server, Player);
+        Assert.Contains(Player, server.Verifier.Ended);
+    }
+
+    [Fact]
+    public async Task A_signed_in_connection_ends_its_session_once_when_it_closes()
+    {
+        await using var server = await TestServer.StartAsync();
+        var client = await RawRankedClient.ConnectAsync(server.Port);
+        await client.SignInAsync(Player);
+        await client.DisposeAsync();
+
+        await WaitForEndedAsync(server, Player);
+        await Task.Delay(200);
+        Assert.Equal(1, server.Verifier.Ended.Count(id => id == Player));
+    }
+
+    [Fact]
+    public async Task A_withdrawal_before_the_accept_is_applied_fails_the_sign_in_with_authFailed()
+    {
+        await using var server = await TestServer.StartAsync(new FakeIdentityVerifier { AcceptAfter = TimeSpan.FromMilliseconds(500) });
+        await using var client = await RawRankedClient.ConnectAsync(server.Port);
+        await client.SendAsync(Hello(Player, FakeIdentityVerifier.TicketFor(Player)));
+        var waiting = Stopwatch.StartNew();
+        while (server.Verifier.Calls < 1 && waiting.Elapsed < Timeout)
+        {
+            await Task.Delay(5);
+        }
+
+        Assert.Equal(1, server.Verifier.Calls);
+        server.Verifier.Withdraw(Player, "AuthTicketCanceled");
+
+        // The first message is the error: a welcome would mean the connection reached Ready.
+        Assert.Equal(RankedErrorCodes.AuthFailed, (await client.ReceiveAsync<ServerErrorMessage>(Timeout)).Code);
+        await WaitForEndedAsync(server, Player);
+        await Task.Delay(200);
+        Assert.Equal(1, server.Verifier.Ended.Count(id => id == Player));
+    }
+
+    private static async Task WaitForEndedAsync(TestServer server, ulong steamId)
+    {
+        var watch = Stopwatch.StartNew();
+        while (!server.Verifier.Ended.Contains(steamId) && watch.Elapsed < TimeSpan.FromSeconds(3))
+        {
+            await Task.Delay(10);
+        }
     }
 
     private static HelloMessage Hello(ulong steamId, byte[] ticket) => new()

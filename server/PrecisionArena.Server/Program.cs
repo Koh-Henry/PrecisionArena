@@ -2,6 +2,7 @@ using System;
 using System.Security.Cryptography.X509Certificates;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Logging;
 using PrecisionArena.Server;
 
 // Options come from the "Ranked" section of appsettings.json, overridden by environment variables (Ranked__Port).
@@ -22,7 +23,26 @@ if (string.IsNullOrWhiteSpace(options.CertificatePath))
 using X509Certificate2 certificate = X509CertificateLoader.LoadPkcs12FromFile(
     options.CertificatePath, options.CertificatePassword, X509KeyStorageFlags.Exportable);
 
-// Until Steam login exists the server fails closed: it signs nobody in.
-WebApplication app = RankedServerHost.Build(options, certificate, new UnavailableIdentityVerifier(), new InMemoryRoundStore());
-await app.RunAsync();
+// Ranked sign-in is Steam's: the game server logs on anonymously and checks every ticket. Without Steam the server won't start.
+string version = (typeof(RankedServerOptions).Assembly.GetName().Version ?? new Version(1, 0, 0, 0)).ToString(4);
+if (!SteamworksGameServerApi.TryStart(SteamIdentityVerifier.SpacewarAppId, (ushort)options.Port, version, out SteamworksGameServerApi? steam, out string steamError))
+{
+    Console.Error.WriteLine($"Steam could not start: {steamError}");
+    return 1;
+}
+
+using ILoggerFactory loggerFactory = LoggerFactory.Create(b => b.AddConsole());
+var verifier = new SteamIdentityVerifier(steam!, SteamIdentityVerifier.SpacewarAppId, loggerFactory.CreateLogger<SteamIdentityVerifier>());
+verifier.Start();
+try
+{
+    WebApplication app = RankedServerHost.Build(options, certificate, verifier, new InMemoryRoundStore());
+    await app.RunAsync();
+}
+finally
+{
+    verifier.Dispose();
+    steam!.Dispose();
+}
+
 return 0;

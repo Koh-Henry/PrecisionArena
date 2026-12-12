@@ -209,6 +209,10 @@ The 256-bit secret the server draws for each ranked round. Target positions and 
 The result the server computes from its own judged shots and stores for a ranked round. Nothing the game claims becomes part of it.
 _Avoid_: Verified result (as a synonym)
 
+**Block list**:
+The Steam IDs the ranked server refuses to sign in. The server checks it after Steam accepts a ticket, and a listed player gets `blocked`. Until plan 3 backs it with the database, the list is empty.
+_Avoid_: Ban list
+
 ### Replay and verification
 
 **Replay**:

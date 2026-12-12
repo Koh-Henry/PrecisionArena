@@ -98,7 +98,15 @@ public sealed class RankedConnection : IDisposable
         string ticket;
         try
         {
-            ticket = Convert.ToHexStringLower(identity.GetTicket());
+            ticket = Convert.ToHexStringLower(await identity.GetTicketAsync(cancellationToken).ConfigureAwait(false));
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            // The ticket request may still be pending with Steam, so cancel it as sign-in ends.
+            Close("sign-in cancelled");
+            identity.CancelTicket();
+            _transport.Dispose();
+            throw;
         }
         catch (Exception e)
         {
@@ -119,6 +127,10 @@ public sealed class RankedConnection : IDisposable
             try
             {
                 await _transport.ConnectAsync(endpoint, linked.Token).ConfigureAwait(false);
+            }
+            catch (RankedPinMismatchException)
+            {
+                throw new RankedSignInException(RankedSignInException.PinMismatch, "the server's key does not match the pin");
             }
             catch (Exception e) when (e is not OperationCanceledException)
             {
@@ -204,7 +216,8 @@ public sealed class RankedConnection : IDisposable
             case WelcomeMessage welcome when SetReady(welcome):
                 _welcome?.TrySetResult(welcome);
                 return;
-            case ServerErrorMessage error when State == RankedConnectionState.SigningIn:
+            // The server may refuse right after the upgrade, before ConnectAsync has returned and the state moved on.
+            case ServerErrorMessage error when State is RankedConnectionState.Connecting or RankedConnectionState.SigningIn:
                 _welcome?.TrySetException(new RankedSignInException(error.Code, error.Message));
                 return;
         }

@@ -1,4 +1,5 @@
 using System.Threading;
+using System.Threading.Tasks;
 using PrecisionArena.ClientCore;
 
 namespace PrecisionArena.Ranked.TestSupport;
@@ -12,7 +13,7 @@ public sealed class FakeSteamIdentity(ulong steamId) : ISteamIdentity
 
     public int CancelCalls => Volatile.Read(ref _cancelCalls);
 
-    public byte[] GetTicket() => FakeIdentityVerifier.TicketFor(steamId);
+    public Task<byte[]> GetTicketAsync(CancellationToken cancellationToken) => Task.FromResult(FakeIdentityVerifier.TicketFor(steamId));
 
     public void CancelTicket() => Interlocked.Increment(ref _cancelCalls);
 }

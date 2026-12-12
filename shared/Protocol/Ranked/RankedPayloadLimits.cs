@@ -6,6 +6,9 @@ namespace PrecisionArena.Protocol;
 /// </summary>
 public static class RankedPayloadLimits
 {
+    /// <summary>The largest round-trip time, in milliseconds, a <c>ping</c> reports.</summary>
+    public const int MaxRttMs = 60_000;
+
     private const string NullPayload = "null payload";
     private const long StateMinX = PayloadLimits.MinX * 256L;
     private const long StateMaxXExclusive = PayloadLimits.MaxXExclusive * 256L;
@@ -66,7 +69,7 @@ public static class RankedPayloadLimits
             ?? OptionalText("Reason", m.Reason, PayloadLimits.MaxStringLength),
         RoundEndedMessage m => ValidateRoundEnded(m),
         PingMessage m => Count("PingId", m.PingId)
-            ?? Range("RttMs", m.RttMs, 0, 60000),
+            ?? Range("RttMs", m.RttMs, 0, MaxRttMs),
         ChannelOfferMessage m => Range("Port", m.Port, 1, 65535)
             ?? ValidateToken(m.Token),
         ServerErrorMessage m => (RankedErrorCodes.IsKnown(m.Code) ? null : "Code unknown")

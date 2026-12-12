@@ -12,6 +12,7 @@ using System.Threading.Tasks;
 using Microsoft.Extensions.Logging.Abstractions;
 using Org.BouncyCastle.Tls;
 using PrecisionArena.ClientCore;
+using PrecisionArena.RankedBot;
 using PrecisionArena.ClientCore.Channel;
 using PrecisionArena.Ranked.TestSupport;
 using PrecisionArena.Server;
@@ -29,6 +30,7 @@ public sealed class ChannelListenerTests : IDisposable
     private readonly StopwatchClock _clock = new();
     private readonly List<ChannelLink> _links = [];
     private readonly ChannelListener _listener;
+    private readonly List<ChannelListener> _extraListeners = [];
 
     public ChannelListenerTests()
     {
@@ -45,6 +47,11 @@ public sealed class ChannelListenerTests : IDisposable
         foreach (var link in _links)
         {
             link.Dispose();
+        }
+
+        foreach (var extra in _extraListeners)
+        {
+            extra.Dispose();
         }
 
         _listener.Dispose();
@@ -268,6 +275,116 @@ public sealed class ChannelListenerTests : IDisposable
 
         await _sink.WaitForAsync(() => _listener.SessionCount == 0, Patience);
         Assert.Empty(_sink.Established);
+    }
+
+    private ChannelListener StartListener(ChannelListenerOptions options, RecordingChannelSink sink)
+    {
+        var listener = new ChannelListener(options, ChannelCredentials.FromCertificate(_certificate), sink, NullLogger.Instance);
+        _extraListeners.Add(listener);
+        listener.Start();
+        return listener;
+    }
+
+    [Fact]
+    public async Task Oversized_datagrams_get_no_reply_and_no_state()
+    {
+        // A real ClientHello padded past the DTLS payload limit: the verifier would answer it if the length check let it by.
+        var hello = await CaptureClientHelloAsync();
+        var oversized = new byte[2000];
+        hello.CopyTo(oversized, 0);
+        using var raw = new Socket(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp);
+        raw.Bind(new IPEndPoint(IPAddress.Loopback, 0));
+
+        raw.SendTo(oversized, new IPEndPoint(IPAddress.Loopback, _listener.Port));
+
+        Assert.False(raw.Poll(TimeSpan.FromMilliseconds(300), SelectMode.SelectRead), "The oversized datagram got a reply.");
+        Assert.Equal(0, _listener.SessionCount);
+        Assert.Empty(_sink.Established);
+    }
+
+    [Fact]
+    public async Task Hello_spam_from_many_ports_of_one_address_is_bounded()
+    {
+        const int Senders = 50;
+        const int Limit = 10;
+        var hello = await CaptureClientHelloAsync();
+        var sockets = new List<Socket>();
+        try
+        {
+            for (var i = 0; i < Senders; i++)
+            {
+                var socket = new Socket(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp);
+                socket.Bind(new IPEndPoint(IPAddress.Loopback, 0));
+                sockets.Add(socket);
+            }
+
+            // Sockets are bound first so the hellos go out back to back, well inside 200 ms. The limiter's window opens at
+            // an address's first datagram, and this listener has seen none from 127.0.0.1 before, so all 50 land in one
+            // window and exactly 10 are answered. Were a boundary to fall between them (a window opened earlier), up to
+            // 2 x 10 would pass; the bound below would then be wrong, so this test must not send anything earlier.
+            var target = new IPEndPoint(IPAddress.Loopback, _listener.Port);
+            var burst = Stopwatch.StartNew();
+            foreach (var socket in sockets)
+            {
+                socket.SendTo(hello, target);
+            }
+
+            Assert.True(burst.Elapsed < TimeSpan.FromMilliseconds(200), $"Sending took {burst.Elapsed}.");
+
+            // Replies are read until 500 ms pass with none, bounded by the patience.
+            var replies = 0;
+            var buffer = new byte[2048];
+            var overall = Stopwatch.StartNew();
+            var quiet = Stopwatch.StartNew();
+            while (quiet.Elapsed < TimeSpan.FromMilliseconds(500) && overall.Elapsed < Patience)
+            {
+                foreach (var socket in sockets)
+                {
+                    if (socket.Available > 0)
+                    {
+                        var length = socket.Receive(buffer);
+                        Assert.True(length > 13 && buffer[13] == HandshakeType.hello_verify_request, "A reply was not a HelloVerifyRequest.");
+                        replies++;
+                        quiet.Restart();
+                    }
+                }
+
+                Thread.Sleep(5);
+            }
+
+            Assert.InRange(replies, 1, Limit);
+            Assert.Equal(0, _listener.SessionCount);
+        }
+        finally
+        {
+            foreach (var socket in sockets)
+            {
+                socket.Dispose();
+            }
+        }
+    }
+
+    [Fact]
+    public async Task The_session_total_is_capped()
+    {
+        var sink = new RecordingChannelSink();
+        var listener = StartListener(
+            new ChannelListenerOptions(IPAddress.Loopback, 0, MaxSessions: 3, MaxSessionsPerAddress: 10, MaxUnverifiedPerAddressPerSecond: 100),
+            sink);
+        for (var i = 0; i < 3; i++)
+        {
+            using var cancellation = new CancellationTokenSource(Patience);
+            _links.Add(await ChannelLink.ConnectAsync("127.0.0.1", listener.Port, Pin, _clock, cancellation.Token));
+        }
+
+        await sink.WaitForAsync(() => sink.Established.Count == 3, Patience);
+
+        using var fourth = new CancellationTokenSource(TimeSpan.FromSeconds(1));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(
+            () => ChannelLink.ConnectAsync("127.0.0.1", listener.Port, Pin, _clock, fourth.Token));
+
+        Assert.Equal(3, listener.SessionCount);
+        Assert.Equal(3, sink.Established.Count);
     }
 
     /// <summary>A game socket on a port the test picks (0 for any), connected to the listener.</summary>

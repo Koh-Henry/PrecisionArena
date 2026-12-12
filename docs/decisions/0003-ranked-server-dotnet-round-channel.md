@@ -26,12 +26,19 @@
   - If the channel can't be bound, rounds fall back to WSS. A pin mismatch never falls back.
 - **Messages:** JSON, as before, with an engine-free round core.
 - **Storage and Steam:** SQLite in plan 3 and Steamworks.NET in plan 2, as the foundation spec says.
+  - The package pinned is `Steamworks.NET.AnyCPU` `[2026.165.3]` (Steamworks SDK 1.65), a contributor's fork: upstream publishes no NuGet package. The owner accepted it on 2026-12-11.
+  - Its bundled Valve natives are excluded (`ExcludeAssets="native"`). `steam_api64.dll` and `libsteam_api.so` come from the SDK's `<redistributable_bin>`, and Linux's `steamclient.so` from SteamCMD app 1007 into `~/.steam/sdk64`.
+  - Hashes and versions are in `docs/toolchain-manifest.md`; the checks that settled this are in `research/steam_check.md`.
 - Approach B is not needed.
 
 ## Consequences
 - **WSS result:** B and C fail the gate over WSS (table above).
 - **Channel result:** all three profiles pass. B loses 0.049 s per round and C 0.266 s, with 100% of shots accepted. All 600 DTLS handshakes completed.
 - **Firewall:** the server's UDP port (default 7443) opens as well as the WSS port.
+- **Steam, ports and outbound access:** the Steam game server opens no inbound port of its own, only an ephemeral UDP socket and a loopback TCP listener. It needs outbound TCP 443 to Valve and Steam's web endpoints, and optionally 27018 (Valve pings) and 80 (an IPv6 check and an HTTP fetch). This wasn't tested with a deny-all inbound rule.
+- **Steam, withdrawal:** Steam reports a cancelled ticket in about 1.2 s and a normal exit of the game in 3.3 to 3.6 s, though one normal exit in six wasn't reported within 10 min. It never reports a killed game, whose tickets stayed valid for at least 12 minutes. The server's own close handling ends such a session.
+- **Stopping the server:** it can take up to 85 s, a 70 s drain plus 15 s. A service manager's or container's stop timeout must be longer than that, or the process is killed mid-drain.
+- **Steam can't be reached:** nobody new signs in (`authFailed`), and players already signed in carry on. The server keeps retrying.
 - **The game:** BouncyCastle's DLL joins the game's export and inventory from plan 4. NativeAOT compatibility needs checking if the game ever moves to it.
 - **Rounds over WSS still count for the board.** Each round's record names its transport, `channel` or `wss`. The owner can reverse this.
 - **Protocol:** the version goes from 1 to 2, because a game must understand `channelOffer`.

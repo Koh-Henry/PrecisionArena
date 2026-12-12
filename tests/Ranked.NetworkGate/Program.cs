@@ -11,6 +11,9 @@ using PrecisionArena.Ranked.TestSupport;
 
 namespace PrecisionArena.Ranked.NetworkGate;
 
+// Inside the namespace: PrecisionArena.RankedBot (the namespace) would otherwise hide the RankedBot class from a file-level using.
+using PrecisionArena.RankedBot;
+
 /// <summary>
 /// Plays full ranked rounds with bots against an in-process server and scores them against one network profile. The
 /// shell script shapes the loopback interface with netem first; <c>--netem</c> prints the profile's arguments for it.
@@ -84,7 +87,15 @@ public static class Program
 
     private static async Task<GateReport> RunAsync(Arguments arguments)
     {
-        await using TestServer server = await TestServer.StartAsync();
+        // Every bot connects from loopback, and a finished bot's connection can still be closing as the next one connects,
+        // so the per-address cap is lifted to the total; every other limit stays on.
+        await using TestServer server = await TestServer.StartAsync(configure: o =>
+            {
+                o.MaxConnectionsPerAddress = o.MaxConnections;
+
+                // Every bot is on 127.0.0.1, so their channel handshakes would otherwise share the default of 10 unverified datagrams a second.
+                o.ChannelMaxUnverifiedPerAddressPerSecond = o.MaxConnections * 10;
+            });
         using var limiter = new SemaphoreSlim(arguments.Parallel);
         Task<(BotRoundReport? Report, string? Failure)>[] bots = Enumerable.Range(0, arguments.Rounds).Select(async i =>
         {
@@ -94,7 +105,7 @@ public static class Program
                 // A hung round is cut off, and any failure counts against the profile instead of ending the whole run.
                 using var timeout = new CancellationTokenSource(RoundTimeout);
                 var options = new BotOptions(Seed: 1000 + i, UseChannel: arguments.Transport == RankedTransports.Channel);
-                BotRoundReport report = await new RankedBot(server.Endpoint, 76561198100000000UL + (ulong)i, options).PlayRoundAsync(timeout.Token);
+                BotRoundReport report = await new RankedBot(server.Endpoint, new FakeSteamIdentity(76561198100000000UL + (ulong)i), options).PlayRoundAsync(timeout.Token);
                 return (report, (string?)null);
             }
             catch (Exception ex)

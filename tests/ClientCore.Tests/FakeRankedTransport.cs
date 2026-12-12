@@ -19,12 +19,18 @@ internal sealed class FakeRankedTransport : IRankedTransport
 
     public Exception? ConnectFailure { get; set; }
 
+    /// <summary>Runs inside <see cref="ConnectAsync"/>, before it returns; for what a server sends right after the upgrade.</summary>
+    public Action? OnConnect { get; set; }
+
     public bool Disposed { get; private set; }
 
     public IReadOnlyCollection<RankedClientMessage> Sent => _sent.ToArray();
 
-    public Task ConnectAsync(RankedServerEndpoint endpoint, CancellationToken cancellationToken) =>
-        ConnectFailure is { } failure ? Task.FromException(failure) : Task.CompletedTask;
+    public Task ConnectAsync(RankedServerEndpoint endpoint, CancellationToken cancellationToken)
+    {
+        OnConnect?.Invoke();
+        return ConnectFailure is { } failure ? Task.FromException(failure) : Task.CompletedTask;
+    }
 
     public Task SendAsync(RankedClientMessage message, CancellationToken cancellationToken)
     {

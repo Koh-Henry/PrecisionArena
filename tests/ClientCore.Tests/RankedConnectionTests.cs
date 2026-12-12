@@ -14,7 +14,7 @@ public class RankedConnectionTests
 
         public ulong SteamId => steamId;
 
-        public byte[] GetTicket() => ticket;
+        public Task<byte[]> GetTicketAsync(CancellationToken cancellationToken) => Task.FromResult(ticket);
 
         public void CancelTicket() => Cancels++;
     }
@@ -45,7 +45,18 @@ public class RankedConnectionTests
 
         public ulong SteamId => 76561198000000001;
 
-        public byte[] GetTicket() => throw new InvalidOperationException("steam unavailable");
+        public Task<byte[]> GetTicketAsync(CancellationToken cancellationToken) => Task.FromException<byte[]>(new InvalidOperationException("steam unavailable"));
+
+        public void CancelTicket() => Cancels++;
+    }
+
+    private sealed class PendingTicketIdentity(Task<byte[]> ticket) : ISteamIdentity
+    {
+        public int Cancels { get; private set; }
+
+        public ulong SteamId => 76561198000000001;
+
+        public Task<byte[]> GetTicketAsync(CancellationToken cancellationToken) => ticket.WaitAsync(cancellationToken);
 
         public void CancelTicket() => Cancels++;
     }
@@ -91,6 +102,17 @@ public class RankedConnectionTests
         Assert.Equal(1, identity.Cancels);
         transport.Close("server closed");
         Assert.Equal(1, identity.Cancels);
+    }
+
+    [Fact]
+    public async Task SignIn_with_a_wrong_pin_fails_with_pinMismatch()
+    {
+        var (transport, connection) = Fakes.Connection();
+        transport.ConnectFailure = new RankedPinMismatchException();
+        var failure = await Assert.ThrowsAsync<RankedSignInException>(() => connection.SignInAsync(Fakes.Endpoint, Identity(), "b1", "none", default));
+        Assert.Equal(RankedSignInException.PinMismatch, failure.Code);
+        Assert.Equal("the server's key does not match the pin", failure.Message);
+        Assert.Equal(RankedConnectionState.Closed, connection.State);
     }
 
     [Fact]
@@ -148,6 +170,37 @@ public class RankedConnectionTests
     }
 
     [Fact]
+    public async Task SignIn_waits_for_the_ticket_before_connecting()
+    {
+        var (transport, connection) = Fakes.Connection();
+        var ticket = new TaskCompletionSource<byte[]>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var signIn = connection.SignInAsync(Fakes.Endpoint, new PendingTicketIdentity(ticket.Task), "b1", "none", default);
+        Assert.Empty(transport.Sent);
+
+        ticket.SetResult(new byte[] { 0x0a, 0x0b });
+        var hello = Assert.IsType<HelloMessage>(await transport.NextSentAsync());
+        Assert.Equal("0a0b", hello.Ticket);
+        transport.Deliver(Fakes.Welcome);
+        Assert.Same(Fakes.Welcome, await signIn);
+    }
+
+    [Fact]
+    public async Task SignIn_cancelled_while_waiting_for_the_ticket_never_connects()
+    {
+        var (transport, connection) = Fakes.Connection();
+        var ticket = new TaskCompletionSource<byte[]>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var identity = new PendingTicketIdentity(ticket.Task);
+        using var cts = new CancellationTokenSource();
+        var signIn = connection.SignInAsync(Fakes.Endpoint, identity, "b1", "none", cts.Token);
+        cts.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => signIn);
+        Assert.Empty(transport.Sent);
+        Assert.True(transport.Disposed);
+        Assert.Equal(RankedConnectionState.Closed, connection.State);
+        Assert.Equal(1, identity.Cancels);
+    }
+
+    [Fact]
     public async Task Pings_are_answered_on_the_network_task_without_a_pump()
     {
         var (transport, connection, _) = await ReadyAsync();
@@ -199,5 +252,22 @@ public class RankedConnectionTests
         connection.Dispose();
         Assert.Equal(1, identity.Cancels);
         Assert.True(transport.Disposed);
+    }
+
+    [Theory]
+    [InlineData(RankedErrorCodes.Busy)]
+    [InlineData(RankedErrorCodes.ServerShutdown)]
+    public async Task An_error_that_arrives_before_connect_returns_fails_the_sign_in_with_its_code(string code)
+    {
+        var (transport, connection) = Fakes.Connection();
+        transport.OnConnect = () =>
+        {
+            transport.Deliver(new ServerErrorMessage { Code = code, Message = "refused" });
+            transport.Close("server closed");
+        };
+
+        var failure = await Assert.ThrowsAsync<RankedSignInException>(() => connection.SignInAsync(Fakes.Endpoint, Identity(), "b1", "none", default));
+
+        Assert.Equal(code, failure.Code);
     }
 }

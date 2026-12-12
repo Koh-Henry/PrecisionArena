@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <RootNamespace>PrecisionArena.ClientCore.Steam</RootNamespace>
+    <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
+  </PropertyGroup>
+  <!-- The only shared project that references Steam, so engine-free shared code never does. The game takes it in plan 4. -->
+  <ItemGroup>
+    <ProjectReference Include="../ClientCore/PrecisionArena.ClientCore.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- A contributor's fork (accepted by the owner 2026-12-11); its bundled natives never ship: see tools/steamworks. -->
+    <PackageReference Include="Steamworks.NET.AnyCPU" Version="[2026.165.3]" ExcludeAssets="native" />
+  </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="PrecisionArena.ClientCore.Steam.Tests" />
+  </ItemGroup>
+</Project>

@@ -34,7 +34,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          for p in tests/Simulation.Tests tests/Protocol.Tests tests/ClientCore.Tests tests/Ranked.Tests tests/Server.Tests tests/Ranked.IntegrationTests; do
+          for p in tests/Simulation.Tests tests/Protocol.Tests tests/ClientCore.Tests tests/ClientCore.Steam.Tests tests/Ranked.Tests tests/Server.Tests tests/Ranked.IntegrationTests; do
             dotnet restore "$p" --locked-mode
             dotnet test "$p" --no-restore --logger "trx" --results-directory artifacts/logs
           done

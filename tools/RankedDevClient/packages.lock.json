@@ -1,0 +1,60 @@
+{
+  "version": 1,
+  "dependencies": {
+    "net10.0": {
+      "BouncyCastle.Cryptography": {
+        "type": "Transitive",
+        "resolved": "2.7.0",
+        "contentHash": "U+12df8UEWHgBi04YVf/Lgi2dy3SItlIYvHjjEVa/BngCQIzDCDRBk50DDByCfDvSbe5pRNFr3b7UrVK2kMcLw=="
+      },
+      "Steamworks.NET.AnyCPU": {
+        "type": "Transitive",
+        "resolved": "2026.165.3",
+        "contentHash": "d5FVt7mSCRmLHIy9ROW3XJGPy0dn5zUYeIek1Aal6O0eBOD11GOTrD+CF1sOfVYDttcGV7nVuYvDX80amWdV5w=="
+      },
+      "precisionarena.clientcore": {
+        "type": "Project",
+        "dependencies": {
+          "PrecisionArena.Protocol": "[1.0.0, )",
+          "PrecisionArena.Simulation": "[1.0.0, )"
+        }
+      },
+      "precisionarena.clientcore.channel": {
+        "type": "Project",
+        "dependencies": {
+          "BouncyCastle.Cryptography": "[2.7.0, 2.7.0]",
+          "PrecisionArena.ClientCore": "[1.0.0, )",
+          "PrecisionArena.Protocol": "[1.0.0, )"
+        }
+      },
+      "precisionarena.clientcore.steam": {
+        "type": "Project",
+        "dependencies": {
+          "PrecisionArena.ClientCore": "[1.0.0, )",
+          "Steamworks.NET.AnyCPU": "[2026.165.3, 2026.165.3]"
+        }
+      },
+      "precisionarena.protocol": {
+        "type": "Project"
+      },
+      "precisionarena.ranked": {
+        "type": "Project",
+        "dependencies": {
+          "PrecisionArena.Simulation": "[1.0.0, )"
+        }
+      },
+      "precisionarena.rankedbot": {
+        "type": "Project",
+        "dependencies": {
+          "PrecisionArena.ClientCore": "[1.0.0, )",
+          "PrecisionArena.ClientCore.Channel": "[1.0.0, )",
+          "PrecisionArena.Protocol": "[1.0.0, )",
+          "PrecisionArena.Ranked": "[1.0.0, )"
+        }
+      },
+      "precisionarena.simulation": {
+        "type": "Project"
+      }
+    }
+  }
+}

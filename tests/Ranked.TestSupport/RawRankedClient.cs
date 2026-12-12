@@ -1,5 +1,8 @@
 using System;
 using System.Buffers;
+using System.Net;
+using System.Net.Http;
+using System.Net.Sockets;
 using System.Net.WebSockets;
 using System.Text;
 using System.Threading;
@@ -44,15 +47,45 @@ public sealed class RawRankedClient : IAsyncDisposable
     /// <summary>The server-clock time at which the message last returned by <see cref="ReceiveAsync{T}"/> arrived.</summary>
     public long LastReceiptUs { get; private set; }
 
-    public static async Task<RawRankedClient> ConnectAsync(int port)
+    /// <summary>
+    /// Connects to the server on loopback. With <paramref name="sourceAddress"/> (any 127.x.x.x) the connection comes
+    /// from that address, so the server sees a different client address.
+    /// </summary>
+    public static async Task<RawRankedClient> ConnectAsync(int port, IPAddress? sourceAddress = null)
     {
         var socket = new ClientWebSocket();
-        socket.Options.RemoteCertificateValidationCallback = (_, _, _, _) => true;
         socket.Options.KeepAliveInterval = TimeSpan.Zero;
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        var uri = new Uri($"wss://127.0.0.1:{port}{RankedProtocol.Path}");
         try
         {
-            await socket.ConnectAsync(new Uri($"wss://127.0.0.1:{port}{RankedProtocol.Path}"), timeout.Token);
+            if (sourceAddress is null)
+            {
+                socket.Options.RemoteCertificateValidationCallback = (_, _, _, _) => true;
+                await socket.ConnectAsync(uri, timeout.Token);
+            }
+            else
+            {
+                using var handler = new SocketsHttpHandler();
+                handler.SslOptions.RemoteCertificateValidationCallback = (_, _, _, _) => true;
+                handler.ConnectCallback = async (context, cancellationToken) =>
+                {
+                    var tcp = new Socket(SocketType.Stream, ProtocolType.Tcp) { NoDelay = true };
+                    try
+                    {
+                        tcp.Bind(new IPEndPoint(sourceAddress, 0));
+                        await tcp.ConnectAsync(context.DnsEndPoint, cancellationToken);
+                        return new NetworkStream(tcp, ownsSocket: true);
+                    }
+                    catch
+                    {
+                        tcp.Dispose();
+                        throw;
+                    }
+                };
+                using var invoker = new HttpMessageInvoker(handler, disposeHandler: false);
+                await socket.ConnectAsync(uri, invoker, timeout.Token);
+            }
         }
         catch
         {

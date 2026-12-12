@@ -58,6 +58,11 @@
           "Microsoft.TestPlatform.ObjectModel": "18.12.0"
         }
       },
+      "Steamworks.NET.AnyCPU": {
+        "type": "Transitive",
+        "resolved": "2026.165.3",
+        "contentHash": "d5FVt7mSCRmLHIy9ROW3XJGPy0dn5zUYeIek1Aal6O0eBOD11GOTrD+CF1sOfVYDttcGV7nVuYvDX80amWdV5w=="
+      },
       "xunit.abstractions": {
         "type": "Transitive",
         "resolved": "2.0.3",
@@ -112,7 +117,8 @@
         "dependencies": {
           "BouncyCastle.Cryptography": "[2.7.0, 2.7.0]",
           "PrecisionArena.Protocol": "[1.0.0, )",
-          "PrecisionArena.Ranked": "[1.0.0, )"
+          "PrecisionArena.Ranked": "[1.0.0, )",
+          "Steamworks.NET.AnyCPU": "[2026.165.3, 2026.165.3]"
         }
       },
       "precisionarena.simulation": {

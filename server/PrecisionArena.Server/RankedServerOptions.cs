@@ -12,6 +12,12 @@ public sealed class RankedServerOptions
     public int PongTimeoutMs { get; set; } = 3000;
     public int OutboxCapacity { get; set; } = 256;
 
+    /// <summary>The most connections open at once, counting those still signing in; one more is refused with busy.</summary>
+    public int MaxConnections { get; set; } = 64;
+
+    /// <summary>The most connections open at once from one IP address, counting those still signing in.</summary>
+    public int MaxConnectionsPerAddress { get; set; } = 4;
+
     /// <summary>When false there's no UDP round channel and no <c>channelOffer</c>: everything uses WSS.</summary>
     public bool ChannelEnabled { get; set; } = true;
 
@@ -29,4 +35,25 @@ public sealed class RankedServerOptions
 
     /// <summary>How long the server waits for the answer to a ping frame before it closes the connection.</summary>
     public int KeepAliveTimeoutMs { get; set; } = 15000;
+
+    /// <summary>The most rounds running at once, across all connections; a start over it is answered with busy.</summary>
+    public int MaxRounds { get; set; } = 32;
+
+    /// <summary>The most messages one connection may send within a second, on either path; more closes it with rateLimited.</summary>
+    public int MaxMessagesPerSecond { get; set; } = 40;
+
+    /// <summary>The most shots one connection may send within a second; more closes it with rateLimited.</summary>
+    public int MaxShotsPerSecond { get; set; } = 20;
+
+    /// <summary>The most shots in one round; one more closes the connection with rateLimited.</summary>
+    public int MaxShotsPerRound { get; set; } = 1500;
+
+    /// <summary>How long a stopping server lets the rounds already running play on before it aborts them; 0 aborts them at once.</summary>
+    public int ShutdownDrainMs { get; set; } = 70000;
+
+    /// <summary>How often the server logs one line of counts.</summary>
+    public int StatsIntervalMs { get; set; } = 60000;
+
+    /// <summary>The most datagrams per second one address may send the round channel before they have passed the DTLS cookie exchange; more are dropped unanswered.</summary>
+    public int ChannelMaxUnverifiedPerAddressPerSecond { get; set; } = 10;
 }

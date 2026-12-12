@@ -4,6 +4,7 @@ using System.IO;
 using System.Linq;
 using System.Text;
 using PrecisionArena.ClientCore;
+using PrecisionArena.RankedBot;
 using PrecisionArena.Protocol;
 using PrecisionArena.Ranked.TestSupport;
 using Xunit;
