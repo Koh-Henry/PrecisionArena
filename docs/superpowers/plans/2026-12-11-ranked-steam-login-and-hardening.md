@@ -320,7 +320,7 @@ git commit -m "feat: add the steam identity verifier behind a game-server seam"
 public sealed class SteamworksGameServerApi : ISteamGameServerApi, IDisposable
 {
     /// <summary>
-    /// Sets SteamAppId and SteamGameId for this process, starts the game server in authentication mode with the query port
+    /// Sets SteamAppId for this process (on Linux through libc's setenv, as the native libraries read it; SteamGameId was dropped in Task 4), starts the game server in authentication mode with the query port
     /// shared with the game socket, logs on anonymously and never advertises. False with a reason when Steam's library
     /// can't start (a missing native file included); it never throws for that.
     /// </summary>
