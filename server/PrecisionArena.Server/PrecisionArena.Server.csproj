@@ -15,5 +15,8 @@
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="BouncyCastle.Cryptography" Version="[2.7.0]" />
+    <!-- A contributor's fork (accepted by the owner 2026-12-11); its bundled natives never ship: see tools/steamworks. -->
+    <PackageReference Include="Steamworks.NET.AnyCPU" Version="[2026.165.3]" ExcludeAssets="native" />
   </ItemGroup>
+  <Import Project="../../tools/steamworks/Steamworks.Natives.targets" />
 </Project>

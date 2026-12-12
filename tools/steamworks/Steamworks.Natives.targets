@@ -1,0 +1,13 @@
+<Project>
+  <!--
+    Copies Valve's Steamworks natives next to the server. The Steamworks.NET.AnyCPU package bundles its own copies, which are
+    excluded (ExcludeAssets="native") so the files we ship come from the SDK download PRECISION_ARENA_STEAMWORKS points at
+    (its redistributable_bin folder). Unset, or a file missing, and this does nothing: CI and WSL build and test without natives.
+  -->
+  <ItemGroup Condition="'$(PRECISION_ARENA_STEAMWORKS)' != ''">
+    <Content Include="$(PRECISION_ARENA_STEAMWORKS)/win64/steam_api64.dll" Condition="Exists('$(PRECISION_ARENA_STEAMWORKS)/win64/steam_api64.dll')"
+             Link="steam_api64.dll" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <Content Include="$(PRECISION_ARENA_STEAMWORKS)/linux64/libsteam_api.so" Condition="Exists('$(PRECISION_ARENA_STEAMWORKS)/linux64/libsteam_api.so')"
+             Link="libsteam_api.so" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

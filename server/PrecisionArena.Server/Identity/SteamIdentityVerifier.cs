@@ -240,6 +240,7 @@ public sealed class SteamIdentityVerifier : IIdentityVerifier, IDisposable
 
     private void OnLogOnChanged(bool loggedOn)
     {
+        _logger.LogInformation("Steam game server logged {State}", loggedOn ? "on" : "off");
         if (loggedOn)
         {
             return;
