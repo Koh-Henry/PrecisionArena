@@ -367,7 +367,7 @@ client 04:42:36.475Z command: exit      <- after that callback, so the client's 
 ```
 
 - **`InvalidTicket`, not `DuplicateRequest`.** Steam judged the corrupted ticket before it looked for the open session, so a bogus hello like this one can't end a signed-in player's Steam session. The verifier's first `BeginAuthSession` answers `InvalidTicket`, so it never takes the supersede path and returns `Rejected`. Session 1 carried on, with no callback. Only this one corruption was tried: a single byte 16 from the end.
-- **A ticket whose session was ended can't open another.** `BeginAuthSession` accepts it, then `ValidateAuthTicketResponse_t` answers `AuthTicketCanceled` about 1.2 s later. Item 8's long-lived tickets were never validated. This was seen once.
+- **A ticket whose session was ended can't open another.** `BeginAuthSession` accepts it, then `ValidateAuthTicketResponse_t` answers `AuthTicketCanceled` about 1.2 s later. Item 8's long-lived ticket that validated OK was different: it hadn't been used before it was submitted. This was seen once.
 - **Not tested: a genuine ticket from another account naming the signed-in Steam ID.** That needs a second account. Whether Steam checks the ID mismatch or the open session first decides whether such a hello reaches the supersede path. If it does, it ends the signed-in player's Steam session while their connection plays on.
 
 ## 7. Ports and outbound access
