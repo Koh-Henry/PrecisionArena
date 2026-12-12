@@ -47,4 +47,7 @@ public sealed class RankedServerOptions
 
     /// <summary>The most shots in one round; one more closes the connection with rateLimited.</summary>
     public int MaxShotsPerRound { get; set; } = 1500;
+
+    /// <summary>How long a stopping server lets the rounds already running play on before it aborts them; 0 aborts them at once.</summary>
+    public int ShutdownDrainMs { get; set; } = 70000;
 }

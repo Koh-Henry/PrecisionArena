@@ -24,8 +24,8 @@ namespace PrecisionArena.Server;
 /// <see cref="_gate"/> may be held while a <see cref="BoundChannel"/>'s own lock is taken or its session sends, never
 /// the reverse: the session's thread reads each datagram under the channel's lock, releases it, and only then calls
 /// <see cref="OnChannelReceipt"/>. The same goes for the <see cref="ConnectionRegistry{TConnection}"/>, whose lock calls
-/// nothing. No thread ever holds two connections' <see cref="_gate"/>: a connection a sign-in displaces is told only
-/// once the new connection's lock is released.
+/// nothing: its drain tokens call in here with that lock released. No thread ever holds two connections'
+/// <see cref="_gate"/>: a connection a sign-in displaces is told only once the new connection's lock is released.
 /// </remarks>
 internal sealed class PlayerConnection : ITickable, IFrameSink
 {
@@ -66,6 +66,7 @@ internal sealed class PlayerConnection : ITickable, IFrameSink
     private long _lastPongUs;
     private RankedRound? _round;
     private int _shotsInRound;
+    private bool _draining;
     private readonly MessageRateLimiter _rate;
     private WebSocketCloseStatus _closeStatus;
     private string _closeReason = "";
@@ -115,8 +116,11 @@ internal sealed class PlayerConnection : ITickable, IFrameSink
     /// <summary>The path rounds and pings use: the channel once switched, otherwise WSS. Read it under <see cref="_gate"/>.</summary>
     private MessagePath PathInUse => _switched ? MessagePath.Channel : MessagePath.Wss;
 
-    /// <summary>Runs the connection until it has closed: <paramref name="stopping"/> closes it with serverShutdown.</summary>
-    public async Task RunAsync(CancellationToken stopping, CancellationToken aborted)
+    /// <summary>
+    /// Runs the connection until it has closed. The registry's drain closes it with serverShutdown: as the drain starts
+    /// when no round is running, otherwise once its round has ended, and at the latest as the drain ends.
+    /// </summary>
+    public async Task RunAsync(CancellationToken aborted)
     {
         using var abort = CancellationTokenSource.CreateLinkedTokenSource(aborted);
         _aborted = abort.Token;
@@ -125,7 +129,9 @@ internal sealed class PlayerConnection : ITickable, IFrameSink
         Task receiving = _pump.ReceiveLoopAsync(_aborted);
         try
         {
-            using (stopping.Register(() => Fail(RankedErrorCodes.ServerShutdown, "the server is stopping")))
+            // Either callback runs at once when its token was cancelled before this connection got here.
+            using (_registry.DrainStarted.Register(OnDrainStarted))
+            using (_registry.DrainEnded.Register(OnDrainEnded))
             {
                 await _closing.Task;
             }
@@ -149,6 +155,29 @@ internal sealed class PlayerConnection : ITickable, IFrameSink
         {
             EndSession();
             _scheduler.Unregister(this);
+        }
+    }
+
+    private void OnDrainStarted()
+    {
+        lock (_gate)
+        {
+            if (_round is null)
+            {
+                FailStoppingLocked();
+            }
+            else
+            {
+                _draining = true;
+            }
+        }
+    }
+
+    private void OnDrainEnded()
+    {
+        lock (_gate)
+        {
+            FailStoppingLocked();
         }
     }
 
@@ -324,7 +353,7 @@ internal sealed class PlayerConnection : ITickable, IFrameSink
                     break;
                 case ChannelCloseReasons.Stopped:
                     // The listener stops only with the server, whichever of the two hears of it first.
-                    FailLocked(RankedErrorCodes.ServerShutdown, "the server is stopping");
+                    FailStoppingLocked();
                     break;
                 default:
                     LoseLocked($"channel lost: {reason}");
@@ -503,6 +532,13 @@ internal sealed class PlayerConnection : ITickable, IFrameSink
 
         if (!_registry.TryStartRound())
         {
+            if (_registry.IsDraining)
+            {
+                // The drain has started, but hasn't reached this connection yet.
+                FailStoppingLocked();
+                return;
+            }
+
             PostLocked(new ServerErrorMessage { Code = RankedErrorCodes.Busy, Message = "the server is full" });
             return;
         }
@@ -580,11 +616,13 @@ internal sealed class PlayerConnection : ITickable, IFrameSink
 
     /// <summary>
     /// Takes what one <see cref="RankedRound"/> call returned, once it has returned: a round that has just ended is
-    /// cleared and saved, exactly once, and then the call's events go out in order.
+    /// cleared and saved, exactly once, and then the call's events go out in order. While the server drains, the connection
+    /// closes behind them.
     /// </summary>
     private void AfterRoundCallLocked(RankedRound round, IReadOnlyList<RankedEvent> events)
     {
-        if (round.Phase is RankedPhase.Completed or RankedPhase.Aborted)
+        bool ended = round.Phase is RankedPhase.Completed or RankedPhase.Aborted;
+        if (ended)
         {
             ClearRoundLocked();
             _store.Save(round.Record);
@@ -593,6 +631,12 @@ internal sealed class PlayerConnection : ITickable, IFrameSink
         foreach (RankedEvent e in events)
         {
             PostLocked(RoundMessages.ToMessage(round.RoundId, e));
+        }
+
+        // Nothing happens when it was a close that aborted the round: the connection is closed already.
+        if (ended && _draining)
+        {
+            FailStoppingLocked();
         }
     }
 
@@ -891,6 +935,8 @@ internal sealed class PlayerConnection : ITickable, IFrameSink
         var status = code == RankedErrorCodes.ServerShutdown ? WebSocketCloseStatus.EndpointUnavailable : WebSocketCloseStatus.PolicyViolation;
         BeginCloseLocked(code, detail, status);
     }
+
+    private void FailStoppingLocked() => FailLocked(RankedErrorCodes.ServerShutdown, "the server is stopping");
 
     /// <summary>Closes without an error message: the client is gone, silent or not reading.</summary>
     private void LoseLocked(string detail) => BeginCloseLocked(null, detail, WebSocketCloseStatus.PolicyViolation);

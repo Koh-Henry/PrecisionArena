@@ -3,14 +3,16 @@ using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
 using System.Net;
 using System.Threading;
+using System.Threading.Tasks;
 using PrecisionArena.Protocol;
 
 namespace PrecisionArena.Server;
 
 /// <summary>
-/// The server-wide connection state: how many connections are open, in all and per IP address, and which connection
-/// each signed-in Steam ID belongs to. Thread-safe. Its lock is the innermost one: nothing is called while it's held,
-/// so a connection may call in under its own lock.
+/// The server-wide connection state: how many connections are open, in all and per IP address, how many rounds run,
+/// which connection each signed-in Steam ID belongs to, and whether the server is draining to stop. Thread-safe. Its lock
+/// is the innermost one: nothing is called while it's held, the drain tokens' callbacks included, so a connection may call
+/// in under its own lock.
 /// </summary>
 public sealed class ConnectionRegistry<TConnection> where TConnection : class
 {
@@ -19,12 +21,17 @@ public sealed class ConnectionRegistry<TConnection> where TConnection : class
     private readonly int _maxConnectionsPerAddress;
     private readonly Dictionary<IPAddress, int> _openByAddress = new();
     private readonly Dictionary<ulong, TConnection> _bySteamId = new();
-
-    // Cancelled when the shutdown drain starts; from then on every admission is refused.
-    private readonly CancellationTokenSource _drainStarted = new();
     private readonly int _maxRounds;
+
+    // Cancelled outside _gate: cancelling runs the connections' callbacks, which take their own locks.
+    private readonly CancellationTokenSource _drainStarted = new();
+    private readonly CancellationTokenSource _drainEnded = new();
+
+    // Guarded by _gate. _noRounds is there only while someone waits for the running rounds to end.
     private int _open;
     private int _runningRounds;
+    private bool _draining;
+    private TaskCompletionSource? _noRounds;
 
     public ConnectionRegistry(int maxConnections, int maxConnectionsPerAddress, int maxRounds)
     {
@@ -60,12 +67,67 @@ public sealed class ConnectionRegistry<TConnection> where TConnection : class
         }
     }
 
-    /// <summary>Reserves a place for a round; false when the cap is reached. Every true is answered by one <see cref="EndRound"/>.</summary>
+    /// <summary>True once <see cref="BeginDrain"/> has been called: no admission or round start succeeds from then on.</summary>
+    public bool IsDraining
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return _draining;
+            }
+        }
+    }
+
+    /// <summary>Cancelled by <see cref="BeginDrain"/>: a connection without a round closes, and one with a round once it ends.</summary>
+    public CancellationToken DrainStarted => _drainStarted.Token;
+
+    /// <summary>Cancelled by <see cref="EndDrain"/>: every connection left closes, and its round is aborted.</summary>
+    public CancellationToken DrainEnded => _drainEnded.Token;
+
+    /// <summary>Refuses every admission and round start from now on, then cancels <see cref="DrainStarted"/>. A second call does nothing.</summary>
+    /// <remarks>The refusals are set under the lock, so a round whose start succeeded is already counted in <see cref="RunningRounds"/>.</remarks>
+    public void BeginDrain()
+    {
+        lock (_gate)
+        {
+            _draining = true;
+        }
+
+        _drainStarted.Cancel();
+    }
+
+    /// <summary>Cancels <see cref="DrainEnded"/>. A second call does nothing.</summary>
+    public void EndDrain() => _drainEnded.Cancel();
+
+    /// <summary>Completes once no round is running. Only after <see cref="BeginDrain"/> does that mean none will run again.</summary>
+    public Task WhenNoRoundsAsync(CancellationToken cancellationToken)
+    {
+        Task noRounds;
+        lock (_gate)
+        {
+            if (_runningRounds == 0)
+            {
+                return Task.CompletedTask;
+            }
+
+            // The last EndRound comes under a connection's lock, so whoever waits must carry on elsewhere.
+            _noRounds ??= new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            noRounds = _noRounds.Task;
+        }
+
+        return noRounds.WaitAsync(cancellationToken);
+    }
+
+    /// <summary>
+    /// Reserves a place for a round; false when the cap is reached or the server is draining. Every true is answered by one
+    /// <see cref="EndRound"/>.
+    /// </summary>
     public bool TryStartRound()
     {
         lock (_gate)
         {
-            if (_runningRounds >= _maxRounds)
+            if (_draining || _runningRounds >= _maxRounds)
             {
                 return false;
             }
@@ -78,6 +140,7 @@ public sealed class ConnectionRegistry<TConnection> where TConnection : class
     /// <summary>Releases a place <see cref="TryStartRound"/> reserved. Throws when none is reserved.</summary>
     public void EndRound()
     {
+        TaskCompletionSource? noRounds = null;
         lock (_gate)
         {
             if (_runningRounds == 0)
@@ -86,7 +149,14 @@ public sealed class ConnectionRegistry<TConnection> where TConnection : class
             }
 
             _runningRounds--;
+            if (_runningRounds == 0)
+            {
+                noRounds = _noRounds;
+                _noRounds = null;
+            }
         }
+
+        noRounds?.SetResult();
     }
 
     /// <summary>Counts the connection in; refusal is RankedErrorCodes.Busy over a cap, ServerShutdown while draining. IPv4-mapped addresses count as IPv4.</summary>
@@ -97,7 +167,7 @@ public sealed class ConnectionRegistry<TConnection> where TConnection : class
         IPAddress key = address.IsIPv4MappedToIPv6 ? address.MapToIPv4() : address;
         lock (_gate)
         {
-            if (_drainStarted.IsCancellationRequested)
+            if (_draining)
             {
                 admission = null;
                 refusal = RankedErrorCodes.ServerShutdown;

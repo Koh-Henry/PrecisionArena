@@ -19,12 +19,15 @@ namespace PrecisionArena.Server;
 /// <summary>
 /// Builds the Kestrel host: TLS 1.2+ on one HTTP/1 endpoint, and WebSockets only on the ranked path. Unless
 /// <see cref="RankedServerOptions.ChannelEnabled"/> is false, it also starts the UDP round channel on the same address,
-/// before returning, and stops it as the host starts stopping. Every WebSocket needs a place in the
-/// <see cref="ConnectionRegistry{TConnection}"/> first; one over a cap is told why and closed.
+/// before returning. Every WebSocket needs a place in the <see cref="ConnectionRegistry{TConnection}"/> first; one over a
+/// cap is told why and closed. Stopping the host goes through the <see cref="ShutdownDrain"/> first.
 /// </summary>
 public static class RankedServerHost
 {
     private static readonly TimeSpan RefusalTimeout = TimeSpan.FromSeconds(1);
+
+    /// <summary>What the host's shutdown timeout leaves, after the drain, for closing the last connections and services.</summary>
+    private static readonly TimeSpan ShutdownMargin = TimeSpan.FromSeconds(15);
 
     /// <summary><paramref name="blockList"/> defaults to <see cref="EmptyBlockList.Instance"/>.</summary>
     public static WebApplication Build(
@@ -37,6 +40,11 @@ public static class RankedServerHost
         if (options.ChannelAdvertisedPort is < 1 or > 65535)
         {
             throw new ArgumentOutOfRangeException(nameof(options), options.ChannelAdvertisedPort, "Ranked:ChannelAdvertisedPort must be a port from 1 to 65535.");
+        }
+
+        if (options.ShutdownDrainMs < 0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(options), options.ShutdownDrainMs, "Ranked:ShutdownDrainMs must not be negative.");
         }
 
         // Built now, so a cap below one fails the build rather than the first connection.
@@ -67,6 +75,12 @@ public static class RankedServerHost
                 services.GetRequiredService<ChannelBinder>(),
                 services.GetRequiredService<ILogger<ChannelListener>>()));
         }
+
+        builder.Services.AddHostedService(services => new ShutdownDrain(
+            options, registry, services.GetService<ChannelListener>(), services.GetRequiredService<ILogger<ShutdownDrain>>()));
+
+        // .NET's default of 30 s would cut the drain short.
+        builder.Services.Configure<HostOptions>(host => host.ShutdownTimeout = TimeSpan.FromMilliseconds(options.ShutdownDrainMs) + ShutdownMargin);
 
         var app = builder.Build();
         if (options.ChannelEnabled)
@@ -99,7 +113,6 @@ public static class RankedServerHost
         }
 
         app.Services.GetRequiredService<RoundScheduler>().Register(app.Services.GetRequiredService<ChannelBinder>());
-        app.Lifetime.ApplicationStopping.Register(listener.Dispose);
     }
 
     private static async Task AcceptAsync(HttpContext context)
@@ -138,7 +151,7 @@ public static class RankedServerHost
                 services.GetService<ChannelTokens<PlayerConnection>>(),
                 listener is null ? 0 : options.ChannelAdvertisedPort ?? listener.Port,
                 services.GetRequiredService<ILogger<PlayerConnection>>());
-            await connection.RunAsync(services.GetRequiredService<IHostApplicationLifetime>().ApplicationStopping, context.RequestAborted);
+            await connection.RunAsync(context.RequestAborted);
         }
     }
 

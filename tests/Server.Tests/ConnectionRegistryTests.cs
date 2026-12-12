@@ -1,5 +1,7 @@
 using System;
 using System.Net;
+using System.Threading;
+using System.Threading.Tasks;
 using PrecisionArena.Protocol;
 using PrecisionArena.Server;
 using Xunit;
@@ -9,6 +11,7 @@ namespace PrecisionArena.Server.Tests;
 public class ConnectionRegistryTests
 {
     private const ulong Player = 76561198000000001;
+    private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(5);
     private static readonly IPAddress Address = IPAddress.Parse("203.0.113.7");
 
     private sealed class Connection;
@@ -34,6 +37,94 @@ public class ConnectionRegistryTests
         var registry = new ConnectionRegistry<Connection>(64, 4, 2);
         Assert.Throws<InvalidOperationException>(registry.EndRound);
         Assert.Equal(0, registry.RunningRounds);
+    }
+
+    [Fact]
+    public void Draining_refuses_admissions_with_serverShutdown_and_new_rounds()
+    {
+        var registry = new ConnectionRegistry<Connection>(64, 4, 32);
+        Assert.True(registry.TryStartRound());
+        Assert.False(registry.IsDraining);
+        Assert.False(registry.DrainStarted.IsCancellationRequested);
+
+        registry.BeginDrain();
+        registry.BeginDrain();
+
+        Assert.True(registry.IsDraining);
+        Assert.True(registry.DrainStarted.IsCancellationRequested);
+        Assert.False(registry.TryAdmit(Address, out var admission, out string? refusal));
+        Assert.Null(admission);
+        Assert.Equal(RankedErrorCodes.ServerShutdown, refusal);
+        Assert.False(registry.TryStartRound());
+
+        // The round already running keeps its place until it ends, and the drain isn't over.
+        Assert.Equal(1, registry.RunningRounds);
+        Assert.False(registry.DrainEnded.IsCancellationRequested);
+
+        registry.EndDrain();
+        registry.EndDrain();
+
+        Assert.True(registry.DrainEnded.IsCancellationRequested);
+    }
+
+    [Fact]
+    public async Task When_no_rounds_completes_once_the_last_round_ends()
+    {
+        var registry = new ConnectionRegistry<Connection>(64, 4, 32);
+        Assert.True(registry.WhenNoRoundsAsync(CancellationToken.None).IsCompletedSuccessfully);
+        Assert.True(registry.TryStartRound());
+        Assert.True(registry.TryStartRound());
+        registry.BeginDrain();
+        Task noRounds = registry.WhenNoRoundsAsync(CancellationToken.None);
+
+        registry.EndRound();
+        Assert.False(noRounds.IsCompleted);
+
+        registry.EndRound();
+        await noRounds.WaitAsync(Timeout);
+    }
+
+    [Fact]
+    public async Task Waiting_for_no_rounds_stops_when_cancelled()
+    {
+        var registry = new ConnectionRegistry<Connection>(64, 4, 32);
+        Assert.True(registry.TryStartRound());
+        using var cancel = new CancellationTokenSource();
+        Task noRounds = registry.WhenNoRoundsAsync(cancel.Token);
+
+        await cancel.CancelAsync();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => noRounds.WaitAsync(Timeout));
+        registry.EndRound();
+        Assert.Equal(0, registry.RunningRounds);
+    }
+
+    [Fact]
+    public void The_drain_tokens_are_cancelled_outside_the_registrys_lock()
+    {
+        var registry = new ConnectionRegistry<Connection>(64, 4, 32);
+        int reached = 0;
+
+        // Another thread stands in for one holding a connection's lock, which the callback waits for, as it calls in.
+        void CallInFromAnotherThread()
+        {
+            var other = new Thread(() =>
+            {
+                _ = registry.RunningRounds;
+                Interlocked.Increment(ref reached);
+            })
+            { IsBackground = true };
+            other.Start();
+            other.Join(Timeout);
+        }
+
+        using var started = registry.DrainStarted.Register(CallInFromAnotherThread);
+        using var ended = registry.DrainEnded.Register(CallInFromAnotherThread);
+
+        registry.BeginDrain();
+        Assert.Equal(1, Volatile.Read(ref reached));
+        registry.EndDrain();
+        Assert.Equal(2, Volatile.Read(ref reached));
     }
 
     [Fact]

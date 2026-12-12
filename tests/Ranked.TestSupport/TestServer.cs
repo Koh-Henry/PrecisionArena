@@ -1,6 +1,7 @@
 using System;
 using System.Linq;
 using System.Security.Cryptography.X509Certificates;
+using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.Extensions.DependencyInjection;
@@ -13,6 +14,7 @@ namespace PrecisionArena.Ranked.TestSupport;
 public sealed class TestServer : IAsyncDisposable
 {
     private readonly WebApplication _app;
+    private Task? _stopping;
 
     private TestServer(
         WebApplication app, int port, ChannelListener? channelListener, X509Certificate2 certificate, FakeIdentityVerifier verifier, InMemoryRoundStore store)
@@ -44,11 +46,14 @@ public sealed class TestServer : IAsyncDisposable
 
     public InMemoryRoundStore Store { get; }
 
-    /// <summary>Every client connects from 127.0.0.1, so at most four at once unless <paramref name="configure"/> raises the cap.</summary>
+    /// <summary>
+    /// Every client connects from 127.0.0.1, so at most four at once unless <paramref name="configure"/> raises the cap.
+    /// Stopping aborts the rounds still running at once unless it sets a <see cref="RankedServerOptions.ShutdownDrainMs"/>.
+    /// </summary>
     public static async Task<TestServer> StartAsync(
         FakeIdentityVerifier? verifier = null, Action<RankedServerOptions>? configure = null, IBlockList? blockList = null)
     {
-        var options = new RankedServerOptions { ListenAddress = "127.0.0.1", Port = 0 };
+        var options = new RankedServerOptions { ListenAddress = "127.0.0.1", Port = 0, ShutdownDrainMs = 0 };
         configure?.Invoke(options);
         verifier ??= new FakeIdentityVerifier();
         var store = new InMemoryRoundStore();
@@ -61,9 +66,25 @@ public sealed class TestServer : IAsyncDisposable
         return new TestServer(app, port, app.Services.GetService<ChannelListener>(), certificate, verifier, store);
     }
 
+    /// <summary>
+    /// Stops the host, shutdown drain included, while its clients carry on; stopping again waits for the same stop.
+    /// Cancelling <paramref name="giveUp"/> tells the host to stop waiting, as its own shutdown timeout does.
+    /// </summary>
+    public Task StopAsync(CancellationToken giveUp = default) => _stopping ??= _app.StopAsync(giveUp);
+
+    /// <summary>
+    /// As <see cref="StopAsync"/>, in the order of Ctrl+C and SIGTERM: the console lifetime calls StopApplication, so
+    /// ApplicationStopping fires before the host starts stopping its services instead of after their StoppingAsync.
+    /// </summary>
+    public Task StopAsCtrlCDoesAsync()
+    {
+        _app.Lifetime.StopApplication();
+        return StopAsync();
+    }
+
     public async ValueTask DisposeAsync()
     {
-        await _app.StopAsync();
+        await StopAsync();
         await _app.DisposeAsync();
         Certificate.Dispose();
     }
