@@ -3,6 +3,7 @@ using System.Net;
 using System.Net.WebSockets;
 using System.Security.Authentication;
 using System.Security.Cryptography.X509Certificates;
+using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
@@ -18,11 +19,16 @@ namespace PrecisionArena.Server;
 /// <summary>
 /// Builds the Kestrel host: TLS 1.2+ on one HTTP/1 endpoint, and WebSockets only on the ranked path. Unless
 /// <see cref="RankedServerOptions.ChannelEnabled"/> is false, it also starts the UDP round channel on the same address,
-/// before returning, and stops it as the host starts stopping.
+/// before returning, and stops it as the host starts stopping. Every WebSocket needs a place in the
+/// <see cref="ConnectionRegistry{TConnection}"/> first; one over a cap is told why and closed.
 /// </summary>
 public static class RankedServerHost
 {
-    public static WebApplication Build(RankedServerOptions options, X509Certificate2 certificate, IIdentityVerifier verifier, IRoundStore store)
+    private static readonly TimeSpan RefusalTimeout = TimeSpan.FromSeconds(1);
+
+    /// <summary><paramref name="blockList"/> defaults to <see cref="EmptyBlockList.Instance"/>.</summary>
+    public static WebApplication Build(
+        RankedServerOptions options, X509Certificate2 certificate, IIdentityVerifier verifier, IRoundStore store, IBlockList? blockList = null)
     {
         ArgumentNullException.ThrowIfNull(options);
         ArgumentNullException.ThrowIfNull(certificate);
@@ -33,6 +39,9 @@ public static class RankedServerHost
             throw new ArgumentOutOfRangeException(nameof(options), options.ChannelAdvertisedPort, "Ranked:ChannelAdvertisedPort must be a port from 1 to 65535.");
         }
 
+        // Built now, so a cap below one fails the build rather than the first connection. A round needs a connection, so
+        // until rounds have a cap of their own they're bounded by the connection cap.
+        var registry = new ConnectionRegistry<PlayerConnection>(options.MaxConnections, options.MaxConnectionsPerAddress, maxRounds: options.MaxConnections);
         var address = IPAddress.Parse(options.ListenAddress);
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions { ContentRootPath = AppContext.BaseDirectory });
         builder.WebHost.ConfigureKestrel(kestrel => kestrel.Listen(address, options.Port, listen =>
@@ -43,6 +52,8 @@ public static class RankedServerHost
         builder.Services.AddSingleton(options);
         builder.Services.AddSingleton(verifier);
         builder.Services.AddSingleton(store);
+        builder.Services.AddSingleton(blockList ?? EmptyBlockList.Instance);
+        builder.Services.AddSingleton(registry);
         builder.Services.AddSingleton<RoundScheduler>();
         builder.Services.AddHostedService(services => services.GetRequiredService<RoundScheduler>());
         if (options.ChannelEnabled)
@@ -101,18 +112,58 @@ public static class RankedServerHost
         }
 
         var services = context.RequestServices;
-        var options = services.GetRequiredService<RankedServerOptions>();
-        var listener = services.GetService<ChannelListener>();
+        var registry = services.GetRequiredService<ConnectionRegistry<PlayerConnection>>();
+
+        // Kestrel's TCP connections always carry the remote address; anything without one shares a single place.
+        IPAddress remote = context.Connection.RemoteIpAddress ?? IPAddress.None;
+        if (!registry.TryAdmit(remote, out IDisposable? admission, out string? refusal))
+        {
+            await RefuseAsync(context, refusal, services.GetRequiredService<ILogger<PlayerConnection>>());
+            return;
+        }
+
+        // The place is held until the connection has ended, however it ends, its WebSocket upgrade included.
+        using (admission)
+        {
+            var options = services.GetRequiredService<RankedServerOptions>();
+            var listener = services.GetService<ChannelListener>();
+            using WebSocket socket = await context.WebSockets.AcceptWebSocketAsync();
+            var connection = new PlayerConnection(
+                socket,
+                options,
+                services.GetRequiredService<IIdentityVerifier>(),
+                services.GetRequiredService<IRoundStore>(),
+                services.GetRequiredService<RoundScheduler>(),
+                registry,
+                services.GetRequiredService<IBlockList>(),
+                services.GetService<ChannelTokens<PlayerConnection>>(),
+                listener is null ? 0 : options.ChannelAdvertisedPort ?? listener.Port,
+                services.GetRequiredService<ILogger<PlayerConnection>>());
+            await connection.RunAsync(services.GetRequiredService<IHostApplicationLifetime>().ApplicationStopping, context.RequestAborted);
+        }
+    }
+
+    /// <summary>
+    /// A connection over a cap, or one while draining: it's accepted so the game gets a reason, then the error goes out
+    /// and the socket closes with 1008, or 1001 for serverShutdown. Waiting for the client's close is bounded.
+    /// </summary>
+    private static async Task RefuseAsync(HttpContext context, string code, ILogger logger)
+    {
+        bool stopping = code == RankedErrorCodes.ServerShutdown;
+        var error = new ServerErrorMessage { Code = code, Message = stopping ? "the server is stopping" : "the server is full" };
+        var status = stopping ? WebSocketCloseStatus.EndpointUnavailable : WebSocketCloseStatus.PolicyViolation;
+        logger.LogInformation("Refused a connection from {Remote}: {Code}", context.Connection.RemoteIpAddress, code);
         using WebSocket socket = await context.WebSockets.AcceptWebSocketAsync();
-        var connection = new PlayerConnection(
-            socket,
-            options,
-            services.GetRequiredService<IIdentityVerifier>(),
-            services.GetRequiredService<IRoundStore>(),
-            services.GetRequiredService<RoundScheduler>(),
-            services.GetService<ChannelTokens<PlayerConnection>>(),
-            listener is null ? 0 : options.ChannelAdvertisedPort ?? listener.Port,
-            services.GetRequiredService<ILogger<PlayerConnection>>());
-        await connection.RunAsync(services.GetRequiredService<IHostApplicationLifetime>().ApplicationStopping, context.RequestAborted);
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(context.RequestAborted);
+        timeout.CancelAfter(RefusalTimeout);
+        try
+        {
+            await socket.SendAsync(RankedCodec.Encode(error), WebSocketMessageType.Text, endOfMessage: true, timeout.Token);
+            await socket.CloseAsync(status, null, timeout.Token);
+        }
+        catch (Exception e) when (e is WebSocketException or OperationCanceledException)
+        {
+            // The client is already gone or won't close: dropping the socket is all that's left.
+        }
     }
 }

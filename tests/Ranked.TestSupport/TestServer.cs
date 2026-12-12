@@ -44,14 +44,16 @@ public sealed class TestServer : IAsyncDisposable
 
     public InMemoryRoundStore Store { get; }
 
-    public static async Task<TestServer> StartAsync(FakeIdentityVerifier? verifier = null, Action<RankedServerOptions>? configure = null)
+    /// <summary>Every client connects from 127.0.0.1, so at most four at once unless <paramref name="configure"/> raises the cap.</summary>
+    public static async Task<TestServer> StartAsync(
+        FakeIdentityVerifier? verifier = null, Action<RankedServerOptions>? configure = null, IBlockList? blockList = null)
     {
         var options = new RankedServerOptions { ListenAddress = "127.0.0.1", Port = 0 };
         configure?.Invoke(options);
         verifier ??= new FakeIdentityVerifier();
         var store = new InMemoryRoundStore();
         var certificate = TestCertificates.CreateServer();
-        var app = RankedServerHost.Build(options, certificate, verifier, store);
+        var app = RankedServerHost.Build(options, certificate, verifier, store, blockList);
         await app.StartAsync();
 
         // Port 0 binds a free port; the bound address is known only once the host has started.

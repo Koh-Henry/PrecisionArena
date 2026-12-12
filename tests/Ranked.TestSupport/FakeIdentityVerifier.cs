@@ -13,7 +13,10 @@ namespace PrecisionArena.Ranked.TestSupport;
 public sealed class FakeIdentityVerifier : IIdentityVerifier
 {
     private readonly ConcurrentQueue<ulong> _ended = new();
-    private readonly ConcurrentDictionary<ulong, Action<string>> _open = new();
+    private readonly Lock _gate = new();
+
+    // Guarded by _gate. Each Steam ID's pending and open verifications, oldest first; each removes only its own entry.
+    private readonly Dictionary<ulong, List<Action<string>>> _open = new();
     private int _calls;
 
     public static byte[] TicketFor(ulong steamId) =>
@@ -28,15 +31,28 @@ public sealed class FakeIdentityVerifier : IIdentityVerifier
     /// <summary>When set, verification ignores cancellation, waits this long, then returns Accepted.</summary>
     public TimeSpan? AcceptAfter { get; set; }
 
+    /// <summary>Verifications started; each can be withdrawn once it is counted.</summary>
     public int Calls => Volatile.Read(ref _calls);
 
     /// <summary>The Steam IDs whose session was disposed, once each.</summary>
     public IReadOnlyCollection<ulong> Ended => _ended.ToArray();
 
-    /// <summary>Reports Steam withdrawing the ticket of the player's pending or open session, at most once; throws when there is none.</summary>
+    /// <summary>
+    /// Reports Steam withdrawing the ticket of the player's latest pending or open session, at most once; throws when
+    /// there is none. A verification that returned without a session, or a disposed session, is no longer withdrawable.
+    /// </summary>
     public void Withdraw(ulong steamId, string reason)
     {
-        if (!_open.TryGetValue(steamId, out var withdrawn))
+        Action<string>? withdrawn = null;
+        lock (_gate)
+        {
+            if (_open.TryGetValue(steamId, out var entries))
+            {
+                withdrawn = entries[^1];
+            }
+        }
+
+        if (withdrawn is null)
         {
             throw new InvalidOperationException($"no pending or open session for {steamId} to withdraw");
         }
@@ -46,12 +62,34 @@ public sealed class FakeIdentityVerifier : IIdentityVerifier
 
     public async Task<IdentityResult> VerifyAsync(ulong steamId, ReadOnlyMemory<byte> ticket, Action<string> withdrawn, CancellationToken cancellationToken)
     {
+        var entry = Once(withdrawn);
+        Add(steamId, entry);
         Interlocked.Increment(ref _calls);
-        _open[steamId] = Once(withdrawn);
+        IdentityResult result;
+        try
+        {
+            result = await VerifyCoreAsync(steamId, ticket, entry, cancellationToken);
+        }
+        catch
+        {
+            Remove(steamId, entry);
+            throw;
+        }
+
+        if (result.Session is null)
+        {
+            Remove(steamId, entry);
+        }
+
+        return result;
+    }
+
+    private async Task<IdentityResult> VerifyCoreAsync(ulong steamId, ReadOnlyMemory<byte> ticket, Action<string> entry, CancellationToken cancellationToken)
+    {
         if (AcceptAfter is { } delay)
         {
             await Task.Delay(delay);
-            return Open(steamId);
+            return Open(steamId, entry);
         }
 
         if (Hang)
@@ -63,18 +101,39 @@ public sealed class FakeIdentityVerifier : IIdentityVerifier
         {
             return forced switch
             {
-                IdentityVerdict.Accepted => Open(steamId),
+                IdentityVerdict.Accepted => Open(steamId, entry),
                 IdentityVerdict.Rejected => IdentityResult.Rejected,
                 _ => IdentityResult.Unavailable,
             };
         }
 
-        return ticket.Span.SequenceEqual(TicketFor(steamId)) ? Open(steamId) : IdentityResult.Rejected;
+        return ticket.Span.SequenceEqual(TicketFor(steamId)) ? Open(steamId, entry) : IdentityResult.Rejected;
     }
 
-    private IdentityResult Open(ulong steamId)
+    private IdentityResult Open(ulong steamId, Action<string> entry) => IdentityResult.Accepted(new Session(this, steamId, entry));
+
+    private void Add(ulong steamId, Action<string> entry)
     {
-        return IdentityResult.Accepted(new Session(this, steamId));
+        lock (_gate)
+        {
+            if (!_open.TryGetValue(steamId, out var entries))
+            {
+                _open[steamId] = entries = new List<Action<string>>();
+            }
+
+            entries.Add(entry);
+        }
+    }
+
+    private void Remove(ulong steamId, Action<string> entry)
+    {
+        lock (_gate)
+        {
+            if (_open.TryGetValue(steamId, out var entries) && entries.Remove(entry) && entries.Count == 0)
+            {
+                _open.Remove(steamId);
+            }
+        }
     }
 
     private static Action<string> Once(Action<string> withdrawn)
@@ -89,7 +148,7 @@ public sealed class FakeIdentityVerifier : IIdentityVerifier
         };
     }
 
-    private sealed class Session(FakeIdentityVerifier owner, ulong steamId) : IDisposable
+    private sealed class Session(FakeIdentityVerifier owner, ulong steamId, Action<string> entry) : IDisposable
     {
         private int _disposed;
 
@@ -97,7 +156,7 @@ public sealed class FakeIdentityVerifier : IIdentityVerifier
         {
             if (Interlocked.Exchange(ref _disposed, 1) == 0)
             {
-                owner._open.TryRemove(steamId, out _);
+                owner.Remove(steamId, entry);
                 owner._ended.Enqueue(steamId);
             }
         }

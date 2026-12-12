@@ -23,7 +23,9 @@ namespace PrecisionArena.Server;
 /// <remarks>
 /// <see cref="_gate"/> may be held while a <see cref="BoundChannel"/>'s own lock is taken or its session sends, never
 /// the reverse: the session's thread reads each datagram under the channel's lock, releases it, and only then calls
-/// <see cref="OnChannelReceipt"/>.
+/// <see cref="OnChannelReceipt"/>. The same goes for the <see cref="ConnectionRegistry{TConnection}"/>, whose lock calls
+/// nothing. No thread ever holds two connections' <see cref="_gate"/>: a connection a sign-in displaces is told only
+/// once the new connection's lock is released.
 /// </remarks>
 internal sealed class PlayerConnection : ITickable, IFrameSink
 {
@@ -39,6 +41,8 @@ internal sealed class PlayerConnection : ITickable, IFrameSink
     private readonly IIdentityVerifier _verifier;
     private readonly IRoundStore _store;
     private readonly RoundScheduler _scheduler;
+    private readonly ConnectionRegistry<PlayerConnection> _registry;
+    private readonly IBlockList _blockList;
     private readonly ChannelTokens<PlayerConnection>? _channelTokens;
     private readonly int _channelPort;
     private readonly ILogger<PlayerConnection> _logger;
@@ -81,6 +85,8 @@ internal sealed class PlayerConnection : ITickable, IFrameSink
         IIdentityVerifier verifier,
         IRoundStore store,
         RoundScheduler scheduler,
+        ConnectionRegistry<PlayerConnection> registry,
+        IBlockList blockList,
         ChannelTokens<PlayerConnection>? channelTokens,
         int channelPort,
         ILogger<PlayerConnection> logger)
@@ -89,6 +95,8 @@ internal sealed class PlayerConnection : ITickable, IFrameSink
         _verifier = verifier;
         _store = store;
         _scheduler = scheduler;
+        _registry = registry;
+        _blockList = blockList;
         _channelTokens = channelTokens;
         _channelPort = channelPort;
         _logger = logger;
@@ -625,23 +633,35 @@ internal sealed class PlayerConnection : ITickable, IFrameSink
             failure = "the login service failed";
         }
 
+        // Asked outside the lock: a list backed by a store may take a moment. Null when the check itself failed.
+        bool? blocked = failure is null ? IsBlocked(steamId) : false;
         bool accepted = false;
+        PlayerConnection? displaced = null;
         lock (_gate)
         {
             if (_state == ConnectionState.Verifying)
             {
-                if (failure is null && _withdrawnWhileVerifying is { } withdrawnReason)
+                if (failure is not null)
+                {
+                    FailLocked(RankedErrorCodes.AuthFailed, failure);
+                }
+                else if (_withdrawnWhileVerifying is { } withdrawnReason)
                 {
                     FailLocked(RankedErrorCodes.AuthFailed, $"Steam withdrew the sign-in: {withdrawnReason}");
                 }
-                else if (failure is null)
+                else if (blocked is null)
                 {
-                    AcceptLocked(steamId, session!);
-                    accepted = true;
+                    FailLocked(RankedErrorCodes.InternalError, "internal error");
+                }
+                else if (blocked.Value)
+                {
+                    FailLocked(RankedErrorCodes.Blocked, "this player is blocked");
                 }
                 else
                 {
-                    FailLocked(RankedErrorCodes.AuthFailed, failure);
+                    AcceptLocked(steamId, session!);
+                    displaced = _registry.SignIn(steamId, this);
+                    accepted = true;
                 }
 
                 CloseIfOverflowedLocked();
@@ -650,8 +670,28 @@ internal sealed class PlayerConnection : ITickable, IFrameSink
 
         if (!accepted)
         {
-            // A result that arrived after the connection left Verifying, or a failure that came with a session.
+            // A result that arrived after the connection left Verifying, or a refusal or failure that came with a session.
             DisposeSession(session, steamId);
+        }
+
+        if (displaced is not null)
+        {
+            // Only now, with this connection's lock released: the displaced one takes its own.
+            _logger.LogInformation("Player {SteamId} signed in again: the earlier connection is replaced", steamId);
+            displaced.Fail(RankedErrorCodes.Replaced, "signed in elsewhere");
+        }
+    }
+
+    private bool? IsBlocked(ulong steamId)
+    {
+        try
+        {
+            return _blockList.IsBlocked(steamId);
+        }
+        catch (Exception e)
+        {
+            _logger.LogError(e, "Checking the block list for player {SteamId} failed", steamId);
+            return null;
         }
     }
 
@@ -817,6 +857,12 @@ internal sealed class PlayerConnection : ITickable, IFrameSink
         if (_state == ConnectionState.Closed)
         {
             return;
+        }
+
+        if (_state == ConnectionState.Ready)
+        {
+            // Every close of a signed-in connection comes through here. A replacement has already taken the Steam ID, and keeps it.
+            _registry.SignOut(_steamId!.Value, this);
         }
 
         _state = ConnectionState.Closed;

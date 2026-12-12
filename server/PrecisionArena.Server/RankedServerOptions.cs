@@ -12,6 +12,12 @@ public sealed class RankedServerOptions
     public int PongTimeoutMs { get; set; } = 3000;
     public int OutboxCapacity { get; set; } = 256;
 
+    /// <summary>The most connections open at once, counting those still signing in; one more is refused with busy.</summary>
+    public int MaxConnections { get; set; } = 64;
+
+    /// <summary>The most connections open at once from one IP address, counting those still signing in.</summary>
+    public int MaxConnectionsPerAddress { get; set; } = 4;
+
     /// <summary>When false there's no UDP round channel and no <c>channelOffer</c>: everything uses WSS.</summary>
     public bool ChannelEnabled { get; set; } = true;
 
