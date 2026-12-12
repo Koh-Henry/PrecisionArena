@@ -52,7 +52,10 @@ public class ServerStatsTests
             stats.Rtt(1000);
         }
 
-        stats.Rtt(1_000_000_000);
+        for (int i = 0; i < 1000; i++)
+        {
+            stats.Rtt(1_000_000_000);
+        }
 
         var snapshot = stats.TakeSnapshot(0);
 
