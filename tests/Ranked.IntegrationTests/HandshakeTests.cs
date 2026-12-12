@@ -431,8 +431,13 @@ public class HandshakeTests
         await using var server = await TestServer.StartAsync(new FakeIdentityVerifier { AcceptAfter = TimeSpan.FromMilliseconds(500) });
         await using var client = await RawRankedClient.ConnectAsync(server.Port);
         await client.SendAsync(Hello(Player, FakeIdentityVerifier.TicketFor(Player)));
-        await Task.Delay(100);
+        var waiting = Stopwatch.StartNew();
+        while (server.Verifier.Calls < 1 && waiting.Elapsed < Timeout)
+        {
+            await Task.Delay(5);
+        }
 
+        Assert.Equal(1, server.Verifier.Calls);
         server.Verifier.Withdraw(Player, "AuthTicketCanceled");
 
         // The first message is the error: a welcome would mean the connection reached Ready.

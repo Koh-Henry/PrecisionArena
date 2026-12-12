@@ -2,7 +2,6 @@ using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Globalization;
-using System.Linq;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
@@ -34,13 +33,15 @@ public sealed class FakeIdentityVerifier : IIdentityVerifier
     /// <summary>The Steam IDs whose session was disposed, once each.</summary>
     public IReadOnlyCollection<ulong> Ended => _ended.ToArray();
 
-    /// <summary>Reports Steam withdrawing the ticket of the player's pending or open session, at most once.</summary>
+    /// <summary>Reports Steam withdrawing the ticket of the player's pending or open session, at most once; throws when there is none.</summary>
     public void Withdraw(ulong steamId, string reason)
     {
-        if (_open.TryGetValue(steamId, out var withdrawn))
+        if (!_open.TryGetValue(steamId, out var withdrawn))
         {
-            withdrawn(reason);
+            throw new InvalidOperationException($"no pending or open session for {steamId} to withdraw");
         }
+
+        withdrawn(reason);
     }
 
     public async Task<IdentityResult> VerifyAsync(ulong steamId, ReadOnlyMemory<byte> ticket, Action<string> withdrawn, CancellationToken cancellationToken)
@@ -50,7 +51,7 @@ public sealed class FakeIdentityVerifier : IIdentityVerifier
         if (AcceptAfter is { } delay)
         {
             await Task.Delay(delay);
-            return Open(steamId, withdrawn);
+            return Open(steamId);
         }
 
         if (Hang)
@@ -62,16 +63,16 @@ public sealed class FakeIdentityVerifier : IIdentityVerifier
         {
             return forced switch
             {
-                IdentityVerdict.Accepted => Open(steamId, withdrawn),
+                IdentityVerdict.Accepted => Open(steamId),
                 IdentityVerdict.Rejected => IdentityResult.Rejected,
                 _ => IdentityResult.Unavailable,
             };
         }
 
-        return ticket.Span.SequenceEqual(TicketFor(steamId)) ? Open(steamId, withdrawn) : IdentityResult.Rejected;
+        return ticket.Span.SequenceEqual(TicketFor(steamId)) ? Open(steamId) : IdentityResult.Rejected;
     }
 
-    private IdentityResult Open(ulong steamId, Action<string> withdrawn)
+    private IdentityResult Open(ulong steamId)
     {
         return IdentityResult.Accepted(new Session(this, steamId));
     }
