@@ -443,6 +443,54 @@ public sealed class SteamworksIdentityTests
     }
 
     [Fact]
+    public async Task A_queued_cache_miss_can_resolve_while_eight_requests_remain_pending()
+    {
+        var clock = new Clock();
+        var fake = new FakeSteam();
+        using var identity = new SteamworksIdentity(fake, false, Long, clock);
+        var pending = new List<Task<string?>>();
+        for (ulong id = 1; id <= 8; id++)
+        {
+            pending.Add(identity.GetNameAsync(id, default));
+        }
+        var ninth = identity.GetNameAsync(9, default);
+        identity.Pump();
+        Assert.False(ninth.IsCompleted);
+        Assert.Equal(8, fake.NameRequests.Count);
+        Assert.DoesNotContain(9UL, fake.NameRequests);
+
+        clock.Milliseconds = 1999;
+        fake.Names[9] = "Now cached";
+        identity.Pump();
+
+        Assert.True(ninth.IsCompletedSuccessfully);
+        Assert.Equal("Now cached", await ninth);
+        Assert.All(pending, name => Assert.False(name.IsCompleted));
+        Assert.Equal(8, fake.NameRequests.Count);
+    }
+
+    [Fact]
+    public async Task A_fresh_caller_does_not_inherit_a_lookup_that_expired_before_the_pump()
+    {
+        var clock = new Clock();
+        var fake = new FakeSteam();
+        using var identity = new SteamworksIdentity(fake, false, Long, clock);
+        var expired = identity.GetNameAsync(9, default);
+        identity.Pump();
+        Assert.False(expired.IsCompleted);
+        clock.Milliseconds = 2000;
+        fake.Names[9] = "Available";
+        var fresh = identity.GetNameAsync(9, default);
+        identity.Pump();
+
+        Assert.True(expired.IsCompletedSuccessfully);
+        Assert.Null(await expired);
+        Assert.True(fresh.IsCompletedSuccessfully);
+        Assert.Equal("Available", await fresh);
+        Assert.Equal([9UL], fake.NameRequests);
+    }
+
+    [Fact]
     public async Task Unknown_name_returns_null_at_two_seconds_and_can_be_requested_again()
     {
         var clock = new Clock();

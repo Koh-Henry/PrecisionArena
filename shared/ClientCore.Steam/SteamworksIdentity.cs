@@ -98,8 +98,19 @@ public sealed class SteamworksIdentity : ISteamIdentity, ISteamSocial, IDisposab
         long start = _clock.GetTimestamp();
         return QueueSocial<string?>(token, source =>
         {
-            if (!_names.TryGetValue(steamId, out NameLookup? lookup))
+            if (_clock.GetElapsedTime(start) >= NameTimeout)
             {
+                source.TrySetResult(null);
+                return;
+            }
+
+            if (!_names.TryGetValue(steamId, out NameLookup? lookup) || _clock.GetElapsedTime(lookup.Start) >= NameTimeout)
+            {
+                if (lookup is not null)
+                {
+                    FinishName(steamId, lookup, null);
+                }
+
                 lookup = new NameLookup(start);
                 _names.Add(steamId, lookup);
             }
@@ -291,7 +302,7 @@ public sealed class SteamworksIdentity : ISteamIdentity, ISteamSocial, IDisposab
             // Steam has no cancellation handle for a name. An issued request still occupies
             // its slot until the cache fills or the deadline passes, even if all callers left.
             string? name = null;
-            if (Volatile.Read(ref _disposed) == 0 && (lookup.Waiters.Count != 0 || lookup.State == NameState.Requested)
+            if (Volatile.Read(ref _disposed) == 0 && (lookup.Waiters.Count != 0 || lookup.Requested)
                 && _clock.GetElapsedTime(lookup.Start) < NameTimeout)
             {
                 try
@@ -308,18 +319,23 @@ public sealed class SteamworksIdentity : ISteamIdentity, ISteamSocial, IDisposab
                 }
             }
 
-            _names.Remove(id);
-            if (lookup.State == NameState.Requested)
-            {
-                _requestedNames--;
-            }
+            FinishName(id, lookup, name);
+        }
+    }
 
-            foreach (var waiter in lookup.Waiters)
+    private void FinishName(ulong id, NameLookup lookup, string? name)
+    {
+        _names.Remove(id);
+        if (lookup.Requested)
+        {
+            _requestedNames--;
+        }
+
+        foreach (var waiter in lookup.Waiters)
+        {
+            if (!CancelIfNeeded(waiter.Source, waiter.Token))
             {
-                if (!CancelIfNeeded(waiter.Source, waiter.Token))
-                {
-                    waiter.Source.TrySetResult(name);
-                }
+                waiter.Source.TrySetResult(name);
             }
         }
     }
@@ -327,11 +343,6 @@ public sealed class SteamworksIdentity : ISteamIdentity, ISteamSocial, IDisposab
     private bool TryResolveName(ulong id, NameLookup lookup, out string? name)
     {
         name = null;
-        if (lookup.State == NameState.Queued && _requestedNames >= MaxNameRequests)
-        {
-            return false;
-        }
-
         if (!_api.LoggedOn)
         {
             return true;
@@ -343,7 +354,7 @@ public sealed class SteamworksIdentity : ISteamIdentity, ISteamSocial, IDisposab
             return true;
         }
 
-        if (lookup.State == NameState.Requested)
+        if (lookup.Requested)
         {
             return false;
         }
@@ -355,7 +366,6 @@ public sealed class SteamworksIdentity : ISteamIdentity, ISteamSocial, IDisposab
 
         if (_requestedNames >= MaxNameRequests)
         {
-            lookup.State = NameState.Queued;
             return false;
         }
 
@@ -366,7 +376,7 @@ public sealed class SteamworksIdentity : ISteamIdentity, ISteamSocial, IDisposab
             return true;
         }
 
-        lookup.State = NameState.Requested;
+        lookup.Requested = true;
         _requestedNames++;
         return false;
     }
@@ -527,12 +537,10 @@ public sealed class SteamworksIdentity : ISteamIdentity, ISteamSocial, IDisposab
         _ => $"Steam could not start: {detail}",
     };
 
-    private enum NameState { New, Queued, Requested }
-
     private sealed class NameLookup(long start)
     {
         public long Start { get; } = start;
-        public NameState State { get; set; }
+        public bool Requested { get; set; }
         public List<(TaskCompletionSource<string?> Source, CancellationToken Token)> Waiters { get; } = [];
     }
 
