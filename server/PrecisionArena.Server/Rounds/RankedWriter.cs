@@ -70,6 +70,18 @@ public sealed class RankedWriter
         }
     }
 
+    /// <summary>Unlike health and interval stats, a later successful probe or stats snapshot cannot hide a failed save.</summary>
+    internal long FailureCount
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return _failures;
+            }
+        }
+    }
+
     /// <summary>Submit an already reserved round, even if another save has since failed.</summary>
     public Task<SaveOutcome> Submit(RankedRoundRecord record, DateTimeOffset finishedUtc)
     {

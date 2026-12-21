@@ -1,5 +1,6 @@
 using System;
 using System.Diagnostics;
+using System.Globalization;
 using System.Net.WebSockets;
 using System.Threading;
 using System.Threading.Tasks;
@@ -24,6 +25,256 @@ public class ShutdownTests
     private const int LongDrainMs = 5000;
     private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(10);
     private static readonly TimeSpan OneSecond = TimeSpan.FromSeconds(1);
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Drain_includes_already_pending_save(bool onChannel)
+    {
+        var records = new InMemoryRoundStore();
+        var store = new GatedRoundStore(records);
+        await using var server = await TestServer.StartAsync(configure: o => o.ShutdownDrainMs = 30_000, roundStore: store);
+        await using var idle = await SignedInAsync(server, OtherPlayer);
+        await using var wss = await SignedInAsync(server, Player);
+        await using var channel = onChannel ? await SwitchToChannelAsync(server, wss, server.ChannelPort) : null;
+        long id = channel is null ? await StartRoundAsync(wss, waitForTarget: false) : await StartRoundAsync(channel);
+        Task stop;
+        var sinceRelease = new Stopwatch();
+        try
+        {
+            var message = new StopRoundMessage { RoundId = id, Reason = RankedStopReasons.Menu };
+            await (channel?.SendAsync(message) ?? wss.SendAsync(message));
+            await store.Entered.WaitAsync(Timeout);
+            stop = server.StopAsync();
+            Assert.Equal(RankedErrorCodes.ServerShutdown, (await NextAsync<ServerErrorMessage>(idle)).Code);
+            if (channel is not null)
+            {
+                // Part of a grace period started before commit would already have elapsed.
+                await Task.Delay(500);
+                channel.Acknowledge = false;
+            }
+
+            Assert.False(stop.IsCompleted);
+            Assert.Equal(1, server.RunningRounds);
+        }
+        finally
+        {
+            sinceRelease.Start();
+            store.Release();
+        }
+
+        var end = channel is null ? await NextAsync<RoundEndedMessage>(wss) : await NextAsync<RoundEndedMessage>(channel);
+        Assert.Equal((id, "menu"), (end.RoundId, end.AbortReason));
+        Assert.Equal(RankedErrorCodes.ServerShutdown, (await NextAsync<ServerErrorMessage>(wss)).Code);
+        if (channel is not null)
+        {
+            Assert.InRange(sinceRelease.Elapsed, TimeSpan.FromSeconds(1.9), TimeSpan.FromSeconds(7));
+            await Assert.ThrowsAsync<InvalidOperationException>(() => channel.ReceiveAsync<RankedServerMessage>(Timeout));
+        }
+
+        Assert.Equal(WebSocketCloseStatus.EndpointUnavailable, await wss.WaitForCloseAsync(Timeout));
+        await stop.WaitAsync(Timeout);
+        Assert.Equal(id, Assert.Single(records.Snapshot()).Envelope.RoundId);
+        Assert.Equal(0, server.RunningRounds);
+        Assert.False(server.Shutdown.Failed);
+        Assert.Empty(server.Shutdown.UnfinishedIds);
+    }
+
+    [Fact]
+    public async Task Cutoff_delivers_the_saved_abort_before_stopping_the_listener()
+    {
+        var records = new InMemoryRoundStore();
+        var store = new GatedRoundStore(records);
+        await using var server = await TestServer.StartAsync(roundStore: store);
+        await using var wss = await SignedInAsync(server, Player);
+        await using var channel = await SwitchToChannelAsync(server, wss, server.ChannelPort);
+        long id = await StartRoundAsync(channel);
+        Task stop = server.StopAsync();
+        try
+        {
+            await store.Entered.WaitAsync(Timeout);
+            Assert.Equal(1, server.ChannelListener!.SessionCount);
+            Assert.False(stop.IsCompleted);
+        }
+        finally
+        {
+            store.Release();
+        }
+
+        var end = await NextAsync<RoundEndedMessage>(channel);
+        Assert.Equal((id, "serverShutdown"), (end.RoundId, end.AbortReason));
+        Assert.Equal(RankedErrorCodes.ServerShutdown, (await NextAsync<ServerErrorMessage>(wss)).Code);
+        await stop.WaitAsync(Timeout);
+        Assert.Equal(id, Assert.Single(records.Snapshot()).Envelope.RoundId);
+        Assert.Equal(0, server.RunningRounds);
+        Assert.False(server.Shutdown.Failed);
+    }
+
+    [Fact]
+    public async Task Cutoff_keeps_ticking_a_closing_channel_even_after_the_save_releases_its_place()
+    {
+        const int shots = 16;
+        var store = new GatedRoundStore(new InMemoryRoundStore());
+        await using var server = await TestServer.StartAsync(configure: o => o.MaxShotsPerRound = shots, roundStore: store);
+        await using var wss = await SignedInAsync(server, Player);
+        await using var channel = await SwitchToChannelAsync(server, wss, server.ChannelPort);
+        long id = await StartRoundAsync(channel);
+        channel.Acknowledge = false;
+        Task stop;
+        try
+        {
+            // More decisions than one datagram can carry. The last shot causes a forced close.
+            for (int i = 0; i <= shots; i++)
+            {
+                await channel.SendAsync(ShotAtTargetZero(id) with { Sequence = i });
+            }
+
+            await store.Entered.WaitAsync(Timeout);
+            stop = server.StopAsync();
+        }
+        finally
+        {
+            store.Release();
+        }
+
+        await WaitUntilAsync(() => server.RunningRounds == 0, "the abort to commit");
+        Assert.False(stop.IsCompleted);
+        Assert.Equal(1, server.ChannelListener!.SessionCount);
+        channel.Acknowledge = true;
+        for (int i = 0; i < shots; i++)
+        {
+            Assert.Equal(i, (await NextAsync<ShotDecidedMessage>(channel)).Sequence);
+        }
+
+        Assert.Equal(id, (await NextAsync<RoundEndedMessage>(channel)).RoundId);
+        Assert.Equal(RankedErrorCodes.RateLimited, (await NextAsync<ServerErrorMessage>(wss)).Code);
+        await stop.WaitAsync(Timeout);
+        Assert.False(server.Shutdown.Failed);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Cutoff_waits_for_abort_delivery_but_bounds_flush(bool shortenHostDeadline)
+    {
+        using var logs = new CapturingLoggerProvider();
+        using var deadline = new CancellationTokenSource();
+        var records = new InMemoryRoundStore();
+        var store = new GatedRoundStore(records);
+        var server = await TestServer.StartAsync(roundStore: store, logs: logs);
+        var status = server.Shutdown;
+        Task? disposing = null;
+        long id;
+        long otherId;
+        try
+        {
+            await using var wss = await SignedInAsync(server, Player);
+            await using var channel = await SwitchToChannelAsync(server, wss, server.ChannelPort);
+            await using var other = await SignedInAsync(server, OtherPlayer);
+            id = await StartRoundAsync(channel);
+            otherId = await StartRoundAsync(other, waitForTarget: false);
+            var elapsed = Stopwatch.StartNew();
+            Task stop = server.StopAsync(deadline.Token);
+            await store.Entered.WaitAsync(Timeout);
+            bool listenerOpenAtFlush = server.ChannelListener!.SessionCount == 1;
+            Assert.True(listenerOpenAtFlush);
+            Assert.False(stop.IsCompleted);
+            if (shortenHostDeadline)
+            {
+                await deadline.CancelAsync();
+                await stop.WaitAsync(TimeSpan.FromSeconds(3));
+            }
+            else
+            {
+                Assert.Equal(RankedErrorCodes.ServerShutdown, (await NextAsync<ServerErrorMessage>(wss)).Code);
+                Assert.InRange(elapsed.Elapsed, TimeSpan.FromSeconds(1.9), TimeSpan.FromSeconds(5));
+                await Assert.ThrowsAsync<InvalidOperationException>(() => channel.ReceiveAsync<RankedServerMessage>(Timeout));
+                Assert.False(stop.IsCompleted);
+                await stop.WaitAsync(TimeSpan.FromSeconds(12));
+                // The two-second delivery window overlaps the 12 s flush, leaving time for other services.
+                Assert.InRange(elapsed.Elapsed, TimeSpan.FromSeconds(11.8), TimeSpan.FromSeconds(13.8));
+            }
+
+            // A second join during disposal would hang until the blocked save returns.
+            disposing = server.DisposeAsync().AsTask();
+            await disposing.WaitAsync(OneSecond);
+            Assert.True(status.Failed);
+            Assert.Contains(id, status.UnfinishedIds);
+            Assert.Contains(otherId, status.UnfinishedIds);
+            Assert.Contains(logs.Lines, line => line.Contains(id.ToString(CultureInfo.InvariantCulture), StringComparison.Ordinal));
+            Assert.Empty(records.Snapshot());
+            Assert.Equal(2, server.RunningRounds);
+        }
+        finally
+        {
+            store.Release();
+            await (disposing ?? server.DisposeAsync().AsTask());
+        }
+
+        await WaitUntilAsync(() => server.RunningRounds == 0, "late settlement after teardown");
+        var saved = records.Snapshot();
+        Assert.Equal(2, saved.Count);
+        Assert.Contains(saved, record => record.Envelope.RoundId == id);
+        Assert.Contains(saved, record => record.Envelope.RoundId == otherId);
+        Assert.True(status.Failed);
+        Assert.Equal(2, status.UnfinishedIds.Length);
+    }
+
+    [Fact]
+    public async Task A_dead_socket_does_not_delay_teardown_or_cancel_the_flush()
+    {
+        var records = new InMemoryRoundStore();
+        var store = new GatedRoundStore(records);
+        await using var server = await TestServer.StartAsync(roundStore: store);
+        await using var wss = await SignedInAsync(server, Player);
+        await using var channel = await SwitchToChannelAsync(server, wss, server.ChannelPort);
+        long id = await StartRoundAsync(channel);
+        Task stop = server.StopAsync();
+        try
+        {
+            await store.Entered.WaitAsync(Timeout);
+            await wss.DisposeAsync().AsTask().WaitAsync(OneSecond);
+            Assert.Equal(0, server.ChannelListener!.SessionCount);
+            Assert.Equal(1, server.RunningRounds);
+            Assert.False(stop.IsCompleted);
+        }
+        finally
+        {
+            store.Release();
+        }
+
+        await stop.WaitAsync(Timeout);
+        Assert.False(server.Shutdown.Failed);
+        Assert.Equal(id, Assert.Single(records.Snapshot()).Envelope.RoundId);
+        Assert.Equal(0, server.RunningRounds);
+    }
+
+    [Fact]
+    public async Task Failed_abort_during_flush_preserves_the_shutdown_error_and_fails_the_host()
+    {
+        using var logs = new CapturingLoggerProvider();
+        var store = new GatedRoundStore(new FailingStore());
+        await using var server = await TestServer.StartAsync(roundStore: store, logs: logs);
+        await using var wss = await SignedInAsync(server, Player);
+        long id = await StartRoundAsync(wss, waitForTarget: false);
+        Task stop = server.StopAsync();
+        try
+        {
+            await store.Entered.WaitAsync(Timeout);
+        }
+        finally
+        {
+            store.Release();
+        }
+
+        Assert.Equal(RankedErrorCodes.ServerShutdown, (await NextAsync<ServerErrorMessage>(wss)).Code);
+        await stop.WaitAsync(Timeout);
+        Assert.True(server.Shutdown.Failed);
+        Assert.Empty(server.Shutdown.UnfinishedIds);
+        Assert.Equal(0, server.RunningRounds);
+        Assert.Contains(logs.Lines, line => line.Contains(id.ToString(CultureInfo.InvariantCulture), StringComparison.Ordinal));
+        Assert.DoesNotContain(logs.Lines, line => line.Contains("private detail", StringComparison.Ordinal));
+    }
 
     [Fact]
     public async Task An_idle_connection_is_closed_with_serverShutdown_as_the_drain_starts()
@@ -454,6 +705,14 @@ public class ShutdownTests
                 $"expected {typeof(T).Name}, but received {message?.ToString() ?? $"a close ({connection.CloseReason})"}");
             message = null;
         }
+    }
+
+    private sealed class FailingStore : IRoundStore
+    {
+        public Admission CheckIn(ulong steamId, DateTimeOffset now) => new(false, null);
+        public SaveReceipt Save(RankedRoundRecord record, DateTimeOffset finishedUtc) => throw new InvalidOperationException("private detail");
+        public BoardSnapshot ReadBoard(ulong caller, ulong[]? friendIds) => throw new NotSupportedException();
+        public void Probe() => throw new NotSupportedException();
     }
 
     private static async Task WaitUntilAsync(Func<bool> condition, string what)

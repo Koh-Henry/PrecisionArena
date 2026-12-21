@@ -186,9 +186,10 @@ internal sealed partial class PlayerConnection
         _channel = null;
     }
 
-    /// <summary>RunAsync tears down the channel outside the lock before posting the closing error on WSS.</summary>
-    private void FinishDelivery(CloseDelivery delivery)
+    /// <summary>Completes once the channel has been torn down outside the lock and the final WSS frame posted.</summary>
+    private async Task<WebSocketCloseStatus> FinishDeliveryAsync()
     {
+        CloseDelivery delivery = await _closing.Task;
         delivery.Channel?.Session.Close(ConnectionClosedReason);
 
         if (delivery.Error is { } error)
@@ -197,5 +198,6 @@ internal sealed partial class PlayerConnection
         }
 
         _outbox.Complete();
+        return delivery.Status;
     }
 }

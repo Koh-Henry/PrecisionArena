@@ -93,9 +93,9 @@ public static class RankedServerHost
         builder.Services.AddSingleton(registry);
         builder.Services.AddSingleton<IRoundCount>(registry);
         builder.Services.AddSingleton<ServerStats>();
+        builder.Services.AddSingleton<ShutdownStatus>();
         builder.Services.AddSingleton(services => new RankedWriter(store, options.MaxRounds,
             services.GetRequiredService<ServerStats>(), services.GetRequiredService<ILogger<RankedWriter>>()));
-        builder.Services.AddHostedService<WriterLifetime>();
         builder.Services.AddHostedService<ServerStatsLog>();
         logging?.Invoke(builder.Logging);
         builder.Services.AddSingleton<RoundScheduler>();
@@ -114,7 +114,8 @@ public static class RankedServerHost
         }
 
         builder.Services.AddHostedService(services => new ShutdownDrain(
-            options, registry, services.GetService<ChannelListener>(), services.GetRequiredService<ILogger<ShutdownDrain>>()));
+            options, registry, services.GetRequiredService<RankedWriter>(), services.GetRequiredService<ShutdownStatus>(),
+            services.GetService<ChannelListener>(), services.GetRequiredService<ILogger<ShutdownDrain>>()));
 
         // .NET's default of 30 s would cut the drain short.
         builder.Services.Configure<HostOptions>(host => host.ShutdownTimeout = TimeSpan.FromMilliseconds(options.ShutdownDrainMs) + ShutdownMargin);
@@ -133,13 +134,6 @@ public static class RankedServerHost
         });
         app.Map(RankedProtocol.Path, (RequestDelegate)AcceptAsync);
         return app;
-    }
-
-    // StopAsync runs after the shutdown drain has submitted the last aborts.
-    private sealed class WriterLifetime(RankedWriter writer) : IHostedService
-    {
-        public Task StartAsync(CancellationToken cancellationToken) => Task.CompletedTask;
-        public Task StopAsync(CancellationToken cancellationToken) => writer.FinishAsync(cancellationToken);
     }
 
     private static void StartChannel(WebApplication app)
@@ -198,7 +192,7 @@ public static class RankedServerHost
                 services.GetService<ChannelTokens<PlayerConnection>>(),
                 listener is null ? 0 : options.ChannelAdvertisedPort ?? listener.Port,
                 services.GetRequiredService<ILogger<PlayerConnection>>());
-            await connection.RunAsync(context.RequestAborted);
+            await connection.RunAsync(context.RequestAborted, services.GetRequiredService<ShutdownStatus>());
         }
     }
 

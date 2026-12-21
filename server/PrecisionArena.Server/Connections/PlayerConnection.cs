@@ -140,25 +140,27 @@ internal sealed partial class PlayerConnection : ITickable, IFrameSink
     /// when no round is running, otherwise once its round has ended and the game has had its result, and at the latest as
     /// the drain ends.
     /// </summary>
-    public async Task RunAsync(CancellationToken aborted)
+    public async Task RunAsync(CancellationToken aborted, ShutdownStatus? shutdown = null)
     {
         using var abort = CancellationTokenSource.CreateLinkedTokenSource(aborted);
         _aborted = abort.Token;
         _scheduler.Register(this);
         Task sending = _pump.SendLoopAsync(_aborted);
-        Task receiving = _pump.ReceiveLoopAsync(_aborted);
         try
         {
-            CloseDelivery delivery;
-            // Either callback runs at once when its token was cancelled before this connection got here.
+            Task receiving;
+            WebSocketCloseStatus status;
+            var posting = FinishDeliveryAsync();
+            // Install both callbacks before the receive loop can admit a round. Keep them until the
+            // last post, even if the write already settled and released its place.
             using (_registry.DrainStarted.Register(OnDrainStarted))
-            using (_registry.DrainEnded.Register(OnDrainEnded))
+            using (_registry.DrainEnded.Register(() => OnDrainEnded(shutdown, posting)))
             {
-                delivery = await _closing.Task;
+                receiving = _pump.ReceiveLoopAsync(_aborted);
+                status = await posting;
             }
 
-            FinishDelivery(delivery);
-            await _pump.FinishAsync(sending, receiving, delivery.Status, abort);
+            await _pump.FinishAsync(sending, receiving, status, abort);
             Task? verification;
             lock (_gate)
             {
@@ -189,8 +191,9 @@ internal sealed partial class PlayerConnection : ITickable, IFrameSink
         }
     }
 
-    private void OnDrainEnded()
+    private void OnDrainEnded(ShutdownStatus? shutdown, Task posting)
     {
+        shutdown?.TrackDelivery(posting);
         lock (_gate)
         {
             FailStoppingLocked();

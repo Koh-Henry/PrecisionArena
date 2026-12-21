@@ -2,6 +2,7 @@ using System;
 using System.Security.Cryptography.X509Certificates;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using PrecisionArena.Server;
 
@@ -54,12 +55,12 @@ verifier.Start();
 try
 {
     WebApplication app = RankedServerHost.Build(options, certificate, verifier, new InMemoryRoundStore());
+    var shutdown = app.Services.GetRequiredService<ShutdownStatus>();
     await app.RunAsync();
+    return shutdown.Failed ? 1 : 0;
 }
 finally
 {
     verifier.Dispose();
     steam!.Dispose();
 }
-
-return 0;

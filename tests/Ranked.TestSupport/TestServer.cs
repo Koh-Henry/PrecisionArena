@@ -23,6 +23,7 @@ public sealed class TestServer : IAsyncDisposable
         WebApplication app, int port, ChannelListener? channelListener, X509Certificate2 certificate, FakeIdentityVerifier verifier, IRoundStore store)
     {
         Stats = app.Services.GetRequiredService<ServerStats>();
+        Shutdown = app.Services.GetRequiredService<ShutdownStatus>();
         _app = app;
         Port = port;
         ChannelListener = channelListener;
@@ -52,6 +53,8 @@ public sealed class TestServer : IAsyncDisposable
     public InMemoryRoundStore Store => _memory ?? throw new InvalidOperationException("This server uses a custom round store.");
 
     public int RunningRounds => _rounds.RunningRounds;
+
+    public ShutdownStatus Shutdown { get; }
 
     /// <summary>The counts behind the stats log; taking a snapshot resets them, so a test that does needs a long StatsIntervalMs.</summary>
     public ServerStats Stats { get; }
