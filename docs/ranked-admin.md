@@ -4,7 +4,9 @@ Run these commands on the server as the operator. They exit without starting Ste
 
 ## Select the database
 
-Use the same absolute local file path as the server in `Ranked:DatabasePath` or its environment override `Ranked__DatabasePath`. Keep the file outside the publish directory. Only normal server startup initializes a database. Admin commands refuse missing files and unknown schemas.
+Set `Ranked:DatabasePath` or its environment override `Ranked__DatabasePath` to the same absolute local file path for the server and every command. Create the parent directory first. Keep production data outside the publish tree so replacing the server binaries preserves the database, SQLite sidecars and maintenance lock. The [development example](../README.md#ranked-server-development) uses a disposable file.
+
+Only normal server startup can initialize a database. It takes the exclusive maintenance lock before opening the file and holds it through shutdown. A missing setting, relative path, busy lock or failed initialization stops startup with exit code `1`. Check the path, permissions, running server and schema before retrying. The server never falls back to in-memory results. Admin commands refuse missing files and unknown schemas.
 
 Restrict the database directory, backups and restore directories to the service account and trusted operators. They contain Steam IDs, private decisions and replays with round keys. Use a single path for each database, including its adjacent lock and SQLite files. Avoid hard links. Keep credentials and personal details out of reasons. Shell history and process listings can capture arguments.
 
@@ -15,6 +17,12 @@ $env:Ranked__DatabasePath = 'D:\ArenaData\ranked.db'
 dotnet .\PrecisionArena.Server.dll admin stats
 dotnet .\PrecisionArena.Server.dll admin verify all
 ~~~
+
+## Upgrade and restart
+
+Deploy the server and game with [ranked wire v3](decisions/0004-ranked-durable-results.md) together. Older builds receive `versionMismatch` on sign-in. Allow more than 85 seconds for the default graceful stop, including the round drain and final saves. Keep the same database path on restart. Run `admin stats` and `admin verify all` to check the retained records and replays.
+
+An official result follows a committed save. The host logs the round ID and `saveFailed` for a definite failure or `saveUnconfirmed` if it cannot determine whether the commit succeeded. Check `admin verify <roundId>` before drawing conclusions from a missing acknowledgement. The host refuses new starts while storage is unhealthy and resumes after a successful write probe or restart.
 
 ## Commands
 

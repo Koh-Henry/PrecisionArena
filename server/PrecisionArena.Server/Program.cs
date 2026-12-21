@@ -6,61 +6,63 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using PrecisionArena.Server;
 
-// Options come from the "Ranked" section of appsettings.json, overridden by environment variables (Ranked__Port).
-IConfiguration configuration;
+// Startup exceptions can contain paths, credentials or SQL details. Report only the failed step.
+string diagnostic = "Could not load the ranked configuration.";
 try
 {
-    configuration = new ConfigurationBuilder()
+    var configuration = new ConfigurationBuilder()
         .SetBasePath(AppContext.BaseDirectory)
         .AddJsonFile("appsettings.json", optional: true)
         .AddEnvironmentVariables()
         .Build();
-}
-catch (Exception) when (args.Length > 0)
-{
-    Console.Error.WriteLine("Could not load the ranked configuration.");
-    return 1;
-}
 
-// Only a launch without arguments starts the host. Even a mistyped command stays local.
-if (args.Length > 0)
-{
-    string[] command = args[0] == "admin" ? args[1..] : [];
-    return AdminCommand.Run(command, configuration["Ranked:DatabasePath"] ?? "", Console.Out, Console.Error);
-}
+    // Only a launch without arguments starts the host. Even a mistyped command stays local.
+    if (args.Length > 0)
+    {
+        string[] command = args[0] == "admin" ? args[1..] : [];
+        return AdminCommand.Run(command, configuration["Ranked:DatabasePath"] ?? "", Console.Out, Console.Error);
+    }
 
-RankedServerOptions options = configuration.GetSection("Ranked").Get<RankedServerOptions>() ?? new RankedServerOptions();
+    var options = configuration.GetSection("Ranked").Get<RankedServerOptions>() ?? new RankedServerOptions();
 
-if (string.IsNullOrWhiteSpace(options.CertificatePath))
-{
-    Console.Error.WriteLine("Ranked:CertificatePath must point to a PFX file");
-    return 1;
-}
+    diagnostic = "Could not initialize ranked storage. Check the absolute Ranked:DatabasePath, access and maintenance lock.";
+    var database = new RankedDatabase(options.DatabasePath);
+    // Keep confirmed erasure and other servers out until the host has drained and shut down.
+    using var lease = database.AcquireMaintenance();
+    database.Initialize();
 
-// Exportable: the round channel hands the same key to BouncyCastle for DTLS.
-using X509Certificate2 certificate = X509CertificateLoader.LoadPkcs12FromFile(
-    options.CertificatePath, options.CertificatePassword, X509KeyStorageFlags.Exportable);
+    diagnostic = "Could not load the ranked certificate. Check Ranked:CertificatePath and the PFX password.";
+    if (string.IsNullOrWhiteSpace(options.CertificatePath))
+    {
+        Console.Error.WriteLine(diagnostic);
+        return 1;
+    }
 
-// Ranked sign-in is Steam's: the game server logs on anonymously and checks every ticket. Without Steam the server won't start.
-string version = (typeof(RankedServerOptions).Assembly.GetName().Version ?? new Version(1, 0, 0, 0)).ToString(4);
-if (!SteamworksGameServerApi.TryStart(SteamIdentityVerifier.SpacewarAppId, (ushort)options.Port, version, out SteamworksGameServerApi? steam, out string steamError))
-{
-    Console.Error.WriteLine($"Steam could not start: {steamError}");
-    return 1;
-}
+    // Exportable: the round channel hands the same key to BouncyCastle for DTLS.
+    using var certificate = X509CertificateLoader.LoadPkcs12FromFile(
+        options.CertificatePath, options.CertificatePassword, X509KeyStorageFlags.Exportable);
 
-using ILoggerFactory loggerFactory = LoggerFactory.Create(b => b.AddConsole());
-var verifier = new SteamIdentityVerifier(steam!, SteamIdentityVerifier.SpacewarAppId, loggerFactory.CreateLogger<SteamIdentityVerifier>());
-verifier.Start();
-try
-{
-    WebApplication app = RankedServerHost.Build(options, certificate, verifier, new InMemoryRoundStore());
+    diagnostic = "Steam could not start. Check the Steam game server installation.";
+    string version = (typeof(RankedServerOptions).Assembly.GetName().Version ?? new Version(1, 0, 0, 0)).ToString(4);
+    if (!SteamworksGameServerApi.TryStart(SteamIdentityVerifier.SpacewarAppId, (ushort)options.Port, version, out var steam, out _))
+    {
+        Console.Error.WriteLine(diagnostic);
+        return 1;
+    }
+
+    using var api = steam!;
+    using ILoggerFactory loggerFactory = LoggerFactory.Create(b => b.AddConsole());
+    using var verifier = new SteamIdentityVerifier(api, SteamIdentityVerifier.SpacewarAppId, loggerFactory.CreateLogger<SteamIdentityVerifier>());
+    verifier.Start();
+
+    diagnostic = "The ranked host failed. Check the server configuration and listening ports.";
+    WebApplication app = RankedServerHost.Build(options, certificate, verifier, new RankedStore(database));
     var shutdown = app.Services.GetRequiredService<ShutdownStatus>();
     await app.RunAsync();
     return shutdown.Failed ? 1 : 0;
 }
-finally
+catch (Exception)
 {
-    verifier.Dispose();
-    steam!.Dispose();
+    Console.Error.WriteLine(diagnostic);
+    return 1;
 }

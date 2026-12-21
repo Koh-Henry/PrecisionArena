@@ -1,6 +1,12 @@
+using System;
+using System.IO;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
+using PrecisionArena.ClientCore;
+using PrecisionArena.Protocol;
 using PrecisionArena.Ranked.TestSupport;
+using PrecisionArena.Server;
 using Xunit;
 
 namespace PrecisionArena.Ranked.IntegrationTests;
@@ -10,6 +16,89 @@ using PrecisionArena.RankedBot;
 
 public class FullRoundTests
 {
+    private const ulong Player = 76561198000000001;
+    private const ulong OtherPlayer = 76561198000000002;
+
+    [Fact(Timeout = 150_000)]
+    public async Task Committed_best_survives_restart()
+    {
+        Assert.Equal(3, RankedProtocol.Version);
+        var directory = Directory.CreateTempSubdirectory();
+        try
+        {
+            string path = Path.Combine(directory.FullName, "ranked.sqlite");
+            var (savedRank, savedScore, otherScore) = await PlayAndStopAsync(path);
+
+            var reopened = new RankedDatabase(path);
+            using var lease = reopened.AcquireMaintenance();
+            reopened.Initialize();
+            await using var server = await TestServer.StartAsync(roundStore: new RankedStore(reopened));
+            var clock = new StopwatchClock();
+            using var connection = new RankedConnection(new WebSocketRankedTransport(clock), clock);
+            var welcome = await connection.SignInAsync(server.Endpoint, new FakeSteamIdentity(Player), "restart", "none", default);
+            Assert.Equal(savedRank, welcome.Best!.Rank);
+            Assert.Equal(savedScore, welcome.Best.Score);
+
+            var board = new LeaderboardClient(connection);
+            board.Begin(friends: null);
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            BoardReply? reply;
+            while ((reply = board.Pump()) is null)
+            {
+                await Task.Delay(10, timeout.Token);
+            }
+
+            Assert.False(reply.Busy);
+            Assert.Equal(2, reply.Entries.Length);
+            var own = Assert.Single(reply.Entries, entry => entry.SteamId == Player);
+            Assert.Equal(own, reply.YourEntry);
+            Assert.Equal(savedRank, own.Rank);
+            Assert.Equal(savedScore, own.Score);
+            Assert.Equal(otherScore, Assert.Single(reply.Entries, entry => entry.SteamId == OtherPlayer).Score);
+
+            using var output = new StringWriter();
+            using var error = new StringWriter();
+            Assert.Equal(0, AdminCommand.Run(["stats"], path, output, error));
+            Assert.Contains("completed=2 aborted=1", output.ToString());
+            Assert.Contains("replays=3 eligible=2", output.ToString());
+            int verifyAllExit = AdminCommand.Run(["verify", "all"], path, output, error);
+            Assert.Equal(0, verifyAllExit);
+            Assert.Contains("checked=3 failed=0", output.ToString());
+            Assert.Empty(error.ToString());
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    private static async Task<(int Rank, int Score, int OtherScore)> PlayAndStopAsync(string path)
+    {
+        var database = new RankedDatabase(path);
+        using var lease = database.AcquireMaintenance();
+        database.Initialize();
+        await using var server = await TestServer.StartAsync(roundStore: new RankedStore(database));
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(125));
+        var reports = await Task.WhenAll(
+            new RankedBot(server.Endpoint, new FakeSteamIdentity(Player), new BotOptions(Seed: 1)).PlayRoundAsync(timeout.Token),
+            new RankedBot(server.Endpoint, new FakeSteamIdentity(OtherPlayer), new BotOptions(Seed: 2, UseChannel: false)).PlayRoundAsync(timeout.Token));
+        Assert.Equal((RankedTransports.Channel, RankedTransports.Wss), (reports[0].Transport, reports[1].Transport));
+        Assert.All(reports, report => Assert.Equal("completed", report.Result.Terminal));
+
+        // Capture the standing once both scores count. An abort must survive too, without replacing the best.
+        await using var client = await RawRankedClient.ConnectAsync(server.Port);
+        var saved = (await client.SignInAsync(Player)).Best!;
+        Assert.Equal(reports[0].Result.Score, saved.Score);
+        await client.SendAsync(new StartRoundMessage());
+        var start = await client.ReceiveAsync<RoundStartingMessage>(TimeSpan.FromSeconds(5));
+        await client.SendAsync(new StopRoundMessage { RoundId = start.RoundId, Reason = RankedStopReasons.Restart });
+        var abort = await client.ReceiveAsync<RoundEndedMessage>(TimeSpan.FromSeconds(5));
+        Assert.Equal((start.RoundId, "aborted", "restart"), (abort.RoundId, abort.Terminal, abort.AbortReason));
+        Assert.False(abort.NewBest);
+        Assert.Null(abort.Rank);
+        return (saved.Rank, saved.Score, reports[1].Result.Score);
+    }
+
     [Fact(Timeout = 150_000)]
     public async Task Two_bots_play_full_ranked_rounds_at_once_and_get_official_results()
     {

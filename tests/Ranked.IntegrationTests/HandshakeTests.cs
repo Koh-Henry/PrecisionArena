@@ -168,6 +168,18 @@ public class HandshakeTests
     }
 
     [Fact]
+    public async Task Old_wire_cannot_award_memory_only_results()
+    {
+        await using var server = await TestServer.StartAsync();
+        await using var client = await RawRankedClient.ConnectAsync(server.Port);
+        await client.SendAsync(Hello(Player, FakeIdentityVerifier.TicketFor(Player)) with { ProtocolVersion = 2 });
+
+        await AssertClosedWithError(client, "versionMismatch");
+        Assert.Equal(0, server.Verifier.Calls);
+        Assert.Empty(server.Store.Snapshot());
+    }
+
+    [Fact]
     public async Task A_protocol_version_mismatch_closes_with_versionMismatch()
     {
         await using var server = await TestServer.StartAsync();

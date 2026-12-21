@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
 using PrecisionArena.Protocol;
@@ -86,6 +87,35 @@ public class RankedConnectionTests
         Assert.Equal(RankedConnectionState.Ready, connection.State);
         Assert.Same(Fakes.Welcome, connection.Welcome);
         Assert.False(connection.TryDequeue(out _, out _));
+    }
+
+    [Fact]
+    public async Task Old_wire_cannot_award_memory_only_results()
+    {
+        var clock = new FakeClock();
+        var transport = new FakeRankedTransport();
+        using var connection = new RankedConnection(transport, clock);
+        using var session = new RankedSessionClient(connection, clock);
+        var ends = new List<SessionResultDto>();
+        session.Completed += ends.Add;
+        SessionError? refused = null;
+        session.Failed += error => refused = error;
+        var identity = Identity();
+        var signIn = connection.SignInAsync(Fakes.Endpoint, identity, "b1", "none", default);
+        var hello = Assert.IsType<HelloMessage>(await transport.NextSentAsync());
+        Assert.Equal(3, hello.ProtocolVersion);
+        transport.Deliver(new ServerErrorMessage { Code = "versionMismatch", Message = "protocol version 3 is not 2" });
+
+        var failure = await Assert.ThrowsAsync<RankedSignInException>(() => signIn);
+        session.Start(new SessionStartRequest { SchemaVersion = 1, RulesetId = "chaos_click_v1", InputCategory = "bot", CustomRules = null });
+        session.Pump();
+        Assert.Equal("versionMismatch", failure.Code);
+        Assert.Equal(SessionErrorCodes.NotSignedIn, refused?.Code);
+        Assert.Equal(RankedConnectionState.Closed, connection.State);
+        Assert.Null(connection.Welcome);
+        Assert.Single(transport.Sent);
+        Assert.Equal(1, identity.Cancels);
+        Assert.Empty(ends);
     }
 
     [Fact]

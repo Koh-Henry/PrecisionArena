@@ -1,0 +1,25 @@
+# ADR-0004: Durable ranked results on wire version 3
+
+- **Status** Accepted
+- **Date** 2026-12-21
+
+## Context
+
+[ADR-0003](0003-ranked-server-dotnet-round-channel.md) established the WSS lobby and UDP round channel. A v2 server could acknowledge a score held only in memory. A player could see an official result and lose it on restart. The game needs a clear signal that the host can preserve a result and show it again at sign-in.
+
+## Decision
+
+Require ranked wire version **3** on the existing `/ranked/v1` endpoint. Reject any other version with `versionMismatch` before ticket verification. The game sends v3 and stops on a mismatch. It never retries with v2.
+
+The Kestrel host owns SQLite. It takes an exclusive maintenance lock, initializes the configured database before admission and keeps the lock through shutdown. A bounded writer commits each completed or aborted round and its replay together. Both round transports use this writer. Only a confirmed commit permits `roundEnded`. The result includes the best and rank decision from that transaction.
+
+Sign-in returns the player's current best and global rank in `welcome.best`. Top and Friends queries use paged WSS replies even after a channel binds. The game assembles a complete reply before replacing its standings. SQLite and local maintenance commands remain on the server.
+
+## Consequences
+
+- Deploy matching game and server builds. A v3 game refuses a v2 host, and a v3 host refuses a v2 game. Earlier in-memory results have no durable history to migrate.
+- Confirmation adds the save time. A definite failure yields `saveFailed`. An uncertain commit yields `saveUnconfirmed`. A lost acknowledgement can also leave the game uncertain. Never retry an uncertain insert or invent an award.
+- Keep the live database outside the publish tree. Follow the [operator guide](../ranked-admin.md) for verification, backup, restore and erasure.
+- Practice, Chaos v1 scoring, board identity, timing and round transport are unchanged. Ranked records stay at format 2. Audit retains the protocol claims recorded with each replay.
+
+See the [ranked storage and leaderboard design](../superpowers/specs/2026-12-21-ranked-storage-and-board-design.md) for ranking, paging and failure rules.
