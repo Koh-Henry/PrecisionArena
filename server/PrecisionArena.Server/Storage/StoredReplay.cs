@@ -12,7 +12,8 @@ namespace PrecisionArena.Server;
 
 internal sealed record StoredReplay(byte[] Hash, byte[] Gzip)
 {
-    private const byte Marker = 0xff;
+    private const int HeaderBytes = 10;
+    private const int TrailerBytes = 8;
     private static readonly UTF8Encoding Utf8 = new(false, throwOnInvalidBytes: true);
 
     internal static StoredReplay Pack(RankedRoundRecord record)
@@ -24,27 +25,22 @@ internal sealed record StoredReplay(byte[] Hash, byte[] Gzip)
         }
 
         byte[] bytes = Utf8.GetBytes(json);
-        return new StoredReplay(SHA256.HashData(bytes), Compress(bytes));
-    }
-
-    private static byte[] Compress(ReadOnlySpan<byte> bytes)
-    {
+        byte[] hash = SHA256.HashData(bytes);
         using var output = new MemoryStream();
         using (var gzip = new GZipStream(output, CompressionLevel.Optimal, leaveOpen: true))
         {
             gzip.Write(bytes);
         }
 
-        return output.ToArray();
+        return new StoredReplay(hash, output.ToArray());
     }
 
     internal RankedRoundRecord Unpack()
     {
-        // One gzip member. GZipStream can report EOF on a truncated trailer. Check ISIZE
-        // independently and bound the actual output even when that size is forged.
-        if (Gzip.Length < 18)
+        // Pack writes a single member with no optional gzip header fields.
+        if (Gzip.Length <= HeaderBytes + TrailerBytes || Gzip[3] != 0)
         {
-            throw new InvalidDataException("Truncated ranked replay.");
+            throw new InvalidDataException("Invalid ranked replay framing.");
         }
 
         uint size = BinaryPrimitives.ReadUInt32LittleEndian(Gzip.AsSpan(^4));
@@ -54,13 +50,21 @@ internal sealed record StoredReplay(byte[] Hash, byte[] Gzip)
         }
 
         byte[] bytes = new byte[size];
-        using var input = new ReplayInput(Gzip);
-        using var gzip = new GZipStream(input, CompressionMode.Decompress);
-        if (gzip.ReadAtLeast(bytes, bytes.Length, throwOnEndOfStream: false) != bytes.Length
-            || gzip.ReadByte() != Marker || !input.MarkerSupplied || gzip.ReadByte() != -1)
+        // GZipStream checks the header and CRC but accepts extra members and trailing
+        // garbage. Independently require one complete DEFLATE stream up to the trailer.
+        using (var payload = new DeflatePayload(Gzip))
+        using (var deflate = new DeflateStream(payload, CompressionMode.Decompress))
         {
-            throw new InvalidDataException("Ranked replay length mismatch.");
+            ReadPayload(deflate, bytes);
+            if (payload.Position != payload.Length)
+            {
+                throw new InvalidDataException("Trailing ranked replay data.");
+            }
         }
+
+        using var input = new MemoryStream(Gzip, writable: false);
+        using var gzip = new GZipStream(input, CompressionMode.Decompress);
+        ReadPayload(gzip, bytes);
 
         if (!SHA256.HashData(bytes).AsSpan().SequenceEqual(Hash))
         {
@@ -85,28 +89,28 @@ internal sealed record StoredReplay(byte[] Hash, byte[] Gzip)
         }
     }
 
-    // GZipStream ignores trailing garbage, even when it has read it into its buffer.
-    // It only continues to a second gzip member at a valid boundary. Supply that
-    // member in a separate read so buffered replay output cannot stand in for it.
-    private sealed class ReplayInput(byte[] data) : MemoryStream(data, writable: false)
+    private static void ReadPayload(Stream stream, byte[] bytes)
     {
-        private static readonly byte[] MarkerMember = Compress([Marker]);
-        private int _offset;
+        if (stream.ReadAtLeast(bytes, bytes.Length, throwOnEndOfStream: false) != bytes.Length || stream.ReadByte() != -1)
+        {
+            throw new InvalidDataException("Ranked replay length mismatch.");
+        }
+    }
 
-        internal bool MarkerSupplied => _offset == MarkerMember.Length;
-
+    // Withhold the last byte from read-ahead. The inflater must request it to reach
+    // the end of the final block, and must finish without asking for another byte.
+    private sealed class DeflatePayload(byte[] data)
+        : MemoryStream(data, HeaderBytes, data.Length - HeaderBytes - TrailerBytes, writable: false)
+    {
         public override int Read(byte[] buffer, int offset, int count)
         {
-            int read = base.Read(buffer, offset, count);
-            if (read != 0)
+            int remaining = (int)(Length - Position);
+            if (remaining == 0 && count > 0)
             {
-                return read;
+                throw new InvalidDataException("Truncated ranked replay data.");
             }
 
-            int length = Math.Min(count, MarkerMember.Length - _offset);
-            MarkerMember.AsSpan(_offset, length).CopyTo(buffer.AsSpan(offset));
-            _offset += length;
-            return length;
+            return base.Read(buffer, offset, remaining > 1 ? Math.Min(remaining - 1, count) : count);
         }
     }
 }

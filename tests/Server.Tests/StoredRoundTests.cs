@@ -218,10 +218,32 @@ public sealed class StoredRoundTests
     }
 
     [Theory]
+    [InlineData(CompressionLevel.Fastest)]
+    [InlineData(CompressionLevel.NoCompression)]
+    public void A_single_member_can_use_different_compression_and_header_timestamp(CompressionLevel level)
+    {
+        string json = RankedRecordSerializer.Serialize(RankedFileFixture.Read(Completed));
+        byte[] bytes = Encoding.UTF8.GetBytes(json);
+        using var buffer = new MemoryStream();
+        using (var gzip = new GZipStream(buffer, level, leaveOpen: true))
+        {
+            gzip.Write(bytes);
+        }
+
+        byte[] compressed = buffer.ToArray();
+        compressed[4] = 1; // MTIME
+        var replay = new StoredReplay(SHA256.HashData(bytes), compressed);
+        Assert.Equal(json, RankedRecordSerializer.Serialize(replay.Unpack()));
+    }
+
+    [Theory]
     [InlineData("truncated")]
     [InlineData("trailing")]
     [InlineData("repeatedTrailer")]
     [InlineData("partialHeader")]
+    [InlineData("partialExtraField")]
+    [InlineData("emptyPrefixMember")]
+    [InlineData("shortDeflate")]
     [InlineData("checksum")]
     [InlineData("oversized")]
     [InlineData("invalidUtf8")]
@@ -266,6 +288,19 @@ public sealed class StoredRoundTests
         else if (damage == "partialHeader")
         {
             compressed = [.. compressed, 0x1f, 0x8b, 0x08, 0, .. compressed[^4..]];
+        }
+        else if (damage == "partialExtraField")
+        {
+            // The second header declares 14 extra bytes but only four exist in the blob.
+            compressed = [.. compressed, 0x1f, 0x8b, 0x08, 0x04, 0, 0, 0, 0, 0, 0, 14, 0, .. compressed[^4..]];
+        }
+        else if (damage == "emptyPrefixMember")
+        {
+            compressed = [0x1f, 0x8b, 0x08, 0, 0, 0, 0, 0, 0, 0xff, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, .. compressed];
+        }
+        else if (damage == "shortDeflate")
+        {
+            compressed = [.. compressed[..^9], .. compressed[^8..]];
         }
         else if (damage == "checksum")
         {
