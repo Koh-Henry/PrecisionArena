@@ -22,6 +22,8 @@ public sealed class RankedCoordinator(IRankedEnvironment environment, ISessionCl
     public long AttemptId { get; private set; }
     public RankedView View { get; private set; }
     public RankedNotice? Notice { get; private set; }
+    /// <summary>Available from an accepted welcome until this attempt disconnects.</summary>
+    public RankedLobby Lobby => _active?.Lobby ?? throw new InvalidOperationException("No signed-in ranked lobby.");
     public event Action? Changed;
 
     public void Open()
@@ -49,6 +51,19 @@ public sealed class RankedCoordinator(IRankedEnvironment environment, ISessionCl
         Show(RankedView.Closed);
     }
 
+    public void Select(string kind)
+    {
+        if (View != RankedView.Lobby) return;
+
+        Lobby.Select(kind);
+        Changed?.Invoke();
+    }
+
+    public void Refresh()
+    {
+        if (View == RankedView.Lobby) Select(Lobby.Kind);
+    }
+
     public void Pump()
     {
         while (_arrivals.TryDequeue(out var arrival))
@@ -65,14 +80,19 @@ public sealed class RankedCoordinator(IRankedEnvironment environment, ISessionCl
         }
 
         if (_active is not { } active) return;
+        bool changed = false;
+        RankedNotice? problem = null;
         try
         {
-            active.Board.Pump();
+            problem = active.Lobby.Pump(out changed);
         }
         catch (InvalidDataException)
         {
-            Problem(RankedNotice.ForCode(RankedSignInException.ConnectionFailed));
-            return;
+            problem = new RankedNotice("Invalid leaderboard response.", "Reconnect to refresh the leaderboard.", true);
+        }
+        catch (InvalidOperationException) when (active.Connection.State == RankedConnectionState.Closed)
+        {
+            // A close raced Begin. Drain the session for the server's specific reason below.
         }
 
         active.Session.Pump();
@@ -80,9 +100,17 @@ public sealed class RankedCoordinator(IRankedEnvironment environment, ISessionCl
         {
             Problem(RankedNotice.ForCode(code));
         }
+        else if (problem is not null)
+        {
+            Problem(problem);
+        }
         else if (View == RankedView.SigningIn)
         {
             Show(RankedView.Lobby);
+        }
+        else if (changed)
+        {
+            Changed?.Invoke();
         }
     }
 
@@ -142,6 +170,7 @@ public sealed class RankedCoordinator(IRankedEnvironment environment, ISessionCl
 
     private void Disconnect()
     {
+        _active?.Lobby.Close();
         _active?.Session.Dispose();
         _active = null;
         if (_stop is not { } stop) return;
@@ -188,7 +217,8 @@ public sealed class RankedCoordinator(IRankedEnvironment environment, ISessionCl
 
     private sealed class ActiveSession(SignedIn welcome, ISessionClock clock)
     {
+        public RankedConnection Connection { get; } = welcome.Connection;
         public RankedSessionClient Session { get; } = new(welcome.Connection, clock, awaitStop: true);
-        public LeaderboardClient Board { get; } = new(welcome.Connection);
+        public RankedLobby Lobby { get; } = new(welcome.Connection, welcome.Identity, clock);
     }
 }

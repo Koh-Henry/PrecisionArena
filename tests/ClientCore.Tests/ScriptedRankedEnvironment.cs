@@ -43,6 +43,8 @@ internal sealed class ScriptedRankedEnvironment : IRankedEnvironment
     public Action? Shutdown { get; init; }
     public Exception? ConnectFailure { get; init; }
     public Func<CancellationToken, Task<byte[]>> Ticket { get; init; } = _ => Task.FromResult<byte[]>([1, 2]);
+    public Func<CancellationToken, Task<ulong[]>> Friends { get; init; } = _ => Task.FromResult<ulong[]>([]);
+    public Func<ulong, CancellationToken, Task<string?>> Name { get; init; } = (_, _) => Task.FromResult<string?>(null);
 
     public RankedConfig ReadConfig()
     {
@@ -88,12 +90,21 @@ internal sealed class ScriptedRankedEnvironment : IRankedEnvironment
         }
     }
 
+    public async Task<FakeRankedTransport> OpenLobbyAsync(RankedCoordinator app, BestEntryDto? best = null)
+    {
+        app.Open();
+        var server = await NextHelloAsync();
+        server.Deliver(Welcome with { Best = best });
+        await PumpUntilAsync(app, RankedView.Lobby);
+        return server;
+    }
+
     private sealed class Identity(ScriptedRankedEnvironment owner) : IRankedIdentity
     {
         public ulong SteamId => Player;
         public Task<byte[]> GetTicketAsync(CancellationToken token) => owner.Ticket(token);
-        public Task<ulong[]> GetImmediateFriendsAsync(CancellationToken token) => Task.FromResult<ulong[]>([]);
-        public Task<string?> GetNameAsync(ulong id, CancellationToken token) => Task.FromResult<string?>(null);
+        public Task<ulong[]> GetImmediateFriendsAsync(CancellationToken token) => owner.Friends(token);
+        public Task<string?> GetNameAsync(ulong id, CancellationToken token) => owner.Name(id, token);
 
         public void CancelTicket()
         {
