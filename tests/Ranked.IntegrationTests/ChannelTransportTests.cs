@@ -24,6 +24,70 @@ public class ChannelTransportTests(ITestOutputHelper output)
     private static readonly TimeSpan TwoSeconds = TimeSpan.FromSeconds(2);
 
     [Fact]
+    public async Task Leaderboard_uses_WSS_even_when_the_round_channel_is_bound()
+    {
+        await using var server = await TestServer.StartAsync();
+        using var game = new Game();
+        await game.SignInAsync(server);
+        await WaitForChannelAsync(game, ChannelState.Bound, TwoSeconds);
+
+        var board = new LeaderboardClient(game.Connection);
+        var friends = new ulong[126];
+        Array.Fill(friends, ulong.MaxValue);
+        int id = board.Begin(friends);
+        BoardReply? reply = null;
+        await WaitUntilAsync(() => (reply = board.Pump()) is not null, TwoSeconds, "the WSS leaderboard reply");
+
+        Assert.NotNull(reply);
+        Assert.Equal((id, RankedLeaderboardKinds.Friends, false), (reply.RequestId, reply.Kind, reply.Busy));
+        Assert.Empty(reply.Entries);
+        Assert.Equal(RankedConnectionState.Ready, game.Connection.State);
+        Assert.Equal(ChannelState.Bound, game.Transport.ChannelState);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Lobby_replies_on_the_bound_channel_close_without_delivery(bool busy)
+    {
+        RankedServerOptions? options = null;
+        await using var server = await TestServer.StartAsync(configure: o => options = o);
+        // A loopback peer with the server's test certificate can send a valid frame on the wrong path.
+        var sink = new RecordingChannelSink();
+        using var peer = new ChannelListener(new ChannelListenerOptions(IPAddress.Loopback, 0),
+            ChannelCredentials.FromCertificate(server.Certificate), sink, NullLogger.Instance);
+        peer.Start();
+        options!.ChannelAdvertisedPort = peer.Port;
+        using var game = new Game();
+        var received = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        game.Transport.Received += (message, _) =>
+        {
+            if (message is LeaderboardPageMessage or LeaderboardBusyMessage)
+                received.TrySetResult();
+        };
+        await game.SignInAsync(server);
+        await sink.WaitForAsync(() => sink.Datagrams.Count > 0, TwoSeconds);
+        var session = Assert.Single(sink.Established);
+        session.Send(ChannelFrame.Encode(1, [new(0, RankedCodec.Encode(new BoundMessage()))]));
+        await WaitForChannelAsync(game, ChannelState.Bound, TwoSeconds);
+
+        RankedServerMessage reply = busy
+            ? new LeaderboardBusyMessage { RequestId = 1 }
+            : new LeaderboardPageMessage
+            {
+                RequestId = 1, Kind = RankedLeaderboardKinds.Top, BoardId = game.Connection.Welcome!.BoardId,
+                Page = 0, Last = true, Entries = [], YourEntry = null,
+            };
+        session.Send(ChannelFrame.Encode(1, [new(1, RankedCodec.Encode(reply))]));
+        await WaitUntilAsync(() => received.Task.IsCompleted || game.Connection.State == RankedConnectionState.Closed,
+            TwoSeconds, "the channel to reject the lobby reply");
+
+        Assert.False(received.Task.IsCompleted);
+        Assert.Equal(RankedConnectionState.Closed, game.Connection.State);
+        Assert.Contains("channel", game.Connection.CloseReason, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task Signing_in_binds_the_channel_and_a_round_runs_on_it()
     {
         await using var server = await TestServer.StartAsync();

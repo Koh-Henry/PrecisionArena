@@ -27,8 +27,10 @@ public sealed class RankedConnection : IDisposable
     private readonly IRankedTransport _transport;
     private readonly object _gate = new();
     private readonly ConcurrentQueue<(RankedServerMessage Message, long ReceiptUs)> _inbox = new();
+    private readonly ConcurrentQueue<RankedServerMessage> _lobbyInbox = new();
     private readonly Channel<RankedClientMessage> _outbox = Channel.CreateUnbounded<RankedClientMessage>(new UnboundedChannelOptions { SingleReader = true });
     private readonly CancellationTokenSource _lifetime = new();
+    private bool _lobbyClaimed;
     private TaskCompletionSource<WelcomeMessage>? _welcome;
     private ISteamIdentity? _identity;
     private RankedConnectionState _state;
@@ -176,6 +178,19 @@ public sealed class RankedConnection : IDisposable
     /// <summary>Never blocks: a background loop sends in order.</summary>
     public void Post(RankedClientMessage message) => _outbox.Writer.TryWrite(message);
 
+    // One reader and one request sequence for the lifetime of this sign-in.
+    internal void ClaimLobbyInbox()
+    {
+        lock (_gate)
+        {
+            if (_lobbyClaimed)
+                throw new InvalidOperationException("This connection already has a leaderboard client.");
+            _lobbyClaimed = true;
+        }
+    }
+
+    public bool TryDequeueLobby(out RankedServerMessage message) => _lobbyInbox.TryDequeue(out message!);
+
     public bool TryDequeue(out RankedServerMessage message, out long receiptUs)
     {
         if (_inbox.TryDequeue(out var item))
@@ -212,6 +227,9 @@ public sealed class RankedConnection : IDisposable
             case PingMessage ping:
                 Volatile.Write(ref _lastRttMs, ping.RttMs);
                 Post(new PongMessage { PingId = ping.PingId });
+                return;
+            case LeaderboardPageMessage or LeaderboardBusyMessage:
+                _lobbyInbox.Enqueue(message);
                 return;
             case WelcomeMessage welcome when SetReady(welcome):
                 _welcome?.TrySetResult(welcome);

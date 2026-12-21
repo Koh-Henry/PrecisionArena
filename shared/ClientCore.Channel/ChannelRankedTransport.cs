@@ -32,8 +32,8 @@ public sealed record ChannelTransportOptions(int GiveUpMs = ChannelLimits.GiveUp
 /// The game's ranked transport: WSS, and the UDP round channel once the server offers one. <c>channelOffer</c> and
 /// <c>bound</c> are handled here and never raised. Round messages (<c>startRound</c>, <c>shot</c>, <c>stopRound</c>)
 /// are held while the channel is tried, go on it once bound and over WSS otherwise; pongs go on the channel once bound
-/// and over WSS at once otherwise, so they are never held. Everything else goes over WSS. An offer that comes after a
-/// round message has already gone over WSS is declined, so that round's later messages are never held.
+/// and over WSS at once otherwise, so they are never held. Everything else, including leaderboard traffic, stays on WSS.
+/// An offer that comes after a round message has already gone over WSS is declined, so later messages are never held.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -352,7 +352,7 @@ public sealed class ChannelRankedTransport : IRankedTransport
 
     /// <summary>
     /// On the link's receive thread. The first <c>bound</c> while attempting makes the state <see cref="ChannelState.Bound"/>
-    /// and queues the held messages behind the <c>bind</c>; every other message is raised with its arrival time. While
+    /// and queues the held messages behind the <c>bind</c>; other valid messages are raised with their arrival time. While
     /// attempting, a datagram that arrived after the give-up time is a give-up.
     /// </summary>
     private void OnDatagram(ChannelLink link, byte[] datagram, long arrivalUs)
@@ -395,7 +395,7 @@ public sealed class ChannelRankedTransport : IRankedTransport
 
     /// <summary>
     /// Hands the datagram to the delivery layer and decodes what it delivers into <paramref name="delivered"/>, all but
-    /// <c>bound</c>. Returns why the channel failed, or null.
+    /// <c>bound</c>. A lobby reply here is a protocol error. Returns why the channel failed, or null.
     /// </summary>
     private string? ReceiveLocked(byte[] datagram, long arrivalUs, ref List<(RankedServerMessage Message, long ArrivalUs)>? delivered)
     {
@@ -411,6 +411,11 @@ public sealed class ChannelRankedTransport : IRankedTransport
             if (!decoded.Ok)
             {
                 return "malformed message: " + decoded.Error;
+            }
+
+            if (decoded.Message is LeaderboardPageMessage or LeaderboardBusyMessage)
+            {
+                return "leaderboard replies require WSS";
             }
 
             if (decoded.Message is BoundMessage)
