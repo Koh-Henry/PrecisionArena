@@ -6,11 +6,28 @@ using Microsoft.Extensions.Logging;
 using PrecisionArena.Server;
 
 // Options come from the "Ranked" section of appsettings.json, overridden by environment variables (Ranked__Port).
-IConfiguration configuration = new ConfigurationBuilder()
-    .SetBasePath(AppContext.BaseDirectory)
-    .AddJsonFile("appsettings.json", optional: true)
-    .AddEnvironmentVariables()
-    .Build();
+IConfiguration configuration;
+try
+{
+    configuration = new ConfigurationBuilder()
+        .SetBasePath(AppContext.BaseDirectory)
+        .AddJsonFile("appsettings.json", optional: true)
+        .AddEnvironmentVariables()
+        .Build();
+}
+catch (Exception) when (args.Length > 0)
+{
+    Console.Error.WriteLine("Could not load the ranked configuration.");
+    return 1;
+}
+
+// Only a launch without arguments starts the host. Even a mistyped command stays local.
+if (args.Length > 0)
+{
+    string[] command = args[0] == "admin" ? args[1..] : [];
+    return AdminCommand.Run(command, configuration["Ranked:DatabasePath"] ?? "", Console.Out, Console.Error);
+}
+
 RankedServerOptions options = configuration.GetSection("Ranked").Get<RankedServerOptions>() ?? new RankedServerOptions();
 
 if (string.IsNullOrWhiteSpace(options.CertificatePath))
