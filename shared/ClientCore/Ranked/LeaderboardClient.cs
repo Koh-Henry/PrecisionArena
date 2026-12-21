@@ -150,6 +150,8 @@ public sealed class LeaderboardClient
                 return null;
             }
 
+            if (friends is null && _own?.Rank > RankedProtocol.MaxTopEntries && _entries.Count != RankedProtocol.MaxTopEntries)
+                throw new InvalidDataException("Incomplete Top leaderboard.");
             if (_own is not null && (friends?.Contains(welcome.SteamId) ?? _own.Rank <= RankedProtocol.MaxTopEntries)
                 && !_seen.Contains(welcome.SteamId))
                 throw new InvalidDataException("Missing personal entry.");

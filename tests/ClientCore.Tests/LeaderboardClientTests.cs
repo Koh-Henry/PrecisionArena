@@ -40,8 +40,10 @@ public class LeaderboardClientTests
         Assert.Null(board.Pump());
     }
 
-    [Fact]
-    public void Top_returns_one_complete_snapshot_then_can_clear_it()
+    [Theory]
+    [InlineData(100)]
+    [InlineData(101)]
+    public void Top_returns_one_complete_snapshot_then_can_clear_it(int ownRank)
     {
         var driver = RankedSessionDriver.SignedIn();
         using var connection = driver.Connection;
@@ -52,12 +54,14 @@ public class LeaderboardClientTests
         Assert.Empty(sent.FriendIds);
 
         var entries = Ids(100).Select(n => Row(n, (int)n)).ToArray();
-        entries[99] = Row(connection.Welcome!.SteamId, 100);
+        var own = Row(connection.Welcome!.SteamId, ownRank);
+        if (ownRank == 100)
+            entries[99] = own;
         for (int i = 0; i < 5; i++)
-            driver.Transport.Deliver(Page(id, entries[(i * 20)..((i + 1) * 20)], entries[99] with { }, i, i == 4));
+            driver.Transport.Deliver(Page(id, entries[(i * 20)..((i + 1) * 20)], own with { }, i, i == 4));
         var reply = Assert.IsType<BoardReply>(board.Pump());
         Assert.Equal(entries, reply.Entries);
-        Assert.Equal(entries[99], reply.YourEntry);
+        Assert.Equal(own, reply.YourEntry);
         Assert.False(board.Pending);
 
         int refresh = board.Begin(null);
@@ -67,6 +71,38 @@ public class LeaderboardClientTests
         Assert.Equal((refresh, "top", false), (empty.RequestId, empty.Kind, empty.Busy));
         Assert.Empty(empty.Entries);
         Assert.Null(empty.YourEntry);
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(99)]
+    public void Top_cannot_end_early_when_the_caller_ranks_outside_the_first_100(int count)
+    {
+        var driver = RankedSessionDriver.SignedIn();
+        using var connection = driver.Connection;
+        var board = new LeaderboardClient(connection);
+        int id = board.Begin(null);
+        var own = Row(connection.Welcome!.SteamId, 101);
+        var entries = Ids(count).Select(n => Row(n, (int)n)).ToArray();
+        int lastPage = count / 20;
+        for (int i = 0; i < lastPage; i++)
+            driver.Transport.Deliver(Page(id, entries[(i * 20)..((i + 1) * 20)], own, i, false));
+        driver.Transport.Deliver(Page(id, entries[(lastPage * 20)..], own, lastPage));
+        Assert.Throws<InvalidDataException>(() => board.Pump());
+    }
+
+    [Fact]
+    public void Empty_friends_can_report_a_caller_outside_the_first_100()
+    {
+        var driver = RankedSessionDriver.SignedIn();
+        using var connection = driver.Connection;
+        var board = new LeaderboardClient(connection);
+        int id = board.Begin([]);
+        var own = Row(connection.Welcome!.SteamId, 101);
+        driver.Transport.Deliver(Page(id, [], own, kind: "friends"));
+        var reply = Assert.IsType<BoardReply>(board.Pump());
+        Assert.Empty(reply.Entries);
+        Assert.Equal(own, reply.YourEntry);
     }
 
     [Theory]
