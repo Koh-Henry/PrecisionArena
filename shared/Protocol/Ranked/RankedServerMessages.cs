@@ -14,6 +14,8 @@ namespace PrecisionArena.Protocol;
 [JsonDerivedType(typeof(ServerErrorMessage), "error")]
 [JsonDerivedType(typeof(ChannelOfferMessage), "channelOffer")]
 [JsonDerivedType(typeof(BoundMessage), "bound")]
+[JsonDerivedType(typeof(LeaderboardPageMessage), "leaderboardPage")]
+[JsonDerivedType(typeof(LeaderboardBusyMessage), "leaderboardBusy")]
 public abstract record RankedServerMessage;
 
 /// <summary>Chaos target state in Q8 subunits (as ChaosState without its timer).</summary>
@@ -129,3 +131,28 @@ public sealed record ChannelOfferMessage : RankedServerMessage
 
 /// <summary>Answers a successful <c>bind</c> on the channel.</summary>
 public sealed record BoundMessage : RankedServerMessage;
+
+public sealed record LeaderboardEntryDto
+{
+    public required int Rank { get; init; }
+    public required ulong SteamId { get; init; }
+    public required int Score { get; init; }
+    public required int Misses { get; init; }
+    public required string AchievedUtc { get; init; }
+}
+
+public sealed record LeaderboardPageMessage : RankedServerMessage
+{
+    public required int RequestId { get; init; }
+    public required string Kind { get; init; }
+    public required string BoardId { get; init; }
+    public required int Page { get; init; }
+    public required bool Last { get; init; }
+    public required LeaderboardEntryDto[] Entries { get; init; }
+    public required LeaderboardEntryDto? YourEntry { get; init; }
+}
+
+public sealed record LeaderboardBusyMessage : RankedServerMessage
+{
+    public required int RequestId { get; init; }
+}

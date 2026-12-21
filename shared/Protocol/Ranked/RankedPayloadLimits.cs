@@ -1,3 +1,6 @@
+using System;
+using System.Globalization;
+
 namespace PrecisionArena.Protocol;
 
 /// <summary>
@@ -36,6 +39,8 @@ public static class RankedPayloadLimits
             ?? (RankedStopReasons.IsKnown(m.Reason) ? null : "Reason unknown"),
         PongMessage m => Count("PingId", m.PingId),
         BindMessage m => ValidateToken(m.Token),
+        LeaderboardMessage m => Range("RequestId", m.RequestId, 1, int.MaxValue)
+            ?? ValidateLeaderboardPart(m),
         _ => null,
     };
 
@@ -74,8 +79,75 @@ public static class RankedPayloadLimits
             ?? ValidateToken(m.Token),
         ServerErrorMessage m => (RankedErrorCodes.IsKnown(m.Code) ? null : "Code unknown")
             ?? Text("Message", m.Message, PayloadLimits.MaxMessageLength),
+        LeaderboardBusyMessage m => Range("RequestId", m.RequestId, 1, int.MaxValue),
+        LeaderboardPageMessage m => Range("RequestId", m.RequestId, 1, int.MaxValue)
+            ?? Ascii("BoardId", m.BoardId, 1, PayloadLimits.MaxStringLength)
+            ?? ValidateLeaderboardPage(m),
         _ => null,
     };
+
+    private static string? ValidateLeaderboardPart(LeaderboardMessage m)
+    {
+        if (m.FriendIds is null)
+            return "FriendIds is null";
+
+        int count = m.FriendIds.Length;
+        bool valid = (m.Kind, m.Part, m.Last) switch
+        {
+            (RankedLeaderboardKinds.Top, 0, true) => count == 0,
+            (RankedLeaderboardKinds.Friends, 0, true) => count <= RankedProtocol.MaxFriendIdsPerPart,
+            (RankedLeaderboardKinds.Friends, 0, false) => count == RankedProtocol.MaxFriendIdsPerPart,
+            (RankedLeaderboardKinds.Friends, 1, true) => count is >= 1 and <= RankedProtocol.MaxFriendIdsPerPart,
+            _ => false,
+        };
+        if (!valid)
+            return "Invalid leaderboard part";
+        return Array.IndexOf(m.FriendIds, 0UL) >= 0 ? "FriendId out of range" : null;
+    }
+
+    private static string? ValidateLeaderboardPage(LeaderboardPageMessage m)
+    {
+        const int pageSize = RankedProtocol.LeaderboardPageSize;
+        int limit = m.Kind switch
+        {
+            RankedLeaderboardKinds.Top => RankedProtocol.MaxTopEntries,
+            RankedLeaderboardKinds.Friends => RankedProtocol.MaxFriendIds,
+            _ => 0,
+        };
+        if (limit == 0)
+            return "Kind unknown";
+        if (m.Page < 0 || m.Page > (limit - 1) / pageSize)
+            return "Page out of range";
+        if (m.Entries is null)
+            return "Entries is null";
+
+        int remaining = limit - m.Page * pageSize;
+        if (m.Last)
+        {
+            if (m.Entries.Length > Math.Min(remaining, pageSize) || (m.Entries.Length == 0 && m.Page != 0))
+                return "Invalid final leaderboard page";
+        }
+        else if (m.Entries.Length != pageSize || remaining <= pageSize)
+            return "Invalid non-final leaderboard page";
+
+        foreach (var entry in m.Entries)
+        {
+            if (ValidateLeaderboardEntry(entry) is { } error)
+                return error;
+        }
+        return m.YourEntry is null ? null : ValidateLeaderboardEntry(m.YourEntry);
+    }
+
+    private static string? ValidateLeaderboardEntry(LeaderboardEntryDto? entry) => entry is null
+        ? "Entry is null"
+        : Range("Rank", entry.Rank, 1, int.MaxValue)
+            ?? (entry.SteamId == 0 ? "SteamId out of range" : null)
+            ?? Count("Score", entry.Score)
+            ?? Count("Misses", entry.Misses)
+            ?? (entry.AchievedUtc is { Length: 24 }
+                && DateTime.TryParseExact(entry.AchievedUtc, RankedProtocol.AchievedUtcFormat,
+                    CultureInfo.InvariantCulture, DateTimeStyles.None, out _)
+                ? null : "AchievedUtc must be UTC with milliseconds");
 
     private static string? ValidateToken(string? token) =>
         Text("Token", token, RankedProtocol.ChannelTokenHexLength)

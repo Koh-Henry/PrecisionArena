@@ -8,7 +8,8 @@ public sealed class DtoShapeTests
 {
     private static Type[] DtoTypes() =>
         typeof(ProtocolVersion).Assembly.GetExportedTypes()
-            .Where(t => (t.Name.EndsWith("Dto", StringComparison.Ordinal) && t.Name is not ("ChaosStateDto" or "TimingRulesDto" or "BestEntryDto"))
+            .Where(t => (t.Name.EndsWith("Dto", StringComparison.Ordinal)
+                    && t.Name is not ("ChaosStateDto" or "TimingRulesDto" or "BestEntryDto" or "LeaderboardEntryDto"))
                 || t.Name is "ShotRequest" or "SessionStartRequest" or "SessionSnapshot" or "SessionError")
             .ToArray();
 

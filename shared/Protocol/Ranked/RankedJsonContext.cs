@@ -6,4 +6,8 @@ namespace PrecisionArena.Protocol;
 [JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase)]
 [JsonSerializable(typeof(RankedClientMessage))]
 [JsonSerializable(typeof(RankedServerMessage))]
+[JsonSerializable(typeof(LeaderboardMessage))]
+[JsonSerializable(typeof(LeaderboardPageMessage))]
+[JsonSerializable(typeof(LeaderboardBusyMessage))]
+[JsonSerializable(typeof(LeaderboardEntryDto))]
 internal sealed partial class RankedJsonContext : JsonSerializerContext;
