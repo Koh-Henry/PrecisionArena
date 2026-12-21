@@ -1,0 +1,551 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-21T08:22:33Z",
+  "title": "Design System: Precision Arena",
+  "extensions": {
+    "colorMeta": {
+      "signal-cyan": {
+        "role": "primary",
+        "displayName": "Signal Cyan",
+        "canonical": "oklch(84.4% 0.146 209.3)",
+        "tonalRamp": [
+          "#000E11",
+          "#012A2F",
+          "#074851",
+          "#0E6A76",
+          "#0291A1",
+          "#1DB9CD",
+          "#2DE3FB",
+          "#CEF7FE"
+        ]
+      },
+      "pulse-magenta": {
+        "role": "primary",
+        "displayName": "Pulse Magenta",
+        "canonical": "oklch(69.3% 0.280 338.1)",
+        "tonalRamp": [
+          "#1B0014",
+          "#420236",
+          "#6E075B",
+          "#9F0884",
+          "#D710B3",
+          "#FF53D8",
+          "#FDACE5",
+          "#FFE6F7"
+        ]
+      },
+      "target-ember": {
+        "role": "secondary",
+        "displayName": "Target Ember",
+        "canonical": "oklch(75.2% 0.169 53.5)",
+        "tonalRamp": [
+          "#170600",
+          "#3B1901",
+          "#632F03",
+          "#904703",
+          "#C26209",
+          "#F2832B",
+          "#FEB98D",
+          "#FEEADE"
+        ]
+      },
+      "hit-green": {
+        "role": "tertiary",
+        "displayName": "Hit Green",
+        "canonical": "oklch(89.6% 0.187 151.1)",
+        "tonalRamp": [
+          "#001004",
+          "#022D12",
+          "#014E23",
+          "#027135",
+          "#20984F",
+          "#40C16D",
+          "#5FEB8C",
+          "#C8FED4"
+        ]
+      },
+      "miss-red": {
+        "role": "tertiary",
+        "displayName": "Miss Red",
+        "canonical": "oklch(67.9% 0.213 14.7)",
+        "tonalRamp": [
+          "#1E0004",
+          "#4A0013",
+          "#7A0126",
+          "#AA1A3D",
+          "#DC3A59",
+          "#FF6E81",
+          "#FDB4B9",
+          "#FEE8E9"
+        ]
+      },
+      "starlight": {
+        "role": "neutral",
+        "displayName": "Starlight",
+        "canonical": "oklch(94.8% 0.031 304.3)",
+        "tonalRamp": [
+          "#0D0A10",
+          "#26222B",
+          "#423D48",
+          "#605B68",
+          "#837D8C",
+          "#A8A1B2",
+          "#CEC6DA",
+          "#F3EAFF"
+        ]
+      },
+      "dusk-lilac": {
+        "role": "neutral",
+        "displayName": "Dusk Lilac",
+        "canonical": "oklch(69.7% 0.097 302.3)",
+        "tonalRamp": [
+          "#10051D",
+          "#2A1C3C",
+          "#47365E",
+          "#665283",
+          "#8A73AD",
+          "#B096D6",
+          "#D5BEF9",
+          "#F2EBFE"
+        ]
+      },
+      "signal-mist": {
+        "role": "neutral",
+        "displayName": "Signal Mist",
+        "canonical": "oklch(93.7% 0.059 208.2)",
+        "tonalRamp": [
+          "#000E11",
+          "#0E282C",
+          "#27454A",
+          "#41646A",
+          "#5F888F",
+          "#7FAEB5",
+          "#A1D5DD",
+          "#CDF8FE"
+        ]
+      },
+      "pure-white": {
+        "role": "neutral",
+        "displayName": "Pure White",
+        "canonical": "oklch(100% 0 0)",
+        "tonalRamp": [
+          "#262626",
+          "#3B3B3B",
+          "#525252",
+          "#6B6B6B",
+          "#878787",
+          "#A6A6A6",
+          "#C9C9C9",
+          "#F2F2F2"
+        ]
+      },
+      "ink-violet": {
+        "role": "neutral",
+        "displayName": "Ink Violet",
+        "canonical": "oklch(14.1% 0.072 309.1)",
+        "tonalRamp": [
+          "#140121",
+          "#2D1A3C",
+          "#493758",
+          "#675575",
+          "#897997",
+          "#AC9EB9",
+          "#D2C4DD",
+          "#F5E9FF"
+        ]
+      },
+      "backdrop-violet": {
+        "role": "neutral",
+        "displayName": "Backdrop Violet",
+        "canonical": "oklch(19.3% 0.086 303.1)",
+        "tonalRamp": [
+          "#130025",
+          "#2C1744",
+          "#483560",
+          "#65547D",
+          "#87789E",
+          "#AB9DC0",
+          "#D0C4E3",
+          "#F2EAFF"
+        ]
+      },
+      "backdrop-edge": {
+        "role": "neutral",
+        "displayName": "Backdrop Edge",
+        "canonical": "oklch(9.7% 0.048 313.2)",
+        "tonalRamp": [
+          "#120519",
+          "#2B1E33",
+          "#473A4F",
+          "#65586C",
+          "#877B8E",
+          "#ABA0B2",
+          "#D0C6D6",
+          "#F3EBF9"
+        ]
+      },
+      "range-black": {
+        "role": "neutral",
+        "displayName": "Range Black",
+        "canonical": "oklch(9.2% 0.046 314.0)",
+        "tonalRamp": [
+          "#120518",
+          "#2B1E32",
+          "#473A4E",
+          "#65586B",
+          "#877B8D",
+          "#ABA0B1",
+          "#D0C6D5",
+          "#F3EBF8"
+        ]
+      },
+      "strip-violet": {
+        "role": "neutral",
+        "displayName": "Strip Violet",
+        "canonical": "oklch(15.1% 0.078 306.7)",
+        "tonalRamp": [
+          "#130123",
+          "#2D193F",
+          "#49365B",
+          "#665578",
+          "#88789A",
+          "#AC9DBC",
+          "#D1C4DF",
+          "#F3EAFE"
+        ]
+      },
+      "glow-base": {
+        "role": "neutral",
+        "displayName": "Glow Base",
+        "canonical": "oklch(17.7% 0.066 295.2)",
+        "tonalRamp": [
+          "#0E0323",
+          "#271D3E",
+          "#423A5B",
+          "#5F5878",
+          "#827B99",
+          "#A6A0BB",
+          "#CCC7DF",
+          "#EFEBFF"
+        ]
+      }
+    },
+    "typographyMeta": {
+      "countdown": {
+        "displayName": "Countdown",
+        "purpose": "The 3-2-1 digit, centred on (960, 540) with a magenta glow."
+      },
+      "score": {
+        "displayName": "Score",
+        "purpose": "The big score on Results."
+      },
+      "title": {
+        "displayName": "Title",
+        "purpose": "The main-menu title, filled cyan to magenta."
+      },
+      "heading": {
+        "displayName": "Heading",
+        "purpose": "Screen headings in Signal Cyan with a cyan glow."
+      },
+      "timer": {
+        "displayName": "Timer",
+        "purpose": "The round timer in white with a cyan glow, centred on x = 960."
+      },
+      "button-primary": {
+        "displayName": "Primary action",
+        "purpose": "The gradient button's label in Ink Violet."
+      },
+      "stat-value": {
+        "displayName": "Stat value",
+        "purpose": "HUD stats, result stats and best-card scores, in white with a magenta glow."
+      },
+      "countdown-caption": {
+        "displayName": "Countdown caption",
+        "purpose": "\"GET READY\" in Signal Cyan."
+      },
+      "strip-title": {
+        "displayName": "Strip title",
+        "purpose": "\"PRACTICE\" in Signal Cyan."
+      },
+      "badge": {
+        "displayName": "Badge",
+        "purpose": "\"NEW PERSONAL BEST\" in Signal Cyan."
+      },
+      "section": {
+        "displayName": "Section",
+        "purpose": "Uppercase Settings section labels in Pulse Magenta."
+      },
+      "table-header": {
+        "displayName": "Table header",
+        "purpose": "History column labels in Pulse Magenta."
+      },
+      "button": {
+        "displayName": "Button",
+        "purpose": "Outlined buttons, mode toggles and dropdowns."
+      },
+      "body": {
+        "displayName": "Body",
+        "purpose": "The default label, fields, check boxes, dropdown items and table cells."
+      },
+      "muted": {
+        "displayName": "Muted",
+        "purpose": "Dusk Lilac notes and the mode line in the strip. Lists also use 22."
+      },
+      "tooltip": {
+        "displayName": "Tooltip",
+        "purpose": "Tooltips and dropdown separators."
+      },
+      "stat-caption": {
+        "displayName": "Stat caption",
+        "purpose": "Captions under stat values. This is the floor."
+      }
+    },
+    "shadows": [
+      {
+        "name": "control-rest",
+        "value": "0 0 6px rgba(0, 229, 255, 0.25)",
+        "purpose": "Outlined buttons, toggles and dropdowns at rest."
+      },
+      {
+        "name": "control-hover",
+        "value": "0 0 10px rgba(0, 229, 255, 0.45)",
+        "purpose": "Outlined controls on hover."
+      },
+      {
+        "name": "control-pressed",
+        "value": "0 0 14px rgba(255, 47, 214, 0.6)",
+        "purpose": "Pressed buttons and the selected mode toggle."
+      },
+      {
+        "name": "dropdown",
+        "value": "0 0 8px rgba(0, 229, 255, 0.25)",
+        "purpose": "Dropdown popup panel."
+      },
+      {
+        "name": "badge",
+        "value": "0 0 8px rgba(0, 229, 255, 0.4)",
+        "purpose": "NEW PERSONAL BEST badge."
+      },
+      {
+        "name": "glow-panel",
+        "value": "0 0 38px rgba(255, 47, 214, 0.25)",
+        "purpose": "The Results panel."
+      },
+      {
+        "name": "hud-strip",
+        "value": "0 4px 8px rgba(255, 47, 214, 0.35)",
+        "purpose": "Under the HUD strip; reaches 12 units into the arena."
+      },
+      {
+        "name": "primary-ring",
+        "value": "0 0 12px rgba(0, 229, 255, 0.55), 0 0 12px rgba(255, 47, 214, 0.55)",
+        "purpose": "Baked into the primary button texture in-game: a 12-unit ring, cyan to magenta, squared falloff from 55%."
+      },
+      {
+        "name": "text-title",
+        "value": "0 0 10px rgba(255, 47, 214, 0.55)",
+        "purpose": "Glow behind the gradient title."
+      },
+      {
+        "name": "text-heading",
+        "value": "0 0 8px rgba(0, 229, 255, 0.5)",
+        "purpose": "Screen headings."
+      },
+      {
+        "name": "text-timer",
+        "value": "0 0 8px rgba(0, 229, 255, 0.6)",
+        "purpose": "Round timer."
+      },
+      {
+        "name": "text-numeral",
+        "value": "0 0 10px rgba(255, 47, 214, 0.6)",
+        "purpose": "Countdown digit and big score."
+      },
+      {
+        "name": "text-stat",
+        "value": "0 0 6px rgba(255, 47, 214, 0.6)",
+        "purpose": "Stat values."
+      }
+    ],
+    "motion": [
+      {
+        "name": "hover-focus",
+        "value": "instant (style swap, 0 ms)",
+        "purpose": "Controls brighten on hover and focus; the only interface motion."
+      },
+      {
+        "name": "primary-hover",
+        "value": "modulate 1.18 hover / 0.8 pressed",
+        "purpose": "Primary button brightness on hover and press."
+      },
+      {
+        "name": "shot-feedback",
+        "value": "0.35s linear fade; radius 10 + 0.8 units per 60 Hz frame",
+        "purpose": "Hit, miss and rejected rings at the click point."
+      },
+      {
+        "name": "time-bar",
+        "value": "linear with remaining round time",
+        "purpose": "The bar under the HUD strip shrinks as the round runs; full during the countdown."
+      }
+    ],
+    "breakpoints": [
+      {
+        "name": "canvas",
+        "value": "1920x1080 logical units, fixed (canvas_items stretch, keep aspect)"
+      },
+      {
+        "name": "min-window",
+        "value": "1280x720"
+      },
+      {
+        "name": "check-large",
+        "value": "2560x1440"
+      }
+    ]
+  },
+  "components": [
+    {
+      "name": "Outlined Button",
+      "kind": "button",
+      "refersTo": "button",
+      "description": "Every ordinary action: History, Settings, Quit, Menu, Back.",
+      "html": "<button class=\"ds-btn\">Settings</button>",
+      "css": ".ds-btn { font-family: 'Exo 2', 'Segoe UI', sans-serif; font-weight: 600; font-size: 28px; color: #BDF6FF; background: #1B0F30; border: 2px solid rgba(0, 229, 255, 0.55); border-radius: 7px; padding: 17px 29px; min-width: 220px; min-height: 56px; box-shadow: 0 0 6px rgba(0, 229, 255, 0.25); cursor: pointer; } .ds-btn:hover { color: #FFFFFF; border-color: rgba(0, 229, 255, 0.9); box-shadow: 0 0 10px rgba(0, 229, 255, 0.45); } .ds-btn:active { color: #FFFFFF; border-color: #FF2FD6; box-shadow: 0 0 14px rgba(255, 47, 214, 0.6); } .ds-btn:focus-visible { outline: 2px solid #FF2FD6; outline-offset: 3px; } .ds-btn:disabled { color: rgba(189, 246, 255, 0.4); border-color: rgba(0, 229, 255, 0.22); box-shadow: none; cursor: default; }"
+    },
+    {
+      "name": "Primary Button",
+      "kind": "button",
+      "refersTo": "button-primary",
+      "description": "The one gradient call to action per screen: Start, Retry.",
+      "html": "<button class=\"ds-btn-primary\">Start</button>",
+      "css": ".ds-btn-primary { font-family: 'Orbitron', 'Exo 2', sans-serif; font-weight: 700; font-size: 38px; color: #12001F; background: linear-gradient(90deg, #00E5FF, #FF2FD6); border: none; border-radius: 7px; padding: 21px 96px; box-shadow: -6px 0 12px rgba(0, 229, 255, 0.55), 6px 0 12px rgba(255, 47, 214, 0.55); cursor: pointer; } .ds-btn-primary:hover { filter: brightness(1.18); } .ds-btn-primary:active { filter: brightness(0.8); } .ds-btn-primary:focus-visible { outline: 2px solid #FF2FD6; outline-offset: 3px; } .ds-btn-primary:disabled { opacity: 0.4; color: rgba(18, 0, 31, 0.5); cursor: default; }"
+    },
+    {
+      "name": "Mode Toggles",
+      "kind": "chip",
+      "refersTo": "button-pressed",
+      "description": "The practice mode picker on the menu; the selected mode wears the pressed magenta state.",
+      "html": "<div class=\"ds-toggles\" role=\"radiogroup\"><button class=\"ds-toggle\" aria-checked=\"true\" role=\"radio\">Static</button><button class=\"ds-toggle\" aria-checked=\"false\" role=\"radio\">Moving</button><button class=\"ds-toggle\" aria-checked=\"false\" role=\"radio\">Chaos</button></div>",
+      "css": ".ds-toggles { display: flex; gap: 17px; justify-content: center; } .ds-toggle { font-family: 'Exo 2', 'Segoe UI', sans-serif; font-weight: 600; font-size: 28px; color: #BDF6FF; background: #1B0F30; border: 2px solid rgba(0, 229, 255, 0.55); border-radius: 7px; padding: 17px 29px; min-width: 220px; min-height: 56px; box-shadow: 0 0 6px rgba(0, 229, 255, 0.25); cursor: pointer; } .ds-toggle:hover { color: #FFFFFF; border-color: rgba(0, 229, 255, 0.9); box-shadow: 0 0 10px rgba(0, 229, 255, 0.45); } .ds-toggle[aria-checked=\"true\"], .ds-toggle:active { color: #FFFFFF; border-color: #FF2FD6; box-shadow: 0 0 14px rgba(255, 47, 214, 0.6); } .ds-toggle:focus-visible { outline: 2px solid #FF2FD6; outline-offset: 3px; }"
+    },
+    {
+      "name": "Text Field",
+      "kind": "input",
+      "refersTo": "field",
+      "description": "Sensitivity and other typed values in Settings.",
+      "html": "<input class=\"ds-field\" type=\"text\" value=\"1.00\" aria-label=\"Sensitivity\">",
+      "css": ".ds-field { font-family: 'Exo 2', 'Segoe UI', sans-serif; font-size: 24px; color: #F2E9FF; background: rgba(255, 255, 255, 0.05); border: 2px solid rgba(0, 229, 255, 0.55); border-radius: 7px; padding: 10px 17px; width: 100px; text-align: center; caret-color: #00E5FF; } .ds-field::placeholder { color: rgba(169, 143, 208, 0.7); } .ds-field::selection { background: rgba(0, 229, 255, 0.75); color: #12001F; } .ds-field:hover { border-color: rgba(0, 229, 255, 0.9); } .ds-field:focus-visible, .ds-field:focus { outline: none; border-color: #FF2FD6; } .ds-field:active { border-color: #FF2FD6; } .ds-field:read-only { border-color: rgba(0, 229, 255, 0.25); color: #A98FD0; }"
+    },
+    {
+      "name": "Personal Best Badge",
+      "kind": "chip",
+      "refersTo": "badge",
+      "description": "Marks a new personal best on Results.",
+      "html": "<span class=\"ds-badge\">NEW PERSONAL BEST</span>",
+      "css": ".ds-badge { display: inline-block; font-family: 'Orbitron', 'Exo 2', sans-serif; font-weight: 500; font-size: 22px; color: #00E5FF; background: #131537; border: 2px solid #00E5FF; border-radius: 6px; padding: 8px 19px; box-shadow: 0 0 8px rgba(0, 229, 255, 0.4); } .ds-badge:hover, .ds-badge:focus-visible, .ds-badge:active { box-shadow: 0 0 8px rgba(0, 229, 255, 0.4); }"
+    },
+    {
+      "name": "Best Card",
+      "kind": "card",
+      "refersTo": "best-card",
+      "description": "One personal best per configuration on History.",
+      "html": "<div class=\"ds-best\"><div class=\"ds-best-score\">7,400</div><div class=\"ds-best-cap\">Chaos · r=40, until hit</div></div>",
+      "css": ".ds-best { display: inline-block; text-align: center; background: rgba(0, 229, 255, 0.05); border: 2px solid rgba(0, 229, 255, 0.45); border-radius: 8px; padding: 10px 24px; } .ds-best-score { font-family: 'Orbitron', 'Exo 2', sans-serif; font-weight: 500; font-size: 32px; color: #FFFFFF; text-shadow: 0 0 6px rgba(255, 47, 214, 0.6); } .ds-best-cap { font-family: 'Exo 2', 'Segoe UI', sans-serif; font-size: 18px; color: #A98FD0; } .ds-best:hover, .ds-best:focus-visible, .ds-best:active { border-color: rgba(0, 229, 255, 0.45); }"
+    },
+    {
+      "name": "Results Panel",
+      "kind": "card",
+      "refersTo": "glow-panel",
+      "description": "The one glowing panel on Results: heading, big score, stat grid, badge, actions.",
+      "html": "<section class=\"ds-results\"><h2 class=\"ds-results-h\">Round complete</h2><div class=\"ds-results-score\">7,400</div><div class=\"ds-results-cap\">SCORE</div><div class=\"ds-results-grid\"><div><b>74</b><span>HITS</span></div><div><b>5</b><span>MISSES</span></div><div><b>0</b><span>EXPIRED</span></div><div><b>93.67%</b><span>ACCURACY</span></div><div><b>575 ms</b><span>MEDIAN</span></div><div><b>616 ms</b><span>MEAN</span></div></div><p class=\"ds-results-note\">Local Practice — unverified</p></section>",
+      "css": ".ds-results { display: inline-flex; flex-direction: column; align-items: center; gap: 21px; background: #1C1131; border: 2px solid rgba(255, 47, 214, 0.6); border-radius: 12px; padding: 42px 77px; box-shadow: 0 0 38px rgba(255, 47, 214, 0.25); color: #F2E9FF; } .ds-results-h { margin: 0; font-family: 'Orbitron', 'Exo 2', sans-serif; font-weight: 700; font-size: 56px; color: #00E5FF; text-shadow: 0 0 8px rgba(0, 229, 255, 0.5); } .ds-results-score { font-family: 'Orbitron', 'Exo 2', sans-serif; font-weight: 900; font-size: 115px; line-height: 1; color: #FFFFFF; text-shadow: 0 0 10px rgba(255, 47, 214, 0.6); } .ds-results-cap { font-family: 'Exo 2', 'Segoe UI', sans-serif; font-size: 18px; color: #A98FD0; margin-top: -14px; } .ds-results-grid { display: grid; grid-template-columns: repeat(3, 173px); column-gap: 29px; row-gap: 17px; text-align: center; } .ds-results-grid b { display: block; font-family: 'Orbitron', 'Exo 2', sans-serif; font-weight: 500; font-size: 32px; color: #FFFFFF; text-shadow: 0 0 6px rgba(255, 47, 214, 0.6); } .ds-results-grid span { font-family: 'Exo 2', 'Segoe UI', sans-serif; font-size: 18px; color: #A98FD0; } .ds-results-note { margin: 0; font-family: 'Exo 2', 'Segoe UI', sans-serif; font-size: 22px; color: #A98FD0; } .ds-results:hover, .ds-results:focus-visible, .ds-results:active { border-color: rgba(255, 47, 214, 0.6); }"
+    },
+    {
+      "name": "HUD Strip",
+      "kind": "nav",
+      "refersTo": "hud-strip",
+      "description": "The scoreboard over the range: mode at left, timer on the centre line, four stats at right, time bar beneath.",
+      "html": "<header class=\"ds-strip\"><div class=\"ds-strip-l\"><div class=\"ds-strip-t\">PRACTICE</div><div class=\"ds-strip-m\">Chaos</div></div><div class=\"ds-strip-timer\">35.52</div><div class=\"ds-strip-r\"><div><b>3,000</b><span>SCORE</span></div><div><b>88.23%</b><span>ACCURACY</span></div><div><b>30</b><span>HITS</span></div><div><b>4</b><span>MISSES</span></div></div><div class=\"ds-strip-bar\"></div></header>",
+      "css": ".ds-strip { position: relative; display: flex; align-items: center; height: 96px; padding: 0 38px; background: rgba(20, 0, 36, 0.92); border-bottom: 2px solid #FF2FD6; box-shadow: 0 4px 8px rgba(255, 47, 214, 0.35); color: #F2E9FF; } .ds-strip-l, .ds-strip-r { flex: 1 1 0; } .ds-strip-t { font-family: 'Orbitron', 'Exo 2', sans-serif; font-weight: 700; font-size: 24px; color: #00E5FF; } .ds-strip-m { font-family: 'Exo 2', 'Segoe UI', sans-serif; font-size: 22px; color: #A98FD0; } .ds-strip-timer { font-family: 'Orbitron', 'Exo 2', sans-serif; font-weight: 700; font-size: 56px; color: #FFFFFF; text-shadow: 0 0 8px rgba(0, 229, 255, 0.6); } .ds-strip-r { display: flex; justify-content: flex-end; gap: 38px; text-align: center; } .ds-strip-r b { display: block; font-family: 'Orbitron', 'Exo 2', sans-serif; font-weight: 500; font-size: 32px; color: #FFFFFF; text-shadow: 0 0 6px rgba(255, 47, 214, 0.6); } .ds-strip-r span { font-family: 'Exo 2', 'Segoe UI', sans-serif; font-size: 18px; color: #A98FD0; } .ds-strip-bar { position: absolute; left: 0; bottom: 0; height: 6px; width: 59%; background: linear-gradient(90deg, #00E5FF, #FF2FD6); } .ds-strip:hover, .ds-strip:focus-visible, .ds-strip:active { border-bottom-color: #FF2FD6; }"
+    },
+    {
+      "name": "Target",
+      "kind": "custom",
+      "refersTo": "target",
+      "description": "The ember target on the range floor: disc at the rule radius, white outline, soft glow outside the hit area.",
+      "html": "<div class=\"ds-range\"><div class=\"ds-target\" role=\"img\" aria-label=\"Target\"></div></div>",
+      "css": ".ds-range { display: grid; place-items: center; width: 240px; height: 180px; background-color: #06000B; background-image: linear-gradient(rgba(0, 229, 255, 0.06) 1px, transparent 1px), linear-gradient(90deg, rgba(0, 229, 255, 0.06) 1px, transparent 1px); background-size: 77px 77px; } .ds-target { width: 80px; height: 80px; border-radius: 50%; background: #FF8C33; box-shadow: inset 0 0 0 2px #FFFFFF, 0 0 0 6px rgba(255, 140, 51, 0.16), 0 0 0 12px rgba(255, 140, 51, 0.10), 0 0 0 18px rgba(255, 140, 51, 0.06); } .ds-target:hover, .ds-target:focus-visible, .ds-target:active { background: #FF8C33; }"
+    }
+  ],
+  "narrative": {
+    "northStar": "The Midnight Range",
+    "overview": "A shooting range after dark, run like an arcade. During a round the field goes nearly black and only what you aim at is lit: the ember target, your cursor, and the brief rings that say hit or miss. Everything around the round carries arcade-cabinet energy instead: a cyan-to-magenta title, glowing type, big Orbitron numerals, and a score that lands like an event.\n\nBoth halves share one material, light on deep violet. Nothing has a drop shadow or a solid surface in the ordinary sense. Controls are thin lit outlines over near-black, panels are faint washes with a glowing edge, and emphasis comes from brighter light rather than more paint. The look stays precise: balanced on the screen's centre line to within one unit, legible at the smallest window, and cheap enough to keep the round at full frame rate.\n\nThe system rejects four looks by name. It rejects Godot's default grey controls, which it replaced. It rejects gamer RGB clutter: rainbow lighting, angular esports chrome, stacked badges and everything glowing at once. It rejects glow strong enough to blur text or compete with the target. And it rejects flat app UI that reads like a settings panel rather than a game.",
+    "keyCharacteristics": [
+      "Light on deep violet: glow instead of shadow.",
+      "Two signals on controls: cyan at rest, magenta when chosen or focused.",
+      "The ember orange belongs to the target alone.",
+      "Orbitron for what you read at a glance, Exo 2 for what you read.",
+      "Lights down during a round, lights up between rounds.",
+      "Every screen balanced on the centre line at x = 960."
+    ],
+    "rules": [
+      {
+        "name": "The Ember Is the Target Rule",
+        "body": "Orange appears on the target and nowhere else. No orange buttons, badges, highlights or decoration, so the eye never has a second orange thing to check.",
+        "section": "colors"
+      },
+      {
+        "name": "The Two Signals Rule",
+        "body": "On controls, cyan means at rest or available and magenta means chosen or focused. A new control state picks one of the two by that meaning. It never introduces a third accent.",
+        "section": "colors"
+      },
+      {
+        "name": "The Faint Grid Rule",
+        "body": "The arena grid stays at 6% cyan. If a change makes the grid noticeable at a glance, it is too bright.",
+        "section": "colors"
+      },
+      {
+        "name": "The 18-Unit Floor Rule",
+        "body": "No text is set below 18 logical units, about 12 screen pixels at 1280×720. A mockup that goes smaller is raised to 18, and the layout adapts.",
+        "section": "typography"
+      },
+      {
+        "name": "The Glance Numbers Rule",
+        "body": "Numbers read in passing (the timer, countdown, score, stat values and best-card scores) are Orbitron. Numbers read deliberately, in table cells and sentences, stay Exo 2.",
+        "section": "typography"
+      },
+      {
+        "name": "The Opaque Glow Rule",
+        "body": "A `StyleBoxFlat` draws its shadow under the whole box, so a glowing box gets an opaque fill: its tint composited onto Glow Base (#14082A). A translucent fill with a glow would tint its own interior.",
+        "section": "elevation"
+      },
+      {
+        "name": "The Lights-Down Rule",
+        "body": "The only interface motion is a control brightening on hover and focus. There are no animated backgrounds and no screen transitions. In a round, the only moving light is the target, the cursor, the feedback rings and the time bar.",
+        "section": "elevation"
+      }
+    ],
+    "dos": [
+      "**Do** pick a look through a `NeonTheme` type variation (for example `ThemeTypeVariation = NeonTheme.HeadingLabel`), and list any new role in `NeonTheme.Variations` so the smoke test checks it.",
+      "**Do** keep every colour in `NeonPalette`, so a colour change is a one-line edit.",
+      "**Do** centre each screen's content on x = 960 within 1 unit, and use `SetAnchorsAndOffsetsPreset` rather than `SetAnchorsPreset`, which keeps stale offsets.",
+      "**Do** keep text at 18 units or larger, and check every screen at 1280×720 and 2560×1440.",
+      "**Do** give any glowing box an opaque fill composited onto Glow Base (#14082A).",
+      "**Do** use one gradient primary button per screen, labelled in Orbitron 700 at 38 in Ink Violet.",
+      "**Do** draw static decoration (the arena floor, grid and panel glow) once and let the canvas cache it.",
+      "**Do** keep the arena grid at Signal Cyan 6% every 77 units, and keep the strip's glow within 12 units of the arena."
+    ],
+    "donts": [
+      "**Don't** set fonts, font sizes or colours on individual controls (`AddThemeFontSizeOverride`, raw `Color` values in screens). Spacing constants are the only per-screen overrides.",
+      "**Don't** use Target Ember (#FF8C33) for anything but the target.",
+      "**Don't** add a third accent beside Signal Cyan and Pulse Magenta, or swap their meanings on controls.",
+      "**Don't** drift back toward Godot's default grey controls.",
+      "**Don't** add gamer RGB clutter: rainbow lighting, angular esports chrome, stacked badges or everything glowing at once.",
+      "**Don't** let glow blur text or compete with the target. If a glow makes a label harder to read, reduce it.",
+      "**Don't** build flat app UI, with plain cards and flat buttons that read like a settings app.",
+      "**Don't** animate backgrounds or screen transitions, or redraw static decoration every frame.",
+      "**Don't** hand-write `.tscn` layouts or `.tres` themes. The theme and screens are built in code."
+    ]
+  }
+}
