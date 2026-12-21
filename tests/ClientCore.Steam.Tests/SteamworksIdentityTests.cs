@@ -266,6 +266,100 @@ public sealed class SteamworksIdentityTests
     }
 
     [Fact]
+    public async Task A_failure_on_the_first_callback_rejects_future_tickets_without_exposing_native_details()
+    {
+        var fake = new FakeSteam { CallbackFailure = new EntryPointNotFoundException("private native detail") };
+        var identity = new SteamworksIdentity(fake, false, Long);
+        identity.Pump();
+
+        var ticket = identity.GetTicketAsync(default);
+        Assert.True(ticket.IsFaulted);
+        var error = await Assert.ThrowsAsync<RankedEnvironmentException>(() => ticket);
+        Assert.Equal("missingRuntime", error.Code);
+        Assert.DoesNotContain("private native detail", error.Message);
+        var friends = identity.GetImmediateFriendsAsync(default);
+        var name = identity.GetNameAsync(9, default);
+        identity.Pump();
+        Assert.True(friends.IsFaulted);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => friends);
+        Assert.True(name.IsCompletedSuccessfully);
+        Assert.Null(await name);
+        Assert.Empty(fake.SocialThreads);
+        Assert.Equal(0, fake.Requests);
+        Assert.Equal(1, fake.CallbackRuns);
+        Assert.Equal(0, fake.Shutdowns);
+        identity.Dispose();
+        identity.Dispose();
+        Assert.Equal(1, fake.Shutdowns);
+        await Assert.ThrowsAsync<ObjectDisposedException>(() => identity.GetTicketAsync(default));
+    }
+
+    [Fact]
+    public async Task Callback_failure_settles_pending_and_queued_work_and_cancels_the_ticket_once()
+    {
+        var fake = new FakeSteam();
+        var identity = new SteamworksIdentity(fake, false, Long);
+        var pending = identity.GetTicketAsync(default);
+        var name = identity.GetNameAsync(9, default);
+        identity.Pump();
+        Assert.False(pending.IsCompleted);
+        Assert.False(name.IsCompleted);
+        int calls = fake.SocialThreads.Count;
+        var queued = identity.GetNameAsync(10, default);
+        var friends = identity.GetImmediateFriendsAsync(default);
+        fake.CallbackFailure = new InvalidOperationException("private native detail");
+        identity.Pump();
+
+        Assert.True(pending.IsFaulted);
+        var error = await Assert.ThrowsAsync<RankedEnvironmentException>(() => pending);
+        Assert.Equal("authenticationUnavailable", error.Code);
+        Assert.DoesNotContain("private native detail", error.Message);
+        Assert.Equal([fake.LastHandle], fake.Cancelled);
+        Assert.True(name.IsCompletedSuccessfully);
+        Assert.True(queued.IsCompletedSuccessfully);
+        Assert.Null(await name);
+        Assert.Null(await queued);
+        Assert.True(friends.IsFaulted);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => friends);
+        Assert.Equal(calls, fake.SocialThreads.Count);
+        Assert.Equal(0, fake.Shutdowns);
+        identity.CancelTicket();
+        identity.Pump();
+        identity.Dispose();
+        Assert.Equal(2, fake.CallbackRuns);
+        Assert.Equal(1, fake.CancelsAtShutdown);
+        Assert.Equal(1, fake.Shutdowns);
+    }
+
+    [Fact]
+    public async Task Callback_failure_still_allows_pump_cancellation_and_owner_shutdown()
+    {
+        var fake = new FakeSteam { ReadyOnRequest = true };
+        var identity = new SteamworksIdentity(fake, false, Long);
+        var ticket = identity.GetTicketAsync(default);
+        // A dedicated manual pump keeps any regression observable through the task.
+        await Task.Factory.StartNew(() =>
+        {
+            identity.Pump();
+            Assert.True(ticket.IsCompletedSuccessfully);
+            fake.CallbackFailure = new InvalidOperationException("private native detail");
+            identity.Pump();
+            identity.CancelTicket();
+            identity.Pump();
+        }, CancellationToken.None, TaskCreationOptions.LongRunning | TaskCreationOptions.RunContinuationsAsynchronously,
+            TaskScheduler.Default).WaitAsync(Long);
+
+        Assert.Equal(fake.Ticket, await ticket);
+        Assert.Equal(0, fake.Shutdowns);
+        Assert.Equal([fake.LastHandle], fake.Cancelled);
+        Assert.Equal(fake.RequestThread, fake.CancelThread);
+        Assert.NotEqual(Environment.CurrentManagedThreadId, fake.CancelThread);
+        identity.Dispose();
+        Assert.Equal(1, fake.CancelsAtShutdown);
+        Assert.Equal(1, fake.Shutdowns);
+    }
+
+    [Fact]
     public async Task A_native_ticket_failure_does_not_escape_the_callback_pump()
     {
         var fake = new FakeSteam { TicketFailure = new EntryPointNotFoundException("private native detail") };
@@ -753,6 +847,7 @@ public sealed class SteamworksIdentityTests
         public Exception? ReadIdFailure { get; init; }
         public Exception? TicketFailure { get; init; }
         public Exception? CancelFailure { get; init; }
+        public Exception? CallbackFailure { get; set; }
         public bool LoggedOn { get; set; } = true;
         public int ZeroHandles { get; set; }
         public bool ReadyOnRequest { get; set; }
@@ -860,6 +955,7 @@ public sealed class SteamworksIdentityTests
         public void RunCallbacks()
         {
             CallbackRuns++;
+            if (CallbackFailure is not null) throw CallbackFailure;
             while (true)
             {
                 (uint Handle, bool Ok) item;

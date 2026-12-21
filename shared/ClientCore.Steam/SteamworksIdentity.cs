@@ -38,6 +38,7 @@ public sealed class SteamworksIdentity : IRankedIdentity
     private readonly Thread? _pump;
     private readonly ulong _steamId;
     private uint _lastHandle;
+    private string? _callbackFailure;
     private int _disposed;
 
     internal SteamworksIdentity(ISteamClientApi api, bool startPump, TimeSpan ticketTimeout, TimeProvider? clock = null)
@@ -94,9 +95,7 @@ public sealed class SteamworksIdentity : IRankedIdentity
         }
         catch (Exception error) when (IsSteamFailure(error))
         {
-            throw new RankedEnvironmentException(SteamworksClientApi.MissingRuntime(error)
-                ? RankedEnvironmentException.MissingRuntime
-                : RankedEnvironmentException.AuthenticationUnavailable);
+            throw new RankedEnvironmentException(FailureCode(error));
         }
     }
 
@@ -108,7 +107,7 @@ public sealed class SteamworksIdentity : IRankedIdentity
             ulong[]? friends;
             try
             {
-                friends = ReadFriends(token);
+                friends = _callbackFailure is null ? ReadFriends(token) : null;
             }
             catch (Exception error) when (IsSteamFailure(error))
             {
@@ -134,7 +133,7 @@ public sealed class SteamworksIdentity : IRankedIdentity
         long start = _clock.GetTimestamp();
         return QueueSocial<string?>(token, source =>
         {
-            if (_clock.GetElapsedTime(start) >= NameTimeout)
+            if (_callbackFailure is not null || _clock.GetElapsedTime(start) >= NameTimeout)
             {
                 source.TrySetResult(null);
                 return;
@@ -157,7 +156,8 @@ public sealed class SteamworksIdentity : IRankedIdentity
 
     /// <summary>
     /// A ticket naming no recipient. Fails with SteamSignedOutException when signed out,
-    /// InvalidOperationException on refusal or TimeoutException when Steam issues none in time.
+    /// InvalidOperationException on refusal, RankedEnvironmentException if callback dispatch failed
+    /// or TimeoutException when Steam issues none in time.
     /// </summary>
     public Task<byte[]> GetTicketAsync(CancellationToken cancellationToken)
     {
@@ -169,6 +169,11 @@ public sealed class SteamworksIdentity : IRankedIdentity
         if (Volatile.Read(ref _disposed) != 0)
         {
             return Task.FromException<byte[]>(new ObjectDisposedException(nameof(SteamworksIdentity)));
+        }
+
+        if (Volatile.Read(ref _callbackFailure) is { } code)
+        {
+            return Task.FromException<byte[]>(new RankedEnvironmentException(code));
         }
 
         var request = new Request(Stopwatch.GetTimestamp() + (long)(_ticketTimeout.TotalSeconds * Stopwatch.Frequency), cancellationToken);
@@ -249,7 +254,25 @@ public sealed class SteamworksIdentity : IRankedIdentity
             }
         }
 
-        _api.RunCallbacks();
+        if (_callbackFailure is null)
+        {
+            try
+            {
+                _api.RunCallbacks();
+            }
+            catch (Exception error) when (IsSteamFailure(error))
+            {
+                // A broken dispatcher cannot confirm another ticket. Keep serving cancellations
+                // and social fallbacks until the owner joins this pump and shuts Steam down.
+                string code = FailureCode(error);
+                Volatile.Write(ref _callbackFailure, code);
+                foreach (Request request in _live.Keys)
+                {
+                    Finish(request, request.Token.IsCancellationRequested, new RankedEnvironmentException(code));
+                }
+            }
+        }
+
         PumpSocial();
     }
 
@@ -330,6 +353,10 @@ public sealed class SteamworksIdentity : IRankedIdentity
     private static bool IsSteamFailure(Exception error) => error is InvalidOperationException
         or DllNotFoundException or EntryPointNotFoundException or BadImageFormatException or TypeInitializationException;
 
+    private static string FailureCode(Exception error) => SteamworksClientApi.MissingRuntime(error)
+        ? RankedEnvironmentException.MissingRuntime
+        : RankedEnvironmentException.AuthenticationUnavailable;
+
     private ulong[]? ReadFriends(CancellationToken token)
     {
         int count = _api.LoggedOn ? _api.ImmediateFriendCount() : -1;
@@ -371,7 +398,7 @@ public sealed class SteamworksIdentity : IRankedIdentity
             // Steam has no cancellation handle for a name. An issued request still occupies
             // its slot until the cache fills or the deadline passes, even if all callers left.
             string? name = null;
-            if (Volatile.Read(ref _disposed) == 0 && (lookup.Waiters.Count != 0 || lookup.Requested)
+            if (_callbackFailure is null && Volatile.Read(ref _disposed) == 0 && (lookup.Waiters.Count != 0 || lookup.Requested)
                 && _clock.GetElapsedTime(lookup.Start) < NameTimeout)
             {
                 try
@@ -460,6 +487,13 @@ public sealed class SteamworksIdentity : IRankedIdentity
     {
         if (request.Done)
         {
+            return;
+        }
+
+        // Admission can race a failed dispatch after GetTicketAsync checked the pump.
+        if (_callbackFailure is { } code)
+        {
+            Finish(request, request.Token.IsCancellationRequested, new RankedEnvironmentException(code));
             return;
         }
 
