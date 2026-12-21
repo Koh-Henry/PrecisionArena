@@ -1,6 +1,6 @@
 # Ranked Chaos in the Godot client
 
-Phase 2 · Plan 4A · 2026-12-21 · Draft for owner review
+Phase 2 · Plan 4A · Approved by the owner on 2026-12-21 · [Implementation plan](../plans/2026-12-21-ranked-godot.md)
 
 This is the player-facing part of P2 plan 4. It uses the [storage and leaderboard contract](2026-12-21-ranked-storage-and-board-design.md), [ranked foundation](2026-11-27-ranked-foundation-design.md), [round channel](2026-11-29-ranked-round-channel-design.md), [Steam sign-in](2026-12-11-ranked-steam-login-and-hardening-design.md) and [Neon UI](2026-11-23-neon-ui-design.md). The [interactive preview](2026-12-21-ranked-godot-mockups/ranked.html) works directly from a checkout. Its sample data and screen selectors are for review only.
 
@@ -8,13 +8,13 @@ This is the player-facing part of P2 plan 4. It uses the [storage and leaderboar
 
 A Steam player can open Ranked from the existing Windows game, see a best and global rank, browse Top 100 and Friends, play the server's fixed Chaos v1 round and see a saved official result. The same player can launch Local Practice with the network unplugged, no Steam installation and no server configuration. The owner will play live rounds after automated checks. This work prepares that build.
 
-The owner chose **side by side**, with player details and Play on the left, standings on the right, and **save first**. Everything described below beyond those choices and the existing approved designs is proposed for review.
+The owner chose **side by side**, with player details and Play on the left, standings on the right, and **save first**.
 
 ### Approaches
 
 - **Side by side, selected.** The primary action stays next to the player's best and rank as the table scrolls. Long names have less space, so constrain names to one line and ellipsize.
 - **Full width, also shown in the preview.** A summary strip above a wider table leaves more space for names. The owner preferred the separate play area. Ship one layout.
-- **Shared arena components with separate screen owners, proposed.** Reuse the existing input, pointer, target, audio and HUD views. Give Ranked its own lobby, round and result screens. Swapping only the session inside `PracticeScreen` would retain practice recording, local restart assumptions and a controller that disposes the session when its screen leaves. Duplicating the whole arena would risk differences in aiming and timing.
+- **Shared arena components with separate screen owners.** Reuse the existing input, pointer, target, audio and HUD views. Give Ranked its own lobby, round and result screens. Swapping only the session inside `PracticeScreen` would retain practice recording, local restart assumptions and a controller that disposes the session when its screen leaves. Duplicating the whole arena would risk differences in aiming and timing.
 
 ### Boundaries
 
@@ -65,7 +65,6 @@ Map typed failures to short, safe messages. Distinguish missing configuration, m
 - Reuse the existing HUD band of 96 logical units and centred timer, grid, orange target, cursor settings, countdown and sounds. Show **RANKED**, Chaos and ping at left. The countdown uses the received `roundStarting.countdownMs` and monotonic receipt time for display. The practice HUD expects negative countdown ticks, whereas the current ranked session supplies zero. Derive a presentation-only countdown and do not enable input on a local timer. Wait for the first server target.
 - Follow the ranked snapshot tick and hold the timer while no target is shown. On `Finalizing` hide the target, stop accepting shots and show **Waiting for the official result**. A late server target may return the session to Running. Remove the waiting overlay and resume normal play. Never turn a locally expired timer into a result.
 - Keep the practice key bindings. Ignore F11 during preparation, countdown, running and finalization. A focus loss, display change or Escape while preparing or playing releases the pointer and requests one stop with the matching reason. Return to Ranked with an explanation. Restart waits for the old round to settle before another start. Do not immediately discard a stop made before the round ID arrives. Do not lose an already queued completed result. During finalization, release the pointer on focus loss, keep awaiting confirmation and suppress restart. Always allow an explicit exit to menu without claiming a result.
-
 - Remember the first focus loss or display change while finalizing, even if focus returns. A committed result may still arrive. If a late target instead resumes play, send the matching stop once, keep the pointer released and decline all further shots. Clear the interruption on settlement. Only an uninterrupted return to Running can recapture input.
 
 ### Results and uncertain outcomes

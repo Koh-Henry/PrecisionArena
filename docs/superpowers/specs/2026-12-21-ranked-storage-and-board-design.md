@@ -1,6 +1,6 @@
 # Ranked results, leaderboard and local administration
 
-Phase 2 · Plan 3 · 2026-12-21 · Draft for owner review
+Phase 2 · Plan 3 · Approved by the owner on 2026-12-21 · [Implementation plan](../plans/2026-12-21-ranked-storage-and-board.md)
 
 Build from the merged Steam sign-in work at `12afaec`. Read this with the [ranked foundation](2026-11-27-ranked-foundation-design.md), [round channel](2026-11-29-ranked-round-channel-design.md), [Steam sign-in](2026-12-11-ranked-steam-login-and-hardening-design.md) and [ADR-0003](../../decisions/0003-ranked-server-dotnet-round-channel.md). This spec refines the foundation's storage and leaderboard sections. The [Godot design](2026-12-21-ranked-godot-design.md) consumes this contract.
 
@@ -8,7 +8,7 @@ Build from the merged Steam sign-in work at `12afaec`. Read this with the [ranke
 
 Players should be able to quit, come back after a server restart and see the same best and rank, unless the standings changed. The owner should be able to reproduce a result, correct the board and back up the database from the server machine.
 
-The owner chose leaderboard and admin tools plus Ranked in Godot first, including the persistence they need. The owner also chose **confirmation after saving** and will play the live ranked rounds at the end. The approved foundation already fixes SQLite, Chaos v1, the tie order, Top 100, Friends and local admin commands. The implementation choices and numerical bounds below are proposals for review.
+The owner chose leaderboard and admin tools plus Ranked in Godot first, including the persistence they need. The owner also chose **confirmation after saving** and will play the live ranked rounds at the end. The approved foundation already fixes SQLite, Chaos v1, the tie order, Top 100, Friends and local admin commands.
 
 ### Approaches
 
