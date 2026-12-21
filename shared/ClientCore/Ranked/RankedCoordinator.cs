@@ -17,6 +17,7 @@ public sealed class RankedCoordinator(IRankedEnvironment environment, ISessionCl
     private Task _lifetime = Task.CompletedTask;
     private CancellationTokenSource? _stop;
     private ActiveSession? _active;
+    private bool _pumping;
     private bool _disposed;
 
     public long AttemptId { get; private set; }
@@ -24,6 +25,9 @@ public sealed class RankedCoordinator(IRankedEnvironment environment, ISessionCl
     public RankedNotice? Notice { get; private set; }
     /// <summary>Available from an accepted welcome until this attempt disconnects.</summary>
     public RankedLobby Lobby => _active?.Lobby ?? throw new InvalidOperationException("No signed-in ranked lobby.");
+    public RankedRoundFlow Round => _active?.Round ?? throw new InvalidOperationException("No signed-in ranked session.");
+    public RankedOfficial? Official { get; private set; }
+    public bool RequiresReconnect => _active?.Connection.State != RankedConnectionState.Ready;
     public event Action? Changed;
 
     public void Open()
@@ -64,7 +68,57 @@ public sealed class RankedCoordinator(IRankedEnvironment environment, ISessionCl
         if (View == RankedView.Lobby) Select(Lobby.Kind);
     }
 
+    public bool Play()
+    {
+        if (View is not (RankedView.Lobby or RankedView.Official)) return false;
+        if (View == RankedView.Lobby && !Lobby.CanPlay) return false;
+        if (_active is not { } active || !active.Round.Start())
+        {
+            if (View == RankedView.Official) Open();
+            return false;
+        }
+
+        active.Lobby.Close();
+        Show(RankedView.Round);
+        return true;
+    }
+
+    public void Interrupt(StopReason reason)
+    {
+        if (View != RankedView.Round) return;
+        if (Round.Waiting && reason == StopReason.Menu) Leave();
+        else Round.Interrupt(reason);
+    }
+
+    public void ShowBoard()
+    {
+        if (View != RankedView.Official) return;
+        if (RequiresReconnect)
+        {
+            Open();
+            return;
+        }
+
+        Lobby.Select(RankedLeaderboardKinds.Top);
+        Show(RankedView.Lobby);
+    }
+
     public void Pump()
+    {
+        // A session observer cannot decide a partial frame before Completed has run.
+        if (_pumping) return;
+        _pumping = true;
+        try
+        {
+            PumpFrame();
+        }
+        finally
+        {
+            _pumping = false;
+        }
+    }
+
+    private void PumpFrame()
     {
         while (_arrivals.TryDequeue(out var arrival))
         {
@@ -95,20 +149,39 @@ public sealed class RankedCoordinator(IRankedEnvironment environment, ISessionCl
             // A close raced Begin. Drain the session for the server's specific reason below.
         }
 
-        active.Session.Pump();
-        if (active.Session.ClosingCode is { } code)
+        active.Round.Session.Pump();
+        // An observer may have explicitly left Ranked during the session callbacks.
+        if (_active != active) return;
+        if (View == RankedView.Round)
         {
-            Problem(RankedNotice.ForCode(code));
+            var next = active.Round.Decide(problem);
+            if (next is null || _active != active) return;
+
+            if (next.View == RankedView.Lobby) active.Lobby.Select(active.Lobby.Kind);
+            else if (next.View == RankedView.Problem || problem is not null || active.Round.ClosingCode is not null || RequiresReconnect)
+                Disconnect();
+            Show(next.View, next.Notice, next.Official);
+            return;
         }
-        else if (problem is not null)
+
+        if (active.Round.ClosingCode is { } code) problem = RankedNotice.ForCode(code);
+        if (problem is not null)
         {
-            Problem(problem);
+            if (View == RankedView.Official)
+            {
+                Disconnect();
+                Changed?.Invoke();
+            }
+            else
+            {
+                Problem(problem);
+            }
         }
         else if (View == RankedView.SigningIn)
         {
             Show(RankedView.Lobby);
         }
-        else if (changed)
+        else if (changed && View == RankedView.Lobby)
         {
             Changed?.Invoke();
         }
@@ -171,7 +244,7 @@ public sealed class RankedCoordinator(IRankedEnvironment environment, ISessionCl
     private void Disconnect()
     {
         _active?.Lobby.Close();
-        _active?.Session.Dispose();
+        _active?.Round.Close();
         _active = null;
         if (_stop is not { } stop) return;
 
@@ -204,10 +277,11 @@ public sealed class RankedCoordinator(IRankedEnvironment environment, ISessionCl
         Show(RankedView.Problem, notice);
     }
 
-    private void Show(RankedView view, RankedNotice? notice = null)
+    private void Show(RankedView view, RankedNotice? notice = null, RankedOfficial? official = null)
     {
         View = view;
         Notice = notice;
+        Official = official;
         Changed?.Invoke();
     }
 
@@ -218,7 +292,7 @@ public sealed class RankedCoordinator(IRankedEnvironment environment, ISessionCl
     private sealed class ActiveSession(SignedIn welcome, ISessionClock clock)
     {
         public RankedConnection Connection { get; } = welcome.Connection;
-        public RankedSessionClient Session { get; } = new(welcome.Connection, clock, awaitStop: true);
+        public RankedRoundFlow Round { get; } = new(welcome.Connection, clock);
         public RankedLobby Lobby { get; } = new(welcome.Connection, welcome.Identity, clock);
     }
 }

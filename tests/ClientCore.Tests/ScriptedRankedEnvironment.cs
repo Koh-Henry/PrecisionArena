@@ -99,6 +99,32 @@ internal sealed class ScriptedRankedEnvironment : IRankedEnvironment
         return server;
     }
 
+    public static async Task<LeaderboardMessage> AnswerBoardAsync(RankedCoordinator app, FakeRankedTransport server, int? score = null)
+    {
+        app.Pump();
+        var query = Assert.IsType<LeaderboardMessage>(await server.NextSentAsync());
+        var own = score is int value ? new LeaderboardEntryDto
+        {
+            SteamId = Player, Score = value, Misses = 1, Rank = 1, AchievedUtc = "2026-01-02T03:04:05.678Z",
+        } : null;
+        server.Deliver(new LeaderboardPageMessage
+        {
+            RequestId = query.RequestId, Kind = query.Kind, BoardId = Welcome.BoardId, Page = 0, Last = true,
+            Entries = query.Kind == RankedLeaderboardKinds.Top && own is not null ? [own] : [], YourEntry = own,
+        });
+        app.Pump();
+        return query;
+    }
+
+    public async Task<FakeRankedTransport> PlayAsync(RankedCoordinator app)
+    {
+        var server = await OpenLobbyAsync(app);
+        await AnswerBoardAsync(app, server, 500);
+        Assert.True(app.Play());
+        Assert.IsType<StartRoundMessage>(await server.NextSentAsync());
+        return server;
+    }
+
     private sealed class Identity(ScriptedRankedEnvironment owner) : IRankedIdentity
     {
         public ulong SteamId => Player;
