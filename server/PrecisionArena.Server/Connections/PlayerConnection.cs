@@ -231,6 +231,12 @@ internal sealed partial class PlayerConnection : ITickable, IFrameSink
 
     private void TickReadyLocked(long nowUs)
     {
+        if (_leaderboard.Expired(nowUs))
+        {
+            FailLocked(RankedErrorCodes.ProtocolViolation, "incomplete leaderboard request");
+            return;
+        }
+
         if (nowUs - _lastPongUs > _options.PongTimeoutMs * 1000L)
         {
             LoseLocked($"no pong within {_options.PongTimeoutMs} ms");
@@ -566,6 +572,12 @@ internal sealed partial class PlayerConnection : ITickable, IFrameSink
             case BindMessage:
                 RefuseOnChannelLocked("the channel is already bound");
                 break;
+            case LeaderboardMessage when via != MessagePath.Wss || _round is not null:
+                FailLocked(RankedErrorCodes.ProtocolViolation, "leaderboard requests require an idle WSS connection");
+                break;
+            case LeaderboardMessage part:
+                OnLeaderboardLocked(part, arrivalUs);
+                break;
             case StartRoundMessage or ShotMessage or StopRoundMessage when via != PathInUse:
                 FailLocked(RankedErrorCodes.ProtocolViolation, _switched ? "round messages travel on the channel" : "round messages travel over WSS");
                 break;
@@ -586,6 +598,12 @@ internal sealed partial class PlayerConnection : ITickable, IFrameSink
         if (_round is not null)
         {
             PostLocked(new ServerErrorMessage { Code = RankedErrorCodes.Busy, Message = "a round is already running" });
+            return;
+        }
+
+        if (_leaderboard.Assembling || _readingLeaderboard)
+        {
+            PostLocked(new ServerErrorMessage { Code = RankedErrorCodes.Busy, Message = "a leaderboard request is in progress" });
             return;
         }
 
@@ -816,8 +834,8 @@ internal sealed partial class PlayerConnection : ITickable, IFrameSink
             failure = "the login service failed";
         }
 
-        // Asked outside the lock: a list backed by a store may take a moment. Null when the check itself failed.
-        bool? blocked = failure is null ? IsBlocked(steamId) : false;
+        // On the verification worker. Neither the block list nor the database runs under the connection lock.
+        Admission? admission = failure is null ? CheckIn(steamId) : null;
         bool accepted = false;
         PlayerConnection? displaced = null;
         lock (_gate)
@@ -838,17 +856,17 @@ internal sealed partial class PlayerConnection : ITickable, IFrameSink
                     _stats.SignInFailed();
                     FailLocked(RankedErrorCodes.AuthFailed, $"Steam withdrew the sign-in: {withdrawnReason}");
                 }
-                else if (blocked is null)
+                else if (admission is null)
                 {
                     FailLocked(RankedErrorCodes.InternalError, "internal error");
                 }
-                else if (blocked.Value)
+                else if (admission.Blocked)
                 {
                     FailLocked(RankedErrorCodes.Blocked, "this player is blocked");
                 }
                 else
                 {
-                    AcceptLocked(steamId, session!);
+                    AcceptLocked(steamId, session!, admission.Best);
                     displaced = _registry.SignIn(steamId, this);
                     accepted = true;
                 }
@@ -871,15 +889,24 @@ internal sealed partial class PlayerConnection : ITickable, IFrameSink
         }
     }
 
-    private bool? IsBlocked(ulong steamId)
+    private Admission? CheckIn(ulong steamId)
     {
+        // Don't record a first sign-in for a verification already lost. VerifyAsync rechecks after the lookup.
+        lock (_gate)
+        {
+            if (_state != ConnectionState.Verifying || _withdrawnWhileVerifying is not null)
+            {
+                return null;
+            }
+        }
+
         try
         {
-            return _blockList.IsBlocked(steamId);
+            return _blockList.IsBlocked(steamId) ? new Admission(true, null) : _store.CheckIn(steamId, DateTimeOffset.UtcNow);
         }
-        catch (Exception e)
+        catch (Exception)
         {
-            _logger.LogError(e, "Checking the block list for player {SteamId} failed", steamId);
+            _logger.LogError("Checking ranked admission for player {SteamId} failed", steamId);
             return null;
         }
     }
@@ -931,7 +958,7 @@ internal sealed partial class PlayerConnection : ITickable, IFrameSink
         }
     }
 
-    private void AcceptLocked(ulong steamId, IDisposable session)
+    private void AcceptLocked(ulong steamId, IDisposable session, BestEntryDto? best)
     {
         _state = ConnectionState.Ready;
         _identitySession = session;
@@ -951,7 +978,7 @@ internal sealed partial class PlayerConnection : ITickable, IFrameSink
                 PingIntervalMs = Timing.PingIntervalMs,
                 PingWindow = Timing.PingWindow,
             },
-            Best = null,
+            Best = best,
         });
         if (_channelTokens is not null)
         {

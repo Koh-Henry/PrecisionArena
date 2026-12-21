@@ -101,6 +101,7 @@ internal sealed partial class PlayerConnection
         }
 
         _state = ConnectionState.Closing;
+        _leaderboard.Discard();
         _channelTokens?.Revoke(this);
         _closeStatus = status;
         _closeReason = errorCode is null ? $"connection lost: {detail}" : $"{errorCode}: {detail}";
