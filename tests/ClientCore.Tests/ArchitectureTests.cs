@@ -1,6 +1,7 @@
 using System;
 using System.IO;
 using System.Linq;
+using System.Xml.Linq;
 using Xunit;
 
 namespace PrecisionArena.ClientCore.Tests;
@@ -30,16 +31,31 @@ public class ArchitectureTests
             .Select(a => a.Name ?? string.Empty)
             .ToList();
 
-        // DTLS (BouncyCastle) lives in ClientCore.Channel alone, so ClientCore and the game stay package-free.
+        // DTLS (BouncyCastle) belongs to the channel adapter.
         Assert.DoesNotContain(referenced, n => n.StartsWith("BouncyCastle", StringComparison.Ordinal));
     }
 
     [Fact]
-    public void The_game_does_not_reference_the_channel_project_yet()
+    public void The_game_references_only_the_shared_libraries_and_ranked_adapters()
     {
         string project = File.ReadAllText(Path.Combine(RepoRoot(), "client", "PrecisionArena.Client.csproj"));
 
-        Assert.DoesNotContain("ClientCore.Channel", project, StringComparison.Ordinal);
+        Assert.Contains("PrecisionArena.ClientCore.Channel.csproj", project);
+        Assert.Contains("PrecisionArena.ClientCore.Steam.csproj", project);
+        Assert.DoesNotContain("Steamworks.NET", project);
+        Assert.DoesNotContain("BouncyCastle", project);
+
+        var xml = XDocument.Parse(project);
+        Assert.Empty(xml.Descendants("PackageReference"));
+        string[] expected =
+        [
+            "../shared/ClientCore.Channel/PrecisionArena.ClientCore.Channel.csproj",
+            "../shared/ClientCore.Steam/PrecisionArena.ClientCore.Steam.csproj",
+            "../shared/ClientCore/PrecisionArena.ClientCore.csproj",
+            "../shared/Protocol/PrecisionArena.Protocol.csproj",
+            "../shared/Simulation/PrecisionArena.Simulation.csproj",
+        ];
+        Assert.Equal(expected, xml.Descendants("ProjectReference").Select(p => (string?)p.Attribute("Include")).Order(StringComparer.Ordinal));
     }
 
     [Fact]
@@ -53,11 +69,16 @@ public class ArchitectureTests
     }
 
     [Fact]
-    public void The_game_does_not_reference_the_steam_project_yet()
+    public void Core_protocol_and_simulation_are_isolated_from_platform_adapters()
     {
-        string project = File.ReadAllText(Path.Combine(RepoRoot(), "client", "PrecisionArena.Client.csproj"));
-
-        Assert.DoesNotContain("ClientCore.Steam", project, StringComparison.Ordinal);
+        foreach (var assembly in new[] { typeof(ISessionClient).Assembly, typeof(PrecisionArena.Protocol.ProtocolVersion).Assembly, typeof(PrecisionArena.Simulation.CircleHitTest).Assembly })
+        {
+            var references = assembly.GetReferencedAssemblies().Select(a => a.Name ?? string.Empty).ToArray();
+            Assert.DoesNotContain("PrecisionArena.ClientCore.Steam", references);
+            Assert.DoesNotContain("PrecisionArena.ClientCore.Channel", references);
+            Assert.DoesNotContain(references, n => n.StartsWith("GodotSharp", StringComparison.Ordinal));
+            Assert.DoesNotContain(references, n => n.StartsWith("BouncyCastle", StringComparison.Ordinal));
+        }
     }
 
     [Theory]

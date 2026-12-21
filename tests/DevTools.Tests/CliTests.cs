@@ -67,13 +67,13 @@ public class CliTests
         (int code, string output, _) = Run("inventory", dir.Path, "--config", "release", "--out", outFile, "--build-id", "20261121T000000Z-abc1234");
 
         Assert.Equal(Cli.Pass, code);
-        Assert.Equal("6 files", output.Split(',')[0]);
+        Assert.Equal("10 files", output.Split(',')[0]);
         Assert.EndsWith("PCK 3 entries\n", output.Replace("\r\n", "\n", System.StringComparison.Ordinal), System.StringComparison.Ordinal);
         string json = File.ReadAllText(outFile);
         Assert.DoesNotContain("\r", json, System.StringComparison.Ordinal);
         using JsonDocument doc = JsonDocument.Parse(json);
         Assert.Equal("20261121T000000Z-abc1234", doc.RootElement.GetProperty("buildId").GetString());
-        Assert.Equal(6, doc.RootElement.GetProperty("fileCount").GetInt32());
+        Assert.Equal(10, doc.RootElement.GetProperty("fileCount").GetInt32());
     }
 
     [Fact]
@@ -89,11 +89,11 @@ public class CliTests
         (int failCode, string failOut, _) = Run("check-export", dir.Path, "--config", "debug", "--allowlist", allowlist, "--out", report);
         Assert.Equal(Cli.CheckFailed, failCode);
         Assert.Contains("VIOLATION files.unexpected PrecisionArena.exe: in the export but not in the allowlist", failOut, System.StringComparison.Ordinal);
-        Assert.Contains("CHECK FAIL debug: 6 violation(s)", failOut, System.StringComparison.Ordinal);
+        Assert.Contains("CHECK FAIL debug: 10 violation(s)", failOut, System.StringComparison.Ordinal);
 
         (int updateCode, string updateOut, _) = Run("allowlist-update", dir.Path, "--config", "debug", "--allowlist", allowlist);
         Assert.Equal(Cli.Pass, updateCode);
-        Assert.StartsWith("debug: 6 files (6 added, 0 removed)", updateOut, System.StringComparison.Ordinal);
+        Assert.StartsWith("debug: 10 files (10 added, 0 removed)", updateOut, System.StringComparison.Ordinal);
         ExportAllowlist updated = ExportAllowlist.Load(allowlist);
         Assert.Equal(updated.Files.Debug.OrderBy(p => p, System.StringComparer.Ordinal), updated.Files.Debug);
         Assert.Empty(updated.Files.Release);

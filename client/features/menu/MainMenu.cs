@@ -83,7 +83,7 @@ public partial class MainMenu : Control
         SettingsButton = Ui.Button("Settings", () => _router.ShowSettings());
         more.AddChild(HistoryButton);
         more.AddChild(SettingsButton);
-        more.AddChild(Ui.Button("Quit", () => GetTree().Quit()));
+        more.AddChild(Ui.Button("Quit", _router.Quit));
         if (Message is not null)
         {
             Label message = Ui.Text(Message, NeonTheme.MutedLabel);

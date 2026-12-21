@@ -4,7 +4,11 @@
     <RootNamespace>PrecisionArena.ClientCore.Steam</RootNamespace>
     <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
   </PropertyGroup>
-  <!-- The only shared project that references Steam, so engine-free shared code never does. The game takes it in plan 4. -->
+  <!-- Godot publishes for win-x64. Keep that restore separate from the portable solution lock. -->
+  <PropertyGroup Condition="'$(RuntimeIdentifier)' == 'win-x64' Or '$(RuntimeIdentifiers)' == 'win-x64'">
+    <NuGetLockFilePath>$(MSBuildProjectDirectory)/packages.win-x64.lock.json</NuGetLockFilePath>
+    <RestoreLockedMode>true</RestoreLockedMode>
+  </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../ClientCore/PrecisionArena.ClientCore.csproj" />
   </ItemGroup>

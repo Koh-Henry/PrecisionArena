@@ -58,6 +58,27 @@ public class ExportCheckerTests
         Assert.DoesNotContain(rules, r => r.StartsWith("files.missing", System.StringComparison.Ordinal) || r.StartsWith("files.unexpected", System.StringComparison.Ordinal));
     }
 
+    [Theory]
+    [InlineData("debug")]
+    [InlineData("release")]
+    public void Missing_ranked_dependencies_and_extra_libraries_fail_the_export(string config)
+    {
+        using var dir = new TempDir();
+        FakeExport.Create(dir);
+        ExportAllowlist allowlist = FakeExport.Allowlist(dir, config);
+        File.Delete(Path.Combine(dir.Path, FakeExport.Data, "BouncyCastle.Cryptography.dll"));
+        File.Delete(Path.Combine(dir.Path, FakeExport.Data, "Steamworks.NET.dll"));
+        dir.File($"{FakeExport.Data}/unexpected.dll", "extra");
+        dir.File("steam_api64.dll", "native");
+
+        List<string> rules = Rules(Check(dir, config, allowlist));
+
+        Assert.Contains($"files.missing {FakeExport.Data}/BouncyCastle.Cryptography.dll", rules);
+        Assert.Contains($"files.missing {FakeExport.Data}/Steamworks.NET.dll", rules);
+        Assert.Contains($"files.unexpected {FakeExport.Data}/unexpected.dll", rules);
+        Assert.Contains("files.denied steam_api64.dll", rules);
+    }
+
     [Fact]
     public void Release_rules_find_harness_types_wrong_case_paths_and_unoptimized_libraries()
     {
@@ -73,7 +94,7 @@ public class ExportCheckerTests
 
         // The real libraries in the test output are Debug builds; the fixture client is built optimized.
         bool debugLibraries = AssemblyInspector.Inspect(Path.Combine(System.AppContext.BaseDirectory, "PrecisionArena.Simulation.dll")).OptimizationsDisabled;
-        Assert.Equal(debugLibraries ? 3 : 0, report.Violations.Count(v => v.Rule == "assemblies.unoptimized"));
+        Assert.Equal(debugLibraries ? 5 : 0, report.Violations.Count(v => v.Rule == "assemblies.unoptimized"));
         Assert.DoesNotContain(report.Violations, v => v.Rule == "assemblies.unoptimized" && v.Path.EndsWith("PrecisionArena.Client.dll", System.StringComparison.Ordinal));
     }
 

@@ -9,14 +9,18 @@ public sealed class SceneRouter
 {
     private readonly Node _root;
     private readonly AppServices _services;
+    private readonly Action _quit;
 
-    public SceneRouter(Node root, AppServices services)
+    public SceneRouter(Node root, AppServices services, Action quit)
     {
         _root = root;
         _services = services;
+        _quit = quit;
     }
 
     public Node? Current { get; private set; }
+
+    public void Quit() => _quit();
 
     public void ShowMenu(string? message = null)
     {

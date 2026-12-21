@@ -29,7 +29,7 @@ public class ArchitectureTests
     }
 
     [Fact]
-    public void The_game_does_not_reference_the_steam_project_yet()
+    public void The_game_references_ranked_adapters_without_a_direct_Steamworks_dependency()
     {
         var dir = new DirectoryInfo(AppContext.BaseDirectory);
         while (dir is not null && !File.Exists(Path.Combine(dir.FullName, "PrecisionArena.sln")))
@@ -39,6 +39,8 @@ public class ArchitectureTests
 
         string project = File.ReadAllText(Path.Combine(dir!.FullName, "client", "PrecisionArena.Client.csproj"));
 
-        Assert.DoesNotContain("ClientCore.Steam", project, StringComparison.Ordinal);
+        Assert.Contains("PrecisionArena.ClientCore.Steam.csproj", project);
+        Assert.Contains("PrecisionArena.ClientCore.Channel.csproj", project);
+        Assert.DoesNotContain("Steamworks.NET", project);
     }
 }

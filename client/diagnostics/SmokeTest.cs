@@ -50,7 +50,7 @@ public partial class SmokeTest : Node
     }
 
     /// <summary>A fresh Main on the same clock, entropy and data directory, like relaunching the game.</summary>
-    private void Launch(LaunchOptions? options = null, IProtectionSession? protection = null)
+    private void Launch(LaunchOptions? options = null, IProtectionSession? protection = null, IRankedEnvironment? ranked = null)
     {
         if (_main is not null)
         {
@@ -64,6 +64,7 @@ public partial class SmokeTest : Node
         _main.DataDirectoryOverride = _dataDirectory;
         _main.LaunchOptionsOverride = options ?? LaunchOptions.Default;
         _main.ProtectionOverride = protection;
+        _main.RankedEnvironmentOverride = ranked;
         AddChild(_main);
     }
 
@@ -158,6 +159,45 @@ public partial class SmokeTest : Node
         {
             yield return step;
         }
+
+        foreach (bool step in PracticeLaunchNeverStartsRanked())
+        {
+            yield return step;
+        }
+    }
+
+    private IEnumerable<bool> PracticeLaunchNeverStartsRanked()
+    {
+        _scenario = nameof(PracticeLaunchNeverStartsRanked);
+        var fake = new SmokeRankedEnvironment();
+        Launch(ranked: fake);
+        foreach (bool step in StartRound())
+        {
+            yield return step;
+        }
+
+        Key(Godot.Key.Escape);
+        foreach (bool step in WaitFor<MainMenu>())
+        {
+            yield return step;
+        }
+
+        Click(Ui.Centre(Screen<MainMenu>().HistoryButton));
+        foreach (bool step in WaitFor<HistoryScreen>())
+        {
+            yield return step;
+        }
+
+        yield return true;
+        Check(_main.Ranked.AttemptId == 0, "practice opened Ranked");
+#if DEBUG
+        Check(_main.MaxRankedPumpsPerFrame == 1, "expected a single Ranked pump per frame");
+#endif
+        var shutdown = _main.BeginRankedShutdown();
+        Check(shutdown.IsCompletedSuccessfully && ReferenceEquals(shutdown, _main.BeginRankedShutdown()), "idle shutdown was incomplete or repeated");
+        Launch();
+        yield return true;
+        Check(fake.ConfigReads == 0 && fake.IdentityStarts == 0 && fake.Connections == 0, "practice initialized Ranked");
     }
 
     /// <summary>S21: on each of the six screens the content is centred on x = 960 (the timer on 960, the countdown on (960, 540), the Settings seam on 960), every visible control lies inside 0-1920 x 0-1080, and the Settings option buttons fit their longest item.</summary>
