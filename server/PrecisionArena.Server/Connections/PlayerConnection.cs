@@ -681,7 +681,7 @@ internal sealed class PlayerConnection : ITickable, IFrameSink
         if (ended)
         {
             ClearRoundLocked(completed: round.Phase is RankedPhase.Completed, keepPlace: awaitsResult);
-            _store.Save(round.Record);
+            _store.Save(round.Record, DateTimeOffset.UtcNow);
         }
 
         uint? resultSequence = null;

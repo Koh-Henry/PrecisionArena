@@ -18,6 +18,8 @@ public class ServerStatsTests
         stats.RoundStarted();
         stats.RoundEnded(completed: true);
         stats.RoundEnded(completed: false);
+        stats.SaveFailed();
+        stats.SaveFailed();
         stats.LateRejection();
         stats.Rtt(20_000);
 
@@ -26,7 +28,8 @@ public class ServerStatsTests
 
         Assert.Equal((7, 1, 2, 3, 1, 1, 1), (first.Connections, first.ConnectionsRefused, first.SignInFailures, first.RoundsStarted, first.RoundsCompleted, first.RoundsAborted, first.LateRejections));
         Assert.Equal(20.0, first.RttP50Ms);
-        Assert.Equal(new ServerStatsSnapshot(5, 0, 0, 0, 0, 0, 0, null, null), second);
+        Assert.Equal(2, first.SaveFailures);
+        Assert.Equal(new ServerStatsSnapshot(5, 0, 0, 0, 0, 0, 0, 0, null, null), second);
     }
 
     [Fact]

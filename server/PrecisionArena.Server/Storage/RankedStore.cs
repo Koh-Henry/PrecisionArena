@@ -1,14 +1,20 @@
 using System;
 using System.Globalization;
 using System.IO;
+using Microsoft.Data.Sqlite;
 using PrecisionArena.Ranked;
 using PrecisionArena.Simulation;
 
 namespace PrecisionArena.Server;
 
 /// <summary>Each operation owns its connection and returns only after its transaction ends.</summary>
-public sealed class RankedStore(RankedDatabase database)
+public sealed class RankedStore(RankedDatabase database) : IRoundStore
 {
+    private readonly Action<SqliteTransaction> _commitSave = static tx => tx.Commit();
+
+    internal RankedStore(RankedDatabase database, Action<SqliteTransaction> commitSave) : this(database) =>
+        _commitSave = commitSave;
+
     public Admission CheckIn(ulong steamId, DateTimeOffset now)
     {
         using var db = database.Open(readOnly: false);
@@ -38,15 +44,42 @@ public sealed class RankedStore(RankedDatabase database)
     public SaveReceipt Save(RankedRoundRecord record, DateTimeOffset finishedUtc)
     {
         var replay = StoredReplay.Pack(record);
-        using var db = database.Open(readOnly: false);
-        using var tx = db.BeginTransaction();
-        long seq = RoundRows.Insert(db, tx, record, finishedUtc, replay);
-        var winner = record.Replay.Terminal.State == RoundState.Completed
-            ? BoardQueries.Best(db, tx, record.Envelope.SteamId)
-            : null;
-        var receipt = new SaveReceipt(winner?.Sequence == seq, winner?.Best.Rank);
-        tx.Commit();
-        return receipt;
+        SaveReceipt? committed = null;
+        bool unconfirmed = false;
+        try
+        {
+            using var db = database.Open(readOnly: false);
+            using var tx = db.BeginTransaction();
+            long seq = RoundRows.Insert(db, tx, record, finishedUtc, replay);
+            var winner = record.Replay.Terminal.State == RoundState.Completed
+                ? BoardQueries.Best(db, tx, record.Envelope.SteamId)
+                : null;
+            var receipt = new SaveReceipt(winner?.Sequence == seq, winner?.Best.Rank);
+            try
+            {
+                _commitSave(tx);
+            }
+            catch
+            {
+                // A thrown commit may have reached disk. Only a successful rollback proves otherwise.
+                unconfirmed = true;
+                tx.Rollback();
+                unconfirmed = false;
+                throw;
+            }
+
+            committed = receipt;
+        }
+        catch (Exception) when (unconfirmed)
+        {
+            throw new SaveUnconfirmedException();
+        }
+        catch (Exception) when (committed is not null)
+        {
+            // A disposal failure cannot undo a confirmed commit.
+        }
+
+        return committed;
     }
 
     public BoardSnapshot ReadBoard(ulong caller, ulong[]? friendIds)

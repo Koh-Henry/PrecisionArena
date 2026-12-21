@@ -127,9 +127,13 @@ public class PlayerConnectionOverflowTests
 
     private sealed class NoRoundStore : IRoundStore
     {
-        public void Save(RankedRoundRecord record)
-        {
-        }
+        public Admission CheckIn(ulong steamId, DateTimeOffset now) => new(false, null);
+
+        public SaveReceipt Save(RankedRoundRecord record, DateTimeOffset finishedUtc) => throw new NotSupportedException();
+
+        public BoardSnapshot ReadBoard(ulong caller, ulong[]? friendIds) => throw new NotSupportedException();
+
+        public void Probe() => throw new NotSupportedException();
     }
 
     private sealed class NoSession : IDisposable
