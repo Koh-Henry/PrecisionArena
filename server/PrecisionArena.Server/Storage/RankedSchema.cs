@@ -98,6 +98,11 @@ internal static class RankedSchema
             Validate(db, tx);
         }
 
+        command.CommandText = """
+            CREATE INDEX IF NOT EXISTS rounds_by_board
+            ON rounds(board, terminal, invalidated, steam, score DESC, misses, seq)
+            """;
+        command.ExecuteNonQuery();
         EnsureBoard(db, tx, RankedRound.RulesHash, RankedTargetSource.GeneratorVersion, TimingRules.V1.Version);
         tx.Commit();
     }
