@@ -36,21 +36,32 @@ internal sealed class SteamworksClientApi : ISteamClientApi
                 };
             }
 
-            _ticketReady = Callback<GetAuthSessionTicketResponse_t>.Create(
-                r => TicketReady?.Invoke(r.m_hAuthTicket.m_HAuthTicket, r.m_eResult == EResult.k_EResultOK));
+            try
+            {
+                _ticketReady = Callback<GetAuthSessionTicketResponse_t>.Create(
+                    r => TicketReady?.Invoke(r.m_hAuthTicket.m_HAuthTicket, r.m_eResult == EResult.k_EResultOK));
+            }
+            catch
+            {
+                SteamAPI.Shutdown();
+                throw;
+            }
             return SteamInitResult.Ok;
         }
-        catch (Exception e) when (e is DllNotFoundException || (e is TypeInitializationException && e.InnerException is DllNotFoundException))
+        catch (Exception e) when (MissingRuntime(e))
         {
             detail = e.Message;
             return SteamInitResult.NativeLibraryMissing;
         }
-        catch (Exception e) when (e is BadImageFormatException or EntryPointNotFoundException or InvalidOperationException or TypeInitializationException)
+        catch (Exception e) when (e is InvalidOperationException or TypeInitializationException)
         {
             detail = e.Message;
             return SteamInitResult.Failed;
         }
     }
+
+    internal static bool MissingRuntime(Exception error) =>
+        error.GetBaseException() is DllNotFoundException or BadImageFormatException or EntryPointNotFoundException;
 
     public uint RequestTicket(byte[] buffer, out int length)
     {

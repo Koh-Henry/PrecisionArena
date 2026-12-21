@@ -13,7 +13,7 @@ namespace PrecisionArena.ClientCore.Steam;
 /// Init on the caller's thread before the pump begins, and <see cref="Dispose"/> runs Shutdown on the caller's thread after the pump
 /// has stopped.
 /// </summary>
-public sealed class SteamworksIdentity : ISteamIdentity, ISteamSocial, IDisposable
+public sealed class SteamworksIdentity : IRankedIdentity
 {
     public const int PumpIntervalMs = 10;
     public const int TicketTimeoutMs = 10_000;
@@ -51,18 +51,54 @@ public sealed class SteamworksIdentity : ISteamIdentity, ISteamSocial, IDisposab
             throw new SteamStartException(Failure(result), Message(result, detail));
         }
 
-        _steamId = api.SteamId;
-        api.TicketReady += OnTicketReady;
-        if (startPump)
+        try
         {
-            _pump = new Thread(PumpLoop) { Name = "steam-callbacks", IsBackground = true };
-            _pump.Start();
+            _steamId = api.SteamId;
+            api.TicketReady += OnTicketReady;
+            if (startPump)
+            {
+                _pump = new Thread(PumpLoop) { Name = "steam-callbacks", IsBackground = true };
+                _pump.Start();
+            }
+        }
+        catch
+        {
+            api.TicketReady -= OnTicketReady;
+            api.Shutdown();
+            _stop.Dispose();
+            throw;
         }
     }
 
     /// <summary>Starts Steam for App ID 480 and a pump thread. Throws <see cref="SteamStartException"/>.</summary>
     public static SteamworksIdentity Start() =>
         new(new SteamworksClientApi(), startPump: true, TimeSpan.FromMilliseconds(TicketTimeoutMs));
+
+    /// <summary>Game entry point. Keep native startup diagnostics out of the ranked UI.</summary>
+    public static IRankedIdentity StartRanked() => StartRanked(new SteamworksClientApi());
+
+    internal static IRankedIdentity StartRanked(ISteamClientApi api)
+    {
+        try
+        {
+            return new SteamworksIdentity(api, startPump: true, TimeSpan.FromMilliseconds(TicketTimeoutMs));
+        }
+        catch (SteamStartException error)
+        {
+            throw new RankedEnvironmentException(error.Failure switch
+            {
+                SteamStartFailure.NativeLibraryMissing or SteamStartFailure.VersionMismatch => RankedEnvironmentException.MissingRuntime,
+                SteamStartFailure.SteamNotRunning => RankedEnvironmentException.SteamClosed,
+                _ => RankedEnvironmentException.AuthenticationUnavailable,
+            });
+        }
+        catch (Exception error) when (IsSteamFailure(error))
+        {
+            throw new RankedEnvironmentException(SteamworksClientApi.MissingRuntime(error)
+                ? RankedEnvironmentException.MissingRuntime
+                : RankedEnvironmentException.AuthenticationUnavailable);
+        }
+    }
 
     public ulong SteamId => _steamId;
 
@@ -120,8 +156,8 @@ public sealed class SteamworksIdentity : ISteamIdentity, ISteamSocial, IDisposab
     }
 
     /// <summary>
-    /// A ticket naming no recipient. Fails with InvalidOperationException when Steam is signed out or refuses the ticket, and with
-    /// TimeoutException when Steam issues none in time.
+    /// A ticket naming no recipient. Fails with SteamSignedOutException when signed out,
+    /// InvalidOperationException on refusal or TimeoutException when Steam issues none in time.
     /// </summary>
     public Task<byte[]> GetTicketAsync(CancellationToken cancellationToken)
     {
@@ -170,7 +206,11 @@ public sealed class SteamworksIdentity : ISteamIdentity, ISteamSocial, IDisposab
         }
 
         _stop.Set();
-        if (_pump is not null && _pump != Thread.CurrentThread)
+        if (_pump is null)
+        {
+            CancelBeforeShutdown();
+        }
+        else if (_pump != Thread.CurrentThread)
         {
             _pump.Join();
         }
@@ -219,6 +259,35 @@ public sealed class SteamworksIdentity : ISteamIdentity, ISteamSocial, IDisposab
         {
             Pump();
             _stop.Wait(PumpIntervalMs);
+        }
+
+        CancelBeforeShutdown();
+    }
+
+    private void CancelBeforeShutdown()
+    {
+        // Dispose can overtake the queued CancelTicket. Release issued handles on the pump
+        // without starting queued work or changing the disposal error for pending requests.
+        foreach (uint handle in _byHandle.Keys)
+        {
+            CancelHandle(handle);
+        }
+
+        if (_lastHandle != 0 && !_byHandle.ContainsKey(_lastHandle))
+        {
+            CancelHandle(_lastHandle);
+        }
+    }
+
+    private void CancelHandle(uint handle)
+    {
+        try
+        {
+            _api.CancelTicket(handle);
+        }
+        catch (Exception error) when (IsSteamFailure(error))
+        {
+            // A missing or failing native cancel must not terminate the pump or prevent Shutdown.
         }
     }
 
@@ -394,25 +463,31 @@ public sealed class SteamworksIdentity : ISteamIdentity, ISteamSocial, IDisposab
             return;
         }
 
-        if (!_api.LoggedOn)
-        {
-            Finish(request, canceled: false, new InvalidOperationException("Steam is signed out. Sign in to Steam, then try again."));
-            return;
-        }
-
         _pending.Add(request);
         Attempt(request);
     }
 
     private void Attempt(Request request)
     {
-        if (!_api.LoggedOn)
+        uint handle;
+        int length;
+        try
         {
-            Finish(request, canceled: false, new InvalidOperationException("Steam is signed out. Sign in to Steam, then try again."));
+            // Check the account both at first issue and on every retry after a zero handle.
+            if (!_api.LoggedOn)
+            {
+                Finish(request, canceled: false, new SteamSignedOutException());
+                return;
+            }
+
+            handle = _api.RequestTicket(request.Buffer, out length);
+        }
+        catch (Exception error) when (IsSteamFailure(error))
+        {
+            Finish(request, canceled: false, new InvalidOperationException("Steam could not issue a ticket."));
             return;
         }
 
-        uint handle = _api.RequestTicket(request.Buffer, out int length);
         if (handle == 0)
         {
             // Seen once right after Steam starts: ask again on a later pump until the timeout.
@@ -453,7 +528,7 @@ public sealed class SteamworksIdentity : ISteamIdentity, ISteamSocial, IDisposab
 
         if (_lastHandle != 0)
         {
-            _api.CancelTicket(_lastHandle);
+            CancelHandle(_lastHandle);
             _lastHandle = 0;
         }
     }
@@ -476,7 +551,7 @@ public sealed class SteamworksIdentity : ISteamIdentity, ISteamSocial, IDisposab
             _byHandle.Remove(request.Handle);
             if (!delivered)
             {
-                _api.CancelTicket(request.Handle);
+                CancelHandle(request.Handle);
                 if (_lastHandle == request.Handle)
                 {
                     _lastHandle = 0;

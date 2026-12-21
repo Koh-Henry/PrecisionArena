@@ -1,0 +1,141 @@
+using System;
+using System.Collections.Concurrent;
+using System.Threading;
+using System.Threading.Channels;
+using System.Threading.Tasks;
+using PrecisionArena.Protocol;
+using Xunit;
+
+namespace PrecisionArena.ClientCore.Tests;
+
+/// <summary>One real connection per attempt. The tests control only its Steam and network boundaries.</summary>
+internal sealed class ScriptedRankedEnvironment : IRankedEnvironment
+{
+    public const ulong Player = 76561198000000001;
+    public static readonly RankedServerEndpoint Endpoint = new("127.0.0.1", 7443, new string('a', 64));
+    public static readonly WelcomeMessage Welcome = new()
+    {
+        SteamId = Player,
+        ServerVersion = "v3",
+        BoardId = "b",
+        Timing = new TimingRulesDto
+        {
+            Version = 1, RenderMarginTicks = 2, JitterTicks = 2, CapTicks = 18, MaxAgeTicks = 60, PingIntervalMs = 250, PingWindow = 8,
+        },
+        Best = null,
+    };
+
+    private readonly Channel<FakeRankedTransport> _servers = Channel.CreateUnbounded<FakeRankedTransport>();
+    private int _live;
+    private int _peak;
+    private int _disposals;
+
+    public ConcurrentQueue<string> Lifecycle { get; } = new();
+    public int PeakIdentities => _peak;
+    public int LiveIdentities => _live;
+    public int TransportDisposals => _disposals;
+    public int ConfigReads { get; private set; }
+    public int Transports { get; private set; }
+    public RankedServerEndpoint? ConnectedTo { get; private set; }
+    public Action? Read { get; init; }
+    public Action? Start { get; init; }
+    public Action? Cancel { get; init; }
+    public Action? Shutdown { get; init; }
+    public Exception? ConnectFailure { get; init; }
+    public Func<CancellationToken, Task<byte[]>> Ticket { get; init; } = _ => Task.FromResult<byte[]>([1, 2]);
+
+    public RankedConfig ReadConfig()
+    {
+        ConfigReads++;
+        Read?.Invoke();
+        return new RankedConfig(Endpoint, "test-build");
+    }
+
+    public IRankedIdentity StartIdentity()
+    {
+        Lifecycle.Enqueue("start");
+        Start?.Invoke();
+        lock (Lifecycle)
+        {
+            _peak = Math.Max(_peak, Interlocked.Increment(ref _live));
+        }
+        return new Identity(this);
+    }
+
+    public IRankedTransport CreateTransport(ISessionClock clock)
+    {
+        Transports++;
+        var server = new FakeRankedTransport { ConnectFailure = ConnectFailure };
+        return new Transport(this, server);
+    }
+
+    public async Task<FakeRankedTransport> NextHelloAsync()
+    {
+        var server = await _servers.Reader.ReadAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(5));
+        var hello = Assert.IsType<HelloMessage>(await server.NextSentAsync());
+        Assert.Equal((Player, "test-build", "none"), (hello.SteamId, hello.BuildId, hello.ProtectionStatus));
+        Assert.Equal(Endpoint, ConnectedTo);
+        return server;
+    }
+
+    public static async Task PumpUntilAsync(RankedCoordinator app, RankedView view)
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        while (app.View != view)
+        {
+            await Task.Delay(1, timeout.Token);
+            app.Pump();
+        }
+    }
+
+    private sealed class Identity(ScriptedRankedEnvironment owner) : IRankedIdentity
+    {
+        public ulong SteamId => Player;
+        public Task<byte[]> GetTicketAsync(CancellationToken token) => owner.Ticket(token);
+        public Task<ulong[]> GetImmediateFriendsAsync(CancellationToken token) => Task.FromResult<ulong[]>([]);
+        public Task<string?> GetNameAsync(ulong id, CancellationToken token) => Task.FromResult<string?>(null);
+
+        public void CancelTicket()
+        {
+            owner.Cancel?.Invoke();
+            owner.Lifecycle.Enqueue("cancel");
+        }
+
+        public void Dispose()
+        {
+            owner.Shutdown?.Invoke();
+            owner.Lifecycle.Enqueue("shutdown");
+            Interlocked.Decrement(ref owner._live);
+        }
+    }
+
+    private sealed class Transport(ScriptedRankedEnvironment owner, FakeRankedTransport server) : IRankedTransport
+    {
+        public event Action<RankedServerMessage, long>? Received
+        {
+            add => server.Received += value;
+            remove => server.Received -= value;
+        }
+
+        public event Action<string>? Closed
+        {
+            add => server.Closed += value;
+            remove => server.Closed -= value;
+        }
+
+        public Task ConnectAsync(RankedServerEndpoint endpoint, CancellationToken token)
+        {
+            owner.ConnectedTo = endpoint;
+            owner._servers.Writer.TryWrite(server);
+            return server.ConnectAsync(endpoint, token);
+        }
+
+        public Task SendAsync(RankedClientMessage message, CancellationToken token) => server.SendAsync(message, token);
+
+        public void Dispose()
+        {
+            Interlocked.Increment(ref owner._disposals);
+            server.Dispose();
+        }
+    }
+}

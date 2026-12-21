@@ -37,6 +37,41 @@ public sealed class SteamworksIdentityTests
     }
 
     [Fact]
+    public void Ranked_start_releases_a_partially_initialized_runtime()
+    {
+        var fake = new FakeSteam { ReadIdFailure = new EntryPointNotFoundException("private native detail") };
+        var error = Assert.Throws<RankedEnvironmentException>(() => SteamworksIdentity.StartRanked(fake));
+        Assert.Equal("missingRuntime", error.Code);
+        Assert.Equal(1, fake.Shutdowns);
+    }
+
+    [Theory]
+    [InlineData("NoSteamClient", "steamClosed")]
+    [InlineData("NativeLibraryMissing", "missingRuntime")]
+    [InlineData("VersionMismatch", "missingRuntime")]
+    [InlineData("Failed", "authenticationUnavailable")]
+    public void Ranked_start_translates_failures_without_native_details(string initName, string expected)
+    {
+        var fake = new FakeSteam { InitResult = Enum.Parse<SteamInitResult>(initName), InitDetail = "private native detail" };
+        var error = Assert.Throws<RankedEnvironmentException>(() => SteamworksIdentity.StartRanked(fake));
+        Assert.Equal(expected, error.Code);
+        Assert.DoesNotContain(fake.InitDetail, error.Message);
+        Assert.Equal(0, fake.Shutdowns);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Missing_or_incompatible_library_is_reported_by_type(bool wrapped)
+    {
+        Exception error = new BadImageFormatException("private native detail");
+        var fake = new FakeSteam { InitFailure = wrapped ? new TypeInitializationException("native", error) : error };
+        var failure = Assert.Throws<RankedEnvironmentException>(() => SteamworksIdentity.StartRanked(fake));
+        Assert.Equal("missingRuntime", failure.Code);
+        Assert.DoesNotContain("private native detail", failure.Message);
+    }
+
+    [Fact]
     public void The_steam_id_is_the_signed_in_users()
     {
         using var identity = new SteamworksIdentity(new FakeSteam(), false, Long);
@@ -120,7 +155,7 @@ public sealed class SteamworksIdentityTests
         identity.Pump();
 
         Assert.True(task.IsCompleted);
-        var e = await Assert.ThrowsAsync<InvalidOperationException>(() => task);
+        var e = await Assert.ThrowsAsync<SteamSignedOutException>(() => task);
         Assert.Equal("Steam is signed out. Sign in to Steam, then try again.", e.Message);
         Assert.Equal(0, fake.Requests);
     }
@@ -137,7 +172,7 @@ public sealed class SteamworksIdentityTests
         PumpUntil(identity, task);
 
         Assert.True(task.IsCompleted);
-        await Assert.ThrowsAsync<InvalidOperationException>(() => task);
+        await Assert.ThrowsAsync<SteamSignedOutException>(() => task);
     }
 
     [Fact]
@@ -231,6 +266,68 @@ public sealed class SteamworksIdentityTests
     }
 
     [Fact]
+    public async Task A_native_ticket_failure_does_not_escape_the_callback_pump()
+    {
+        var fake = new FakeSteam { TicketFailure = new EntryPointNotFoundException("private native detail") };
+        using var identity = new SteamworksIdentity(fake, false, Long);
+        var ticket = identity.GetTicketAsync(default);
+        identity.Pump();
+
+        Assert.True(ticket.IsFaulted);
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => ticket);
+        Assert.DoesNotContain("private native detail", error.Message);
+    }
+
+    [Fact]
+    public async Task Shutdown_still_runs_if_the_native_cancel_fails()
+    {
+        var fake = new FakeSteam { ReadyOnRequest = true, CancelFailure = new InvalidOperationException("private native detail") };
+        var identity = new SteamworksIdentity(fake, false, Long);
+        var ticket = identity.GetTicketAsync(default);
+        identity.Pump();
+        Assert.True(ticket.IsCompletedSuccessfully);
+        await ticket;
+
+        identity.CancelTicket();
+        identity.Dispose();
+
+        Assert.Equal(1, fake.Shutdowns);
+    }
+
+    [Fact]
+    public async Task Shutdown_cancels_an_issued_ticket_even_before_the_next_pump()
+    {
+        var fake = new FakeSteam { ReadyOnRequest = true };
+        var identity = new SteamworksIdentity(fake, false, Long);
+        Task<byte[]> ticket = identity.GetTicketAsync(default);
+        identity.Pump();
+        Assert.True(ticket.IsCompletedSuccessfully);
+        await ticket;
+
+        identity.CancelTicket();
+        identity.Dispose();
+        identity.Dispose();
+
+        Assert.Equal([fake.LastHandle], fake.Cancelled);
+        Assert.Equal(1, fake.CancelsAtShutdown);
+        Assert.Equal(1, fake.Shutdowns);
+    }
+
+    [Fact]
+    public async Task The_last_native_cancel_runs_on_the_pump_before_shutdown()
+    {
+        var fake = new FakeSteam { ReadyOnRequest = true };
+        var identity = new SteamworksIdentity(fake, true, Long);
+        await identity.GetTicketAsync(default).WaitAsync(Long);
+
+        identity.Dispose();
+
+        Assert.Equal([fake.LastHandle], fake.Cancelled);
+        Assert.Equal(1, fake.CancelsAtShutdown);
+        Assert.Equal(fake.RequestThread, fake.CancelThread);
+    }
+
+    [Fact]
     public async Task Cancel_ticket_fails_a_pending_ticket_and_cancels_it_once()
     {
         var fake = new FakeSteam();
@@ -270,6 +367,7 @@ public sealed class SteamworksIdentityTests
 
         Assert.True(task.IsCompleted);
         await Assert.ThrowsAsync<ObjectDisposedException>(() => task);
+        Assert.Equal([fake.LastHandle], fake.Cancelled);
         await Assert.ThrowsAsync<ObjectDisposedException>(() => identity.GetTicketAsync(CancellationToken.None));
         identity.CancelTicket();
         identity.Pump();
@@ -651,11 +749,18 @@ public sealed class SteamworksIdentityTests
 
         public SteamInitResult InitResult { get; set; } = SteamInitResult.Ok;
         public string InitDetail { get; set; } = string.Empty;
+        public Exception? InitFailure { get; init; }
+        public Exception? ReadIdFailure { get; init; }
+        public Exception? TicketFailure { get; init; }
+        public Exception? CancelFailure { get; init; }
         public bool LoggedOn { get; set; } = true;
         public int ZeroHandles { get; set; }
         public bool ReadyOnRequest { get; set; }
         public int Requests { get; private set; }
         public int Shutdowns { get; private set; }
+        public int CancelsAtShutdown { get; private set; }
+        public int RequestThread { get; private set; }
+        public int CancelThread { get; private set; }
         public uint LastHandle { get; private set; }
         public byte[] Ticket { get; } = [1, 2, 3, 4, 5];
         public List<uint> Cancelled { get; } = new();
@@ -670,18 +775,20 @@ public sealed class SteamworksIdentityTests
         public int PeakRequests { get; private set; }
         public int CallbackRuns { get; private set; }
 
-        public ulong SteamId => 76561198000000001UL;
+        public ulong SteamId => ReadIdFailure is null ? 76561198000000001UL : throw ReadIdFailure;
 
         public event Action<uint, bool>? TicketReady;
 
         public SteamInitResult Init(out string detail)
         {
             detail = InitDetail;
-            return InitResult;
+            return InitFailure is null ? InitResult : throw InitFailure;
         }
 
         public uint RequestTicket(byte[] buffer, out int length)
         {
+            if (TicketFailure is not null) throw TicketFailure;
+            RequestThread = Environment.CurrentManagedThreadId;
             Requests++;
             if (ZeroHandles > 0)
             {
@@ -704,7 +811,12 @@ public sealed class SteamworksIdentityTests
             return LastHandle;
         }
 
-        public void CancelTicket(uint handle) => Cancelled.Add(handle);
+        public void CancelTicket(uint handle)
+        {
+            if (CancelFailure is not null) throw CancelFailure;
+            CancelThread = Environment.CurrentManagedThreadId;
+            Cancelled.Add(handle);
+        }
 
         public int ImmediateFriendCount()
         {
@@ -763,6 +875,10 @@ public sealed class SteamworksIdentityTests
             }
         }
 
-        public void Shutdown() => Shutdowns++;
+        public void Shutdown()
+        {
+            CancelsAtShutdown = Cancelled.Count;
+            Shutdowns++;
+        }
     }
 }

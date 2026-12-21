@@ -26,6 +26,7 @@ public sealed class RankedConnection : IDisposable
 
     private readonly IRankedTransport _transport;
     private readonly object _gate = new();
+    private readonly object _closeGate = new();
     private readonly ConcurrentQueue<(RankedServerMessage Message, long ReceiptUs)> _inbox = new();
     private readonly ConcurrentQueue<RankedServerMessage> _lobbyInbox = new();
     private readonly Channel<RankedClientMessage> _outbox = Channel.CreateUnbounded<RankedClientMessage>(new UnboundedChannelOptions { SingleReader = true });
@@ -104,20 +105,22 @@ public sealed class RankedConnection : IDisposable
         try
         {
             ticket = Convert.ToHexStringLower(await identity.GetTicketAsync(cancellationToken).ConfigureAwait(false));
+            cancellationToken.ThrowIfCancellationRequested();
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
             // The ticket request may still be pending with Steam, so cancel it as sign-in ends.
             Close("sign-in cancelled");
             identity.CancelTicket();
-            _transport.Dispose();
+            Dispose();
             throw;
         }
         catch (Exception e)
         {
-            Close("no ticket: " + e.Message);
-            _transport.Dispose();
-            throw new RankedSignInException(RankedSignInException.ConnectionFailed, "Could not get a Steam ticket: " + e.Message);
+            string code = e is SteamSignedOutException ? RankedSignInException.SignedOut : RankedSignInException.TicketFailed;
+            Close(code);
+            Dispose();
+            throw new RankedSignInException(code, "Could not get a Steam ticket.");
         }
 
         lock (_gate)
@@ -132,6 +135,7 @@ public sealed class RankedConnection : IDisposable
             try
             {
                 await _transport.ConnectAsync(endpoint, linked.Token).ConfigureAwait(false);
+                linked.Token.ThrowIfCancellationRequested();
             }
             catch (RankedPinMismatchException)
             {
@@ -270,21 +274,26 @@ public sealed class RankedConnection : IDisposable
 
     private void Close(string reason)
     {
-        ISteamIdentity? identity;
-        lock (_gate)
+        // A transport close can race disposal. Wait for its ticket cancellation before
+        // returning to the identity owner, without blocking frame-loop state reads.
+        lock (_closeGate)
         {
-            if (_state == RankedConnectionState.Closed)
+            ISteamIdentity? identity;
+            lock (_gate)
             {
-                return;
+                if (_state == RankedConnectionState.Closed)
+                {
+                    return;
+                }
+
+                _state = RankedConnectionState.Closed;
+                _closeReason = reason;
+                identity = _identity;
             }
 
-            _state = RankedConnectionState.Closed;
-            _closeReason = reason;
-            identity = _identity;
+            _outbox.Writer.TryComplete();
+            identity?.CancelTicket();
         }
-
-        _outbox.Writer.TryComplete();
-        identity?.CancelTicket();
     }
 
     private async Task SendLoopAsync()

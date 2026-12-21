@@ -40,13 +40,13 @@ public class RankedConnectionTests
         }
     }
 
-    private sealed class ThrowingTicketIdentity : ISteamIdentity
+    private sealed class ThrowingTicketIdentity(Exception failure) : ISteamIdentity
     {
         public int Cancels { get; private set; }
 
         public ulong SteamId => 76561198000000001;
 
-        public Task<byte[]> GetTicketAsync(CancellationToken cancellationToken) => Task.FromException<byte[]>(new InvalidOperationException("steam unavailable"));
+        public Task<byte[]> GetTicketAsync(CancellationToken cancellationToken) => Task.FromException<byte[]>(failure);
 
         public void CancelTicket() => Cancels++;
     }
@@ -157,13 +157,17 @@ public class RankedConnectionTests
         Assert.Equal(1, identity.Cancels);
     }
 
-    [Fact]
-    public async Task SignIn_fails_and_releases_the_transport_when_the_ticket_cannot_be_obtained()
+    [Theory]
+    [InlineData(true, "signedOut")]
+    [InlineData(false, "ticketFailed")]
+    public async Task SignIn_fails_and_releases_the_transport_when_the_ticket_cannot_be_obtained(bool signedOut, string code)
     {
         var (transport, connection) = Fakes.Connection();
-        var identity = new ThrowingTicketIdentity();
+        var identity = new ThrowingTicketIdentity(signedOut
+            ? new SteamSignedOutException()
+            : new InvalidOperationException("Steam is signed out. Sign in to Steam, then try again."));
         var failure = await Assert.ThrowsAsync<RankedSignInException>(() => connection.SignInAsync(Fakes.Endpoint, identity, "b1", "none", default));
-        Assert.Equal(RankedSignInException.ConnectionFailed, failure.Code);
+        Assert.Equal(code, failure.Code);
         Assert.Equal(RankedConnectionState.Closed, connection.State);
         Assert.True(transport.Disposed);
         Assert.Empty(transport.Sent);
