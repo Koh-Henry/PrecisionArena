@@ -29,7 +29,9 @@ public sealed class RankedSessionClient : ISessionClient
     private readonly Queue<ShotRequest> _shots = new();
     private readonly Dictionary<int, SentShot> _sent = new();
     private readonly List<object> _pendingEvents = new();
-    private SessionSnapshot? _pendingSnapshot;
+    private (SessionSnapshot Value, RankedSettlement? Settlement)? _pendingSnapshot;
+    private RankedSettlement? _settlement;
+    private RankedSettlement? _dispatchSettlement;
     private SnapshotKey _lastSnapshotKey = new(SessionPhase.Idle, NoRound, 0, 0, 0, -1, 0, 0);
     private DisplayedTarget? _target;
     private string _rulesHash = string.Empty;
@@ -90,8 +92,8 @@ public sealed class RankedSessionClient : ISessionClient
     /// <summary>The server's id for the round; <see cref="NoRound"/> from <see cref="Start"/> until its roundStarting.</summary>
     public long RoundId { get; private set; } = NoRound;
 
-    /// <summary>Set before <see cref="Completed"/> and cleared on the next accepted start.</summary>
-    public RankedSettlement? Settlement { get; private set; }
+    /// <summary>Cleared on start. Terminal observers keep their result's metadata even if another handler starts a round.</summary>
+    public RankedSettlement? Settlement => _dispatchSettlement ?? _settlement;
 
     /// <summary>Waiting for the ID to send a stop, or for the terminal reply when awaiting stops.</summary>
     public bool StopPending => _stopPending is not null;
@@ -154,7 +156,7 @@ public sealed class RankedSessionClient : ISessionClient
         _marginUs = TicksToUs(welcome.Timing.RenderMarginTicks);
         _jitterUs = TicksToUs(welcome.Timing.JitterTicks);
         RoundId = NoRound;
-        Settlement = null;
+        _settlement = null;
         _rulesHash = string.Empty;
         _target = null;
         _sent.Clear();
@@ -475,9 +477,10 @@ public sealed class RankedSessionClient : ISessionClient
             MedianAcquisitionTicks = m.MedianAcquisitionTicks,
             MeanAcquisitionTicksX1000 = m.MeanAcquisitionTicksX1000,
         };
-        _pendingEvents.Add(SessionErrors.Checked(result, PayloadLimits.Validate(result)));
+        SessionErrors.Checked(result, PayloadLimits.Validate(result));
+        _settlement = new RankedSettlement(m.RoundId, m.NewBest, m.Rank);
+        _pendingEvents.Add(new SettledResult(result, _settlement));
         _stopPending = null;
-        Settlement = new RankedSettlement(m.RoundId, m.NewBest, m.Rank);
         Phase = m.Terminal == RankedTerminals.Completed ? SessionPhase.Completed : SessionPhase.Aborted;
     }
 
@@ -615,7 +618,7 @@ public sealed class RankedSessionClient : ISessionClient
             Misses = _misses,
             Expired = 0,
         };
-        _pendingSnapshot = SessionErrors.Checked(snapshot, PayloadLimits.Validate(snapshot));
+        _pendingSnapshot = (SessionErrors.Checked(snapshot, PayloadLimits.Validate(snapshot)), _settlement);
     }
 
     /// <summary>
@@ -634,14 +637,16 @@ public sealed class RankedSessionClient : ISessionClient
         {
             while (!_disposed && (_pendingSnapshot is not null || _pendingEvents.Count > 0))
             {
-                SessionSnapshot? snapshot = _pendingSnapshot;
+                var pendingSnapshot = _pendingSnapshot;
                 _pendingSnapshot = null;
                 object[] events = _pendingEvents.ToArray();
                 _pendingEvents.Clear();
 
-                if (snapshot is not null)
+                if (pendingSnapshot is { } snapshot)
                 {
-                    SessionEvents.Raise(StateChanged, snapshot, _isDisposed, _reportFault);
+                    _dispatchSettlement = snapshot.Settlement;
+                    SessionEvents.Raise(StateChanged, snapshot.Value, _isDisposed, _reportFault);
+                    _dispatchSettlement = null;
                 }
 
                 foreach (object e in events)
@@ -651,8 +656,10 @@ public sealed class RankedSessionClient : ISessionClient
                         case ShotOutcomeDto outcome:
                             SessionEvents.Raise(ShotResolved, outcome, _isDisposed, _reportFault);
                             break;
-                        case SessionResultDto result:
-                            SessionEvents.Raise(Completed, result, _isDisposed, _reportFault);
+                        case SettledResult ended:
+                            _dispatchSettlement = ended.Settlement;
+                            SessionEvents.Raise(Completed, ended.Result, _isDisposed, _reportFault);
+                            _dispatchSettlement = null;
                             break;
                         case SessionError error:
                             SessionEvents.Raise(Failed, error, _isDisposed, IgnoreFault);
@@ -666,6 +673,8 @@ public sealed class RankedSessionClient : ISessionClient
             _flushing = false;
         }
     }
+
+    private sealed record SettledResult(SessionResultDto Result, RankedSettlement Settlement);
 
     /// <summary>A sent shot: its round tick B + t, and whether the game's own hit test called it a hit.</summary>
     private readonly record struct SentShot(int RoundTick, bool Provisional);

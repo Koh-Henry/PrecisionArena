@@ -492,6 +492,86 @@ public class RankedSessionTests
         Assert.Equal(new RankedSettlement(RankedSessionDriver.RoundId, false, null), observedInCallback);
     }
 
+    [Theory]
+    [InlineData(true, true)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(false, false)]
+    public void A_restart_from_a_terminal_handler_preserves_metadata_for_every_observer(bool awaitStop, bool restartFromSnapshot)
+    {
+        var d = RankedSessionDriver.SignedIn();
+        using var connection = d.Connection;
+        using var session = awaitStop ? GameSession(d, out _) : d.Session;
+        RankedSettlement? snapshotMetadata = null;
+        RankedSettlement? firstMetadata = null;
+        RankedSettlement? secondMetadata = null;
+        session.StateChanged += snapshot =>
+        {
+            if (restartFromSnapshot && snapshot.State == SessionStates.Completed)
+            {
+                session.Start(RankedSessionDriver.Request());
+            }
+        };
+        session.StateChanged += snapshot =>
+        {
+            if (snapshot.State == SessionStates.Completed)
+            {
+                snapshotMetadata = session.Settlement;
+            }
+        };
+        session.Completed += _ =>
+        {
+            firstMetadata = session.Settlement;
+            if (!restartFromSnapshot)
+            {
+                session.Start(RankedSessionDriver.Request());
+            }
+        };
+        session.Completed += _ => secondMetadata = session.Settlement;
+
+        session.Start(RankedSessionDriver.Request());
+        d.Transport.Deliver(d.Starting() with { RoundId = 0 });
+        d.Transport.Deliver(RankedSessionDriver.Ended() with { RoundId = 0, Rank = 3 });
+        session.Pump();
+
+        var expected = new RankedSettlement(0, true, 3);
+        Assert.Equal(expected, firstMetadata);
+        Assert.Equal(expected, secondMetadata);
+        Assert.Equal(expected, snapshotMetadata);
+        Assert.Equal(SessionPhase.Preparing, session.Phase);
+        Assert.Null(session.Settlement);
+        Assert.Equal(2, d.SentSoFar().OfType<StartRoundMessage>().Count());
+    }
+
+    [Fact]
+    public void A_terminal_snapshot_queued_by_a_nested_pump_retains_its_own_metadata()
+    {
+        var d = RankedSessionDriver.SignedIn();
+        using var connection = d.Connection;
+        using var session = GameSession(d, out var log);
+        RankedSettlement? observed = null;
+        session.StateChanged += snapshot =>
+        {
+            if (snapshot.State == SessionStates.Preparing)
+            {
+                d.Transport.Deliver(d.Starting());
+                d.Transport.Deliver(RankedSessionDriver.Ended());
+                session.Pump();
+                session.Start(RankedSessionDriver.Request());
+            }
+            else if (snapshot.State == SessionStates.Completed)
+            {
+                observed = session.Settlement;
+            }
+        };
+
+        session.Start(RankedSessionDriver.Request());
+        session.Pump();
+        Assert.Equal(new RankedSettlement(RankedSessionDriver.RoundId, true, 12), observed);
+        Assert.Single(log.Results);
+        Assert.Null(session.Settlement);
+    }
+
     [Fact]
     public void Messages_for_a_round_after_its_end_are_ignored()
     {
