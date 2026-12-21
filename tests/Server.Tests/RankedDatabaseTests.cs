@@ -36,6 +36,33 @@ public sealed class RankedDatabaseTests : IDisposable
     }
 
     [Fact]
+    public void A_file_symlink_shares_the_database_maintenance_lease()
+    {
+        var database = new RankedDatabase(DatabasePath);
+        database.Initialize();
+        string link = Path.Combine(_directory.FullName, "alias.db");
+        try
+        {
+            File.CreateSymbolicLink(link, Path.GetFileName(DatabasePath));
+        }
+        catch (IOException ex) when (OperatingSystem.IsWindows() && (ex.HResult & 0xffff) == 1314)
+        {
+            // Windows without Developer Mode or the symbolic link privilege.
+            return;
+        }
+
+        var viaLink = new RankedDatabase(link);
+        using (database.AcquireMaintenance())
+        {
+            Assert.Throws<IOException>(() => { using var duplicate = viaLink.AcquireMaintenance(); });
+        }
+
+        using var lease = viaLink.AcquireMaintenance();
+        Assert.Throws<IOException>(() => { using var duplicate = database.AcquireMaintenance(); });
+        Assert.False(File.Exists(link + ".lock"));
+    }
+
+    [Fact]
     public void Requires_an_absolute_file_in_an_existing_directory()
     {
         Assert.Throws<ArgumentException>(() => new RankedDatabase(new RankedServerOptions().DatabasePath));
@@ -108,6 +135,28 @@ public sealed class RankedDatabaseTests : IDisposable
         Assert.Throws<InvalidDataException>(database.Initialize);
         using var raw = OpenRaw();
         Assert.Equal("delete", Scalar(raw, "PRAGMA journal_mode"));
+    }
+
+    [Fact]
+    public void Unexpected_board_trigger_is_refused_before_it_can_erase_rounds()
+    {
+        var database = new RankedDatabase(DatabasePath);
+        database.Initialize();
+        using (var db = database.Open(false))
+        {
+            Scalar(db, "INSERT INTO players(steam) VALUES ('1')");
+            Assert.Equal(1, InsertRound(db, 42));
+            Scalar(db, "INSERT INTO replays(round_id, gzip) VALUES (42, x'01')");
+            Scalar(db, "CREATE TRIGGER erase BEFORE INSERT ON boards BEGIN DELETE FROM rounds; END");
+            Assert.Equal("delete", Scalar(db, "PRAGMA journal_mode = DELETE"));
+        }
+
+        var failure = Record.Exception(database.Initialize);
+        using var raw = OpenRaw();
+        Assert.Equal(1L, Scalar(raw, "SELECT count(*) FROM rounds JOIN replays USING(round_id) WHERE round_id = 42"));
+        Assert.Equal("delete", Scalar(raw, "PRAGMA journal_mode"));
+        Assert.IsType<InvalidDataException>(failure);
+        Assert.Throws<InvalidDataException>(() => database.Open(false));
     }
 
     [Fact]
@@ -188,6 +237,17 @@ public sealed class RankedDatabaseTests : IDisposable
         database.Initialize();
         using var db = database.Open(false);
         Scalar(db, "INSERT INTO players(steam) VALUES ('1')");
+        Assert.Equal(1, InsertRound(db, 0));
+        Assert.Equal(19, Assert.Throws<SqliteException>(() => InsertRound(db, 0)).SqliteErrorCode);
+        Scalar(db, "INSERT INTO replays(round_id, gzip) VALUES (0, x'01')");
+        Scalar(db, "DELETE FROM rounds WHERE round_id = 0");
+        Assert.Equal(0L, Scalar(db, "SELECT count(*) FROM replays"));
+        Assert.Equal(1, InsertRound(db, long.MinValue));
+        Assert.Equal(2L, Scalar(db, "SELECT seq FROM rounds WHERE invalidated = 0"));
+    }
+
+    private static int InsertRound(SqliteConnection db, long roundId)
+    {
         using var insert = db.CreateCommand();
         insert.CommandText = """
             INSERT INTO rounds(round_id, steam, board, finished_ms, terminal, tick,
@@ -196,15 +256,8 @@ public sealed class RankedDatabaseTests : IDisposable
             SELECT $round, '1', board, 0, 'completed', 1, 0, 0, 1, 0, 0, 0, 'test',
                 'none', 3, 'wss', zeroblob(32) FROM boards
             """;
-        var id = insert.Parameters.AddWithValue("$round", 0L);
-        Assert.Equal(1, insert.ExecuteNonQuery());
-        Assert.Equal(19, Assert.Throws<SqliteException>(() => insert.ExecuteNonQuery()).SqliteErrorCode);
-        Scalar(db, "INSERT INTO replays(round_id, gzip) VALUES (0, x'01')");
-        Scalar(db, "DELETE FROM rounds WHERE round_id = 0");
-        Assert.Equal(0L, Scalar(db, "SELECT count(*) FROM replays"));
-        id.Value = long.MinValue;
-        Assert.Equal(1, insert.ExecuteNonQuery());
-        Assert.Equal(2L, Scalar(db, "SELECT seq FROM rounds WHERE invalidated = 0"));
+        insert.Parameters.AddWithValue("$round", roundId);
+        return insert.ExecuteNonQuery();
     }
 
     private SqliteConnection OpenRaw()

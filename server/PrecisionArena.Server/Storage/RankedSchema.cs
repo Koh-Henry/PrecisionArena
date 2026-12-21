@@ -112,7 +112,9 @@ internal static class RankedSchema
             throw new InvalidDataException("Unsupported ranked database version.");
         }
 
-        command.CommandText = "SELECT sql FROM sqlite_schema WHERE type = 'table' AND name NOT GLOB 'sqlite_*'";
+        // Only v1 tables and their indexes are recognized. A BEFORE INSERT trigger could run
+        // even if EnsureBoard encounters an existing board and resolves the conflict by doing nothing.
+        command.CommandText = "SELECT sql FROM sqlite_schema WHERE type <> 'index' AND name NOT GLOB 'sqlite_*'";
         int count = 0;
         using (var reader = command.ExecuteReader())
         {
@@ -120,7 +122,7 @@ internal static class RankedSchema
             {
                 if (Array.IndexOf(Tables, reader.GetString(0).ReplaceLineEndings("\n")) < 0)
                 {
-                    throw new InvalidDataException("Unrecognized ranked table definition.");
+                    throw new InvalidDataException("Unrecognized ranked schema object.");
                 }
 
                 count++;

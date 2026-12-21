@@ -16,7 +16,12 @@ public sealed class RankedDatabase
             throw new ArgumentException("Ranked:DatabasePath must be an absolute file path.", nameof(path));
         }
 
-        _path = Path.GetFullPath(path);
+        // The lease and SQLite sidecars must be adjacent to the same file, even through an alias.
+        var file = new FileInfo(path);
+        _path = file.LinkTarget is null
+            ? file.FullName
+            : file.ResolveLinkTarget(returnFinalTarget: true)?.FullName
+                ?? throw new IOException("Could not resolve the ranked database link.");
         if (string.IsNullOrWhiteSpace(Path.GetFileName(_path)) || Directory.Exists(_path))
         {
             throw new ArgumentException("Ranked:DatabasePath must name a file.", nameof(path));
