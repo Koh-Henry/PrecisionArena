@@ -37,6 +37,7 @@ public sealed class RankedConnection : IDisposable
     private WelcomeMessage? _welcomeMessage;
     private string? _closeReason;
     private int _lastRttMs;
+    private bool _hasRttSample;
     private int _disposed;
 
     public RankedConnection(IRankedTransport transport, ISessionClock clock)
@@ -70,6 +71,8 @@ public sealed class RankedConnection : IDisposable
     }
 
     public int LastRttMs => Volatile.Read(ref _lastRttMs);
+
+    public bool HasRttSample => Volatile.Read(ref _hasRttSample);
 
     public string? CloseReason
     {
@@ -226,6 +229,7 @@ public sealed class RankedConnection : IDisposable
         {
             case PingMessage ping:
                 Volatile.Write(ref _lastRttMs, ping.RttMs);
+                Volatile.Write(ref _hasRttSample, true);
                 Post(new PongMessage { PingId = ping.PingId });
                 return;
             case LeaderboardPageMessage or LeaderboardBusyMessage:

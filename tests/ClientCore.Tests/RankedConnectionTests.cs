@@ -234,6 +234,12 @@ public class RankedConnectionTests
     public async Task Pings_are_answered_on_the_network_task_without_a_pump()
     {
         var (transport, connection, _) = await ReadyAsync();
+        Assert.False(connection.HasRttSample);
+        await Task.Run(() => transport.Deliver(new PingMessage { PingId = 6, RttMs = 0 }, 8));
+        Assert.Equal(6, Assert.IsType<PongMessage>(await transport.NextSentAsync()).PingId);
+        Assert.True(connection.HasRttSample);
+        Assert.Equal(0, connection.LastRttMs);
+
         await Task.Run(() => transport.Deliver(new PingMessage { PingId = 7, RttMs = 42 }, 9));
         var pong = Assert.IsType<PongMessage>(await transport.NextSentAsync());
         Assert.Equal(7, pong.PingId);
