@@ -219,6 +219,9 @@ public sealed class StoredRoundTests
 
     [Theory]
     [InlineData("truncated")]
+    [InlineData("trailing")]
+    [InlineData("repeatedTrailer")]
+    [InlineData("partialHeader")]
     [InlineData("checksum")]
     [InlineData("oversized")]
     [InlineData("invalidUtf8")]
@@ -251,6 +254,18 @@ public sealed class StoredRoundTests
         if (damage == "truncated")
         {
             compressed = compressed[..^1];
+        }
+        else if (damage == "trailing")
+        {
+            compressed = [.. compressed, 0x7f, .. compressed[^4..]];
+        }
+        else if (damage == "repeatedTrailer")
+        {
+            compressed = [.. compressed, .. compressed[^8..]];
+        }
+        else if (damage == "partialHeader")
+        {
+            compressed = [.. compressed, 0x1f, 0x8b, 0x08, 0, .. compressed[^4..]];
         }
         else if (damage == "checksum")
         {
