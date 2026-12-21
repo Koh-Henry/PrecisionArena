@@ -91,7 +91,11 @@ public static class RankedServerHost
         builder.Services.AddSingleton(store);
         builder.Services.AddSingleton(blockList ?? EmptyBlockList.Instance);
         builder.Services.AddSingleton(registry);
+        builder.Services.AddSingleton<IRoundCount>(registry);
         builder.Services.AddSingleton<ServerStats>();
+        builder.Services.AddSingleton(services => new RankedWriter(store, options.MaxRounds,
+            services.GetRequiredService<ServerStats>(), services.GetRequiredService<ILogger<RankedWriter>>()));
+        builder.Services.AddHostedService<WriterLifetime>();
         builder.Services.AddHostedService<ServerStatsLog>();
         logging?.Invoke(builder.Logging);
         builder.Services.AddSingleton<RoundScheduler>();
@@ -129,6 +133,13 @@ public static class RankedServerHost
         });
         app.Map(RankedProtocol.Path, (RequestDelegate)AcceptAsync);
         return app;
+    }
+
+    // StopAsync runs after the shutdown drain has submitted the last aborts.
+    private sealed class WriterLifetime(RankedWriter writer) : IHostedService
+    {
+        public Task StartAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+        public Task StopAsync(CancellationToken cancellationToken) => writer.FinishAsync(cancellationToken);
     }
 
     private static void StartChannel(WebApplication app)
@@ -179,6 +190,7 @@ public static class RankedServerHost
                 options,
                 services.GetRequiredService<IIdentityVerifier>(),
                 services.GetRequiredService<IRoundStore>(),
+                services.GetRequiredService<RankedWriter>(),
                 services.GetRequiredService<RoundScheduler>(),
                 registry,
                 services.GetRequiredService<ServerStats>(),

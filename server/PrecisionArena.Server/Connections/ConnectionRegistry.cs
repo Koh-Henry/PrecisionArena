@@ -8,13 +8,19 @@ using PrecisionArena.Protocol;
 
 namespace PrecisionArena.Server;
 
+/// <summary>Round reservations, including pending saves and shutdown delivery acknowledgements.</summary>
+public interface IRoundCount
+{
+    int RunningRounds { get; }
+}
+
 /// <summary>
 /// The server-wide connection state: how many connections are open, in all and per IP address, how many rounds run,
 /// which connection each signed-in Steam ID belongs to, and whether the server is draining to stop. Thread-safe. Its lock
 /// is the innermost one: nothing is called while it's held, the drain tokens' callbacks included, so a connection may call
 /// in under its own lock.
 /// </summary>
-public sealed class ConnectionRegistry<TConnection> where TConnection : class
+public sealed class ConnectionRegistry<TConnection> : IRoundCount where TConnection : class
 {
     private readonly Lock _gate = new();
     private readonly int _maxConnections;
@@ -56,8 +62,7 @@ public sealed class ConnectionRegistry<TConnection> where TConnection : class
     }
 
     /// <summary>
-    /// Places taken by rounds: those running and, while draining, those that have ended but whose game doesn't have the
-    /// result yet.
+    /// Places taken by rounds running or saving, and during the drain by results awaiting acknowledgement.
     /// </summary>
     public int RunningRounds
     {

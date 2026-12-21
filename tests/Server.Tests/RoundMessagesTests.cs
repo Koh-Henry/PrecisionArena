@@ -74,6 +74,15 @@ public class RoundMessagesTests
     }
 
     [Fact]
+    public void Settled_result_includes_the_committed_rank_and_best_flag()
+    {
+        var message = RoundMessages.Settled(9, new RoundEndedEvent(Completed, null), new SaveReceipt(true, 7));
+
+        Assert.Equal((9L, "completed", 51, true, 7), (message.RoundId, message.Terminal, message.Score, message.NewBest, message.Rank));
+        Assert.Null(RankedPayloadLimits.Validate(message));
+    }
+
+    [Fact]
     public void Starting_names_the_countdown_and_the_rules_hash()
     {
         Assert.Equal(new RoundStartingMessage { RoundId = 9, CountdownMs = 3000, RulesHash = RankedRound.RulesHash },

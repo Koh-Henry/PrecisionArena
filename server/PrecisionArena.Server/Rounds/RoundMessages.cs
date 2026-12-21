@@ -62,7 +62,11 @@ public static class RoundMessages
         _ => throw new ArgumentOutOfRangeException(nameof(status), status, "Unknown shot status."),
     };
 
-    /// <summary>The abort reason is the round's exact ranked name; the board fills in NewBest and Rank (plan 3).</summary>
+    /// <summary>Only a committed save can supply official standings.</summary>
+    public static RoundEndedMessage Settled(long roundId, RoundEndedEvent ended, SaveReceipt receipt) =>
+        Ended(roundId, ended) with { NewBest = receipt.NewBest, Rank = receipt.Rank };
+
+    /// <summary>The abort reason is the round's exact ranked name.</summary>
     private static RoundEndedMessage Ended(long roundId, RoundEndedEvent e)
     {
         RoundResult r = e.Result;
