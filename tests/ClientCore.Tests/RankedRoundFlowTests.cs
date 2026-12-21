@@ -363,6 +363,32 @@ public sealed class RankedRoundFlowTests
         Assert.True(app.RequiresReconnect);
     }
 
+    [Fact]
+    public async Task Pump_from_synchronous_stop_snapshot_cannot_lose_a_queued_completion_to_shutdown()
+    {
+        await using var app = NewApp();
+        var server = await _environment.PlayAsync(app);
+        Run(app, server);
+        var views = new List<RankedView>();
+        app.Changed += () => views.Add(app.View);
+        int removals = 0;
+        app.Round.Session.StateChanged += snapshot =>
+        {
+            if (snapshot.State != SessionStates.Running || snapshot.Targets.Count != 0) return;
+            removals++;
+            app.Pump();
+        };
+        server.Deliver(End());
+        server.Deliver(Error("serverShutdown"));
+        app.Interrupt(StopReason.Restart);
+        Assert.Equal(1, removals);
+        app.Pump();
+        Assert.Equal([RankedView.Official], views);
+        Assert.Equal(new RankedSettlement(0, true, 12), app.Official!.Settlement);
+        Assert.True(app.RequiresReconnect);
+        Assert.Single(server.Sent.OfType<StartRoundMessage>());
+    }
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]

@@ -17,7 +17,7 @@ public sealed class RankedCoordinator(IRankedEnvironment environment, ISessionCl
     private Task _lifetime = Task.CompletedTask;
     private CancellationTokenSource? _stop;
     private ActiveSession? _active;
-    private bool _pumping;
+    private int _dispatchDepth;
     private bool _disposed;
 
     public long AttemptId { get; private set; }
@@ -86,8 +86,18 @@ public sealed class RankedCoordinator(IRankedEnvironment environment, ISessionCl
     public void Interrupt(StopReason reason)
     {
         if (View != RankedView.Round) return;
-        if (Round.Waiting && reason == StopReason.Menu) Leave();
-        else Round.Interrupt(reason);
+
+        // Stop publishes a snapshot synchronously. It can also run inside a frame callback.
+        _dispatchDepth++;
+        try
+        {
+            if (Round.Waiting && reason == StopReason.Menu) Leave();
+            else Round.Interrupt(reason);
+        }
+        finally
+        {
+            _dispatchDepth--;
+        }
     }
 
     public void ShowBoard()
@@ -106,15 +116,15 @@ public sealed class RankedCoordinator(IRankedEnvironment environment, ISessionCl
     public void Pump()
     {
         // A session observer cannot decide a partial frame before Completed has run.
-        if (_pumping) return;
-        _pumping = true;
+        if (_dispatchDepth != 0) return;
+        _dispatchDepth++;
         try
         {
             PumpFrame();
         }
         finally
         {
-            _pumping = false;
+            _dispatchDepth--;
         }
     }
 
