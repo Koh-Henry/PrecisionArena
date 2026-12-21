@@ -14,13 +14,14 @@ internal sealed partial class PlayerConnection
     // Guarded by _gate. A pending save owns this connection's reservation even after its transports close.
     private PendingSave? _pending;
     private ServerErrorMessage? _closeError;
+    private uint? _lastChannelResult;
 
     private sealed record PendingSave(long Id, RoundEndedEvent Ended, MessagePath Path, Task<SaveOutcome> Write)
     {
         public bool Completed => Ended.Result.Terminal == RoundState.Completed;
     }
 
-    private sealed record CloseDelivery(WebSocketCloseStatus Status, ServerErrorMessage? Error, BoundChannel? Channel, bool Switched);
+    private sealed record CloseDelivery(WebSocketCloseStatus Status, ServerErrorMessage? Error, BoundChannel? Channel);
 
     private async Task SettleAsync(long id, Task<SaveOutcome> write)
     {
@@ -36,10 +37,10 @@ internal sealed partial class PlayerConnection
             _pending = null;
             if (_state != ConnectionState.Closed && pending.Path == PathInUse && outcome.Receipt is { } receipt)
             {
-                uint? sequence = PostLocked(RoundMessages.Settled(id, pending.Ended, receipt));
+                _lastChannelResult = PostLocked(RoundMessages.Settled(id, pending.Ended, receipt));
                 CloseIfOverflowedLocked();
                 // The drain may have begun before its callback acquired this connection's lock.
-                if (_state == ConnectionState.Ready && sequence is { } result && (_draining || _registry.IsDraining))
+                if (_state == ConnectionState.Ready && _lastChannelResult is { } result && (_draining || _registry.IsDraining))
                 {
                     // During graceful shutdown WSS must not overtake a channel result. TickReadyLocked
                     // closes on acknowledgement or expiry, and only that close releases the place.
@@ -52,7 +53,14 @@ internal sealed partial class PlayerConnection
             ReleaseRoundPlaceLocked();
             if (_state == ConnectionState.Closing)
             {
-                FinishCloseLocked(pending.Completed ? outcome.ErrorCode : null);
+                if (outcome.ErrorCode is not null)
+                {
+                    FinishCloseLocked(pending.Completed ? outcome.ErrorCode : null);
+                }
+                else
+                {
+                    TryFinishCloseLocked(ServerClock.NowUs);
+                }
             }
             else if (_state == ConnectionState.Ready)
             {
@@ -103,30 +111,55 @@ internal sealed partial class PlayerConnection
         }
 
         AbortRoundLocked(CloseReason(errorCode));
-        if (_pending is { } pending && errorCode is not null && !_aborted.IsCancellationRequested
-            && !_outbox.Overflowed && (!_switched || _channel is { Overflowed: false }))
+        if (errorCode is null || _aborted.IsCancellationRequested || _outbox.Overflowed
+            || (_switched && _channel is not { Overflowed: false }))
         {
-            _ = LimitDeliveryAsync(pending);
+            FinishCloseLocked();
+            return;
+        }
+
+        TryFinishCloseLocked(ServerClock.NowUs);
+        if (_state == ConnectionState.Closing)
+        {
+            _ = LimitDeliveryAsync();
+        }
+    }
+
+    /// <summary>
+    /// A result queued behind a full datagram can only travel once earlier messages are acknowledged.
+    /// Keep ticking the channel until a send includes it. The ordinary drain has its own acknowledgement grace.
+    /// </summary>
+    private void TryFinishCloseLocked(long nowUs)
+    {
+        uint? carried = _channel?.TryFlush(nowUs);
+        if (_pending is not null)
+        {
+            return;
+        }
+
+        if (_lastChannelResult is { } result && carried <= result
+            && (_resultSequence is null || nowUs < _resultDeadlineUs))
+        {
             return;
         }
 
         FinishCloseLocked();
     }
 
-    private async Task LimitDeliveryAsync(PendingSave pending)
+    private async Task LimitDeliveryAsync()
     {
         try
         {
-            // SettleAsync observes the write even if this wait expires or the scheduler has stopped.
-            await pending.Write.WaitAsync(CloseWindow);
+            // One deadline covers both the save and sending the result. SettleAsync still observes a late write.
+            await _closing.Task.WaitAsync(CloseWindow);
         }
         catch (TimeoutException)
         {
             lock (_gate)
             {
-                if (_state == ConnectionState.Closing && ReferenceEquals(_pending, pending))
+                if (_state == ConnectionState.Closing)
                 {
-                    FinishCloseLocked(pending.Completed ? RankedErrorCodes.SaveUnconfirmed : null);
+                    FinishCloseLocked(_pending is { Completed: true } ? RankedErrorCodes.SaveUnconfirmed : null);
                 }
             }
         }
@@ -149,22 +182,14 @@ internal sealed partial class PlayerConnection
             _closeError = new ServerErrorMessage { Code = saveError, Message = SaveErrorDetail(saveError) };
         }
 
-        _closing.TrySetResult(new CloseDelivery(_closeStatus, _closeError, _channel, _switched));
+        _closing.TrySetResult(new CloseDelivery(_closeStatus, _closeError, _channel));
         _channel = null;
     }
 
-    /// <summary>RunAsync owns both paths after close. The final channel send runs off the scheduler and outside _gate.</summary>
+    /// <summary>RunAsync tears down the channel outside the lock before posting the closing error on WSS.</summary>
     private void FinishDelivery(CloseDelivery delivery)
     {
-        if (delivery.Channel is { } channel)
-        {
-            if (delivery.Switched)
-            {
-                channel.Flush(ServerClock.NowUs);
-            }
-
-            channel.Session.Close(ConnectionClosedReason);
-        }
+        delivery.Channel?.Session.Close(ConnectionClosedReason);
 
         if (delivery.Error is { } error)
         {

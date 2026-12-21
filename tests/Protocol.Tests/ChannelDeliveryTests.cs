@@ -232,9 +232,11 @@ public sealed class ChannelDeliveryTests
         var first = ChannelFrame.Decode(sender.Poll(0)!);
         Assert.Equal([0u], first.Messages.Select(m => m.Sequence));
         Assert.Null(sender.Poll(0));
+        Assert.Equal(1u, sender.Carried);
         Assert.Equal(16_667, sender.NextPollUs);
         sender.Receive(Frame(1), 5_000);
         var next = ChannelFrame.Decode(sender.Poll(5_000)!);
         Assert.Equal([1u], next.Messages.Select(m => m.Sequence));
+        Assert.Equal(2u, sender.Carried);
     }
 }

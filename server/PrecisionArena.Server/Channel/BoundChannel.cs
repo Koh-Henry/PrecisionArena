@@ -93,9 +93,9 @@ internal sealed class BoundChannel
     /// <summary>
     /// <see cref="Flush"/> for the scheduler's tick, which must never wait on one session. The delivery layer is polled
     /// only once the session's lock is held, so while a DTLS receive holds it nothing is polled or sent, and whatever was
-    /// due goes on the next tick.
+    /// due goes on the next tick. Returns the count carried so far, which can trail the count enqueued.
     /// </summary>
-    public void TryFlush(long nowUs)
+    public uint TryFlush(long nowUs)
     {
         lock (_gate)
         {
@@ -103,6 +103,8 @@ internal sealed class BoundChannel
             {
                 Session.TrySend(static due => due.Delivery.Poll(due.NowUs), (Delivery: _delivery, NowUs: nowUs));
             }
+
+            return _delivery.Carried;
         }
     }
 }

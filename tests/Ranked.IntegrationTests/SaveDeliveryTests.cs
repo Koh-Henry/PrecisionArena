@@ -296,6 +296,64 @@ public class SaveDeliveryTests
         await game.AnswerPingAsync();
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_closing_channel_flushes_past_a_backlog_within_the_original_deadline(bool resumeAcknowledgements)
+    {
+        const int shots = 16;
+        var memory = new InMemoryRoundStore();
+        var store = new GatedRoundStore(memory);
+        await using var server = await TestServer.StartAsync(configure: o => o.MaxShotsPerRound = shots, roundStore: store);
+        await using var wss = await SignedInAsync(server, Player);
+        await using var channel = await BindAsync(server, wss);
+        var game = new RoundPath(wss, channel);
+        long id = await game.StartAsync();
+        channel.Acknowledge = false;
+        var elapsed = Stopwatch.StartNew();
+        try
+        {
+            // Sixteen decisions exceed a datagram. The following shot closes the round in that same ordered stream.
+            for (int i = 0; i <= shots; i++)
+            {
+                await game.SendAsync(Shot(id, i));
+            }
+
+            await store.Entered.WaitAsync(Timeout);
+            if (!resumeAcknowledgements)
+            {
+                // Consume part of the close window while saving. The flush must not restart that window.
+                await Task.Delay(1_300);
+            }
+        }
+        finally
+        {
+            store.Release();
+        }
+
+        // Keep the first datagram outstanding until the server has already committed and enqueued the result.
+        await WaitForRoundsAsync(server, 0);
+        if (!resumeAcknowledgements)
+        {
+            Assert.Equal("rateLimited", (await wss.ReceiveAsync<ServerErrorMessage>(Timeout)).Code);
+            Assert.InRange(elapsed.Elapsed, TimeSpan.FromSeconds(1.9), TimeSpan.FromSeconds(3));
+            return;
+        }
+
+        channel.Acknowledge = true;
+        for (int i = 0; i < shots; i++)
+        {
+            var decision = await game.NextAsync<ShotDecidedMessage>();
+            Assert.Equal((id, i), (decision.RoundId, decision.Sequence));
+        }
+
+        var ended = await game.NextAsync<RoundEndedMessage>();
+        Assert.Equal((id, "protocolViolation"), (ended.RoundId, ended.AbortReason));
+        Assert.Equal("rateLimited", (await wss.ReceiveAsync<ServerErrorMessage>(Timeout)).Code);
+        Assert.Equal(WebSocketCloseStatus.PolicyViolation, await wss.WaitForCloseAsync(Timeout));
+        Assert.Equal(shots, Assert.Single(memory.Snapshot()).Envelope.Shots.Count);
+    }
+
     [Fact]
     public async Task Channel_overflow_while_saving_drops_the_connection_but_keeps_the_record_and_place()
     {

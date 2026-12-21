@@ -212,7 +212,7 @@ internal sealed partial class PlayerConnection : ITickable, IFrameSink
                         TickReadyLocked(nowUs);
                         break;
                     case ConnectionState.Closing:
-                        _channel?.TryFlush(nowUs);
+                        TryFinishCloseLocked(nowUs);
                         break;
                 }
             }
