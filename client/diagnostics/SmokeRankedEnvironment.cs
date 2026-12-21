@@ -1,35 +1,104 @@
 using System;
+using System.Collections.Concurrent;
+using System.Linq;
 using System.Threading;
+using System.Threading.Tasks;
 using PrecisionArena.ClientCore;
+using PrecisionArena.Protocol;
 
 namespace PrecisionArena.Client;
 
-/// <summary>Offline sentinel for practice launches. Any attempt to open Ranked is observable after shutdown.</summary>
+/// <summary>Scripted offline Steam and transport boundaries. Main still owns the real coordinator and connection.</summary>
 internal sealed class SmokeRankedEnvironment : IRankedEnvironment
 {
+    public const ulong Player = 7001;
+    public const string Board = "smoke";
     private int _configReads;
     private int _identityStarts;
     private int _connections;
+    private int _cancellations;
+    private volatile Server? _server;
 
     public int ConfigReads => Volatile.Read(ref _configReads);
     public int IdentityStarts => Volatile.Read(ref _identityStarts);
     public int Connections => Volatile.Read(ref _connections);
+    public int Cancellations => Volatile.Read(ref _cancellations);
+    public Server? Current => _server;
+    public Task Connect { get; set; } = Task.CompletedTask;
+    public ulong[]? Friends { get; set; } = [];
+    public Func<ulong, Task<string?>> Name { get; set; } = _ => Task.FromResult<string?>(null);
 
     public RankedConfig ReadConfig()
     {
         Interlocked.Increment(ref _configReads);
-        throw new InvalidOperationException();
+        return new RankedConfig(new RankedServerEndpoint("127.0.0.1", 7443, new string('a', 64)), "smoke");
     }
 
     public IRankedIdentity StartIdentity()
     {
         Interlocked.Increment(ref _identityStarts);
-        throw new InvalidOperationException();
+        return new Identity(this);
     }
 
     public IRankedTransport CreateTransport(ISessionClock clock)
     {
+        _server = new Server(clock, Connect);
         Interlocked.Increment(ref _connections);
-        throw new InvalidOperationException();
+        return _server;
+    }
+
+    private sealed class Identity(SmokeRankedEnvironment owner) : IRankedIdentity
+    {
+        public ulong SteamId => Player;
+        public Task<byte[]> GetTicketAsync(CancellationToken token) => Task.FromResult<byte[]>([1]);
+        public void CancelTicket() => Interlocked.Increment(ref owner._cancellations);
+        public void Dispose() { }
+        public Task<string?> GetNameAsync(ulong steamId, CancellationToken token) => owner.Name(steamId);
+        public Task<ulong[]> GetImmediateFriendsAsync(CancellationToken token) =>
+            owner.Friends is { } ids ? Task.FromResult(ids) : Task.FromException<ulong[]>(new InvalidOperationException());
+    }
+
+    internal sealed class Server(ISessionClock clock, Task connect) : IRankedTransport
+    {
+        private readonly ConcurrentQueue<RankedClientMessage> _sent = new();
+
+        public event Action<RankedServerMessage, long>? Received;
+        public event Action<string>? Closed;
+        public Task ConnectAsync(RankedServerEndpoint endpoint, CancellationToken token) => connect.WaitAsync(token);
+        public Task SendAsync(RankedClientMessage message, CancellationToken token)
+        {
+            _sent.Enqueue(message);
+            return Task.CompletedTask;
+        }
+
+        public void Dispose() { }
+        public bool Hello => _sent.Any(m => m is HelloMessage);
+        public LeaderboardMessage? Query => _sent.OfType<LeaderboardMessage>().LastOrDefault(m => m.Last);
+        public void Drop() => Closed?.Invoke("private transport detail");
+        public void Deliver(RankedServerMessage message) => Received?.Invoke(message, clock.NowMicroseconds);
+        public void Welcome(BestEntryDto? best = null) => Deliver(new WelcomeMessage
+        {
+            SteamId = Player, BoardId = Board, Best = best, ServerVersion = "v3",
+            Timing = new TimingRulesDto
+            {
+                Version = 1, RenderMarginTicks = 2, JitterTicks = 2, CapTicks = 18,
+                MaxAgeTicks = 60, PingIntervalMs = 250, PingWindow = 8,
+            },
+        });
+
+        public void Reply(LeaderboardEntryDto[] rows, LeaderboardEntryDto? own = null)
+        {
+            var request = Query ?? throw new InvalidOperationException("Expected a leaderboard request.");
+            const int size = RankedProtocol.LeaderboardPageSize;
+            for (int first = 0; first == 0 || first < rows.Length; first += size)
+            {
+                int end = Math.Min(rows.Length, first + size);
+                Deliver(new LeaderboardPageMessage
+                {
+                    RequestId = request.RequestId, Kind = request.Kind, BoardId = Board, Page = first / size,
+                    Entries = rows[first..end], Last = end == rows.Length, YourEntry = own,
+                });
+            }
+        }
     }
 }

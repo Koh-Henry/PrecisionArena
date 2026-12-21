@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Threading.Tasks;
 using Godot;
 using PrecisionArena.ClientCore;
 using PrecisionArena.Protocol;
@@ -164,6 +165,199 @@ public partial class SmokeTest : Node
         {
             yield return step;
         }
+
+        foreach (bool step in RankedLobbyNavigation())
+        {
+            yield return step;
+        }
+    }
+
+    // Wait for the real coordinator worker without advancing the simulated query and round deadlines.
+    private static IEnumerable<bool> RankedWait(Func<bool> ready, string what)
+    {
+        for (int i = 0; !ready(); i++)
+        {
+            Check(i < 1200, $"timed out waiting for {what}");
+            yield return true;
+        }
+
+        yield return true; // let containers settle
+    }
+
+    private Button RankedButton(string text) => Controls(Router.Current!).OfType<Button>()
+        .Single(b => b.IsVisibleInTree() && b.Text == text);
+
+    private bool RankedText(string text) => Labels(Router.Current!).Any(l => l.IsVisibleInTree() && l.Text == text);
+
+    // Built-in Godot UI actions are bound to logical key codes. Game actions use physical codes.
+    private void UiKey(Key key)
+    {
+        GetViewport().PushInput(new InputEventKey { Keycode = key, PhysicalKeycode = key, Pressed = true }, true);
+        GetViewport().PushInput(new InputEventKey { Keycode = key, PhysicalKeycode = key, Pressed = false }, true);
+    }
+
+    private static LeaderboardEntryDto RankedEntry(ulong id, int rank, int score) => new()
+    {
+        SteamId = id, Rank = rank, Score = score, Misses = 3, AchievedUtc = "2026-01-02T03:04:05.678Z",
+    };
+
+    private IEnumerable<bool> RankedLobbyNavigation()
+    {
+        _scenario = nameof(RankedLobbyNavigation);
+        var fake = new SmokeRankedEnvironment();
+        Launch(ranked: fake);
+        foreach (bool step in WaitFor<MainMenu>()) yield return step;
+        var app = _main.Ranked;
+        app.Open();
+        Router.ShowRankedLobby(app);
+        Check(Router.Current is MainMenu, "ranked switch ran during input");
+        foreach (bool step in RankedWait(() => fake.Current?.Hello == true, "first sign-in")) yield return step;
+        Check(RankedText("Signing in…"), "missing sign-in state");
+        var cancelled = fake.Current!;
+        Click(Ui.Centre(RankedButton("Main menu")));
+        cancelled.Welcome();
+        Check(app.View == RankedView.Closed, "menu did not invalidate sign-in immediately");
+        foreach (bool step in RankedWait(() => fake.Cancellations == 1, "ticket cancellation")) yield return step;
+        _ = Screen<MainMenu>();
+
+        var pin = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        fake.Connect = pin.Task;
+        app.Open();
+        Router.ShowRankedLobby(app);
+        foreach (bool step in RankedWait(() => fake.Connections == 2, "second attempt")) yield return step;
+        pin.SetException(new RankedPinMismatchException());
+        foreach (bool step in RankedWait(() => app.View == RankedView.Problem, "rejected pin")) yield return step;
+        Check(RankedText("The server key doesn’t match this build."), "missing pin warning");
+        Check(!Controls(Router.Current!).OfType<Button>().Any(b => b.IsVisibleInTree() && b.Text == "Retry"), "pin bypass offered");
+        Key(Godot.Key.Escape);
+        foreach (bool step in WaitFor<MainMenu>()) yield return step;
+
+        fake.Connect = Task.CompletedTask;
+        app.Open();
+        Router.ShowRankedLobby(app);
+        foreach (bool step in RankedWait(() => fake.Connections == 3 && fake.Current!.Hello, "third attempt")) yield return step;
+        fake.Current!.Drop();
+        foreach (bool step in RankedWait(() => app.View == RankedView.Problem, "failed connection")) yield return step;
+        Check(RankedText("Couldn’t reach the ranked server.") && !Labels(Router.Current!).Any(l => l.Text.Contains("private")), "unsafe sign-in notice");
+        Click(Ui.Centre(RankedButton("Retry")));
+        foreach (bool step in RankedWait(() => fake.Connections == 4 && fake.Current!.Hello, "retry")) yield return step;
+        Check(RankedText("Signing in…") && fake.Cancellations == 3, "retry did not replace the failed attempt");
+        CheckOnScreen("Ranked sign-in", Router.Current!);
+        foreach (bool step in RankedStandings(fake)) yield return step;
+        Key(Godot.Key.Escape);
+        var screen = Screen<RankedLobbyScreen>();
+        foreach (bool step in WaitFor<MainMenu>()) yield return step;
+        foreach (bool step in RankedWait(() => fake.Cancellations == 4, "last ticket cancellation")) yield return step;
+        Check(!IsInstanceValid(screen) && app.View == RankedView.Closed, "Back kept the lobby alive");
+
+        // A new attempt must not invoke an exited screen or install a stale view if cancelled before replacement.
+        app.Open();
+        Router.ShowRankedLobby(app);
+        app.Leave();
+        yield return true;
+        _ = Screen<MainMenu>();
+        var shutdown = _main.BeginRankedShutdown();
+        foreach (bool step in RankedWait(() => shutdown.IsCompleted, "ranked shutdown")) yield return step;
+        Check(shutdown.IsCompletedSuccessfully, "ranked shutdown failed");
+    }
+
+    private IEnumerable<bool> RankedStandings(SmokeRankedEnvironment fake)
+    {
+        _scenario = nameof(RankedStandings);
+        var server = fake.Current!;
+        var late = new TaskCompletionSource<string?>();
+        string persona = "[b]Pilot[/b] " + new string('W', 60);
+        fake.Name = id => id switch
+        {
+            SmokeRankedEnvironment.Player => Task.FromResult<string?>(persona + "\n"),
+            1 => late.Task,
+            _ => Task.FromResult<string?>($"Player {id}"),
+        };
+        server.Welcome(new BestEntryDto { Rank = 1001, Score = 6800, Misses = 3 });
+        foreach (bool step in RankedWait(() => server.Query?.Kind == "top", "Top 100")) yield return step;
+        var screen = Screen<RankedLobbyScreen>();
+        var play = RankedButton("Play Ranked Chaos");
+        var table = Controls(screen).OfType<StandingsTable>().Single();
+        var scroll = Controls(table).OfType<ScrollContainer>().Single();
+        var header = LabelWithText(table, "SCORE")!;
+        var top = RankedButton("Top 100");
+        var friends = RankedButton("Friends");
+        var refresh = RankedButton("Refresh");
+        Check(play.Disabled && top.ButtonPressed && RankedText("Loading Top 100…"), "incorrect initial loading state");
+        Check(RankedText(persona) && RankedText("—") && RankedText("6,800") && RankedText("#1001"), "missing welcome summary");
+        Check(play.GlobalPosition.X < table.GlobalPosition.X, "Play must be left of standings");
+        Check(play.GetThemeStylebox("normal") is StyleBoxTexture && play.GetCombinedMinimumSize().X <= 520,
+            "gradient Play action is missing or too wide");
+        CheckCentred("Ranked lobby", screen.Content);
+        Check(screen.Content.Size.X == 1600 && table.Size.X == 1032 && table.GlobalPosition.X == 728, "wrong ranked column widths");
+
+        server.Reply([]);
+        foreach (bool step in RankedWait(() => !play.Disabled, "empty standings")) yield return step;
+        Check(RankedText("No ranked rounds yet") && RankedText("Complete a round to get ranked.") &&
+            Labels(screen).Count(l => l.IsVisibleInTree() && l.Text == "—") == 3, "no-best placeholders missing");
+        Click(Ui.Centre(refresh));
+        foreach (bool step in RankedWait(() => server.Query?.RequestId == 2, "refresh")) yield return step;
+        Check(play.Disabled && !RankedButton("Main menu").Disabled, "refresh did not gate Play only");
+        var full = Enumerable.Range(1, 100).Select(n => RankedEntry((ulong)n, n, 10000 - 100 * n)).ToArray();
+        var own = full[5] = RankedEntry(SmokeRankedEnvironment.Player, 6, 9400);
+        server.Reply(full, own);
+        foreach (bool step in RankedWait(() => RankedText("Player 100"), "all standings")) yield return step;
+        Check(!play.Disabled && RankedText("100 players ranked") && RankedText("#6"), "full board did not settle");
+        var ownMarker = LabelWithText(scroll, "YOU")!;
+        Check(ownMarker.Text == "YOU", "missing own marker");
+        Check(ownMarker.GetThemeColor("font_color") == NeonPalette.Cyan, "own marker is not cyan");
+        var name = LabelWithText(scroll, persona)!;
+        Check(name.TextOverrunBehavior == TextServer.OverrunBehavior.TrimEllipsis && name.GetLineCount() == 1 &&
+            name.GetGlobalRect().End.X <= ownMarker.GlobalPosition.X, "literal long name overlapped YOU");
+        var score = LabelWithText(scroll, "9,400")!;
+        Check(score.HorizontalAlignment == HorizontalAlignment.Right && score.GetGlobalRect().End.X == header.GetGlobalRect().End.X,
+            $"score column {score.GetGlobalRect()} is not right-aligned under header {header.GetGlobalRect()}");
+        CheckOnScreen("Ranked standings", screen);
+        Vector2 before = play.GlobalPosition, headerBefore = header.GlobalPosition, footerBefore = refresh.GlobalPosition;
+        float rowBefore = ownMarker.GlobalPosition.Y;
+        scroll.GrabFocus();
+        UiKey(Godot.Key.Pagedown);
+        server.Deliver(new PingMessage { PingId = 1, RttMs = 42 });
+        yield return true;
+        Check(RankedText("42 ms") && ownMarker.GlobalPosition.Y < rowBefore && refresh.GlobalPosition == footerBefore, "scroll or ping reset standings");
+        Check(play.GlobalPosition == before && header.GlobalPosition == headerBefore, "fixed controls moved");
+
+        Click(Ui.Centre(refresh));
+        foreach (bool step in RankedWait(() => server.Query?.RequestId == 3, "pending refresh")) yield return step;
+        fake.Friends = Enumerable.Range(1, 273).Select(n => (ulong)n).ToArray();
+        top.GrabFocus();
+        UiKey(Godot.Key.Tab);
+        Check(friends.HasFocus() && friends.GetThemeStylebox("focus") is StyleBoxFlat { BorderWidthTop: > 0 } ring &&
+            ring.BorderColor == NeonPalette.Magenta, "no visible Friends keyboard focus");
+        UiKey(Godot.Key.Enter);
+        Check(friends.ButtonPressed && RankedText("Loading Friends…") && play.Disabled && !RankedText("YOU"), "late selection did not change view");
+        fake.Name = id => Task.FromResult<string?>(id == 1 ? "New name" : "Pilot");
+        server.Reply(full, own);
+        foreach (bool step in RankedWait(() => server.Query?.Kind == "friends", "Friends after Top")) yield return step;
+        Check(!RankedText("YOU") && play.Disabled, "stale Top rows reached Friends");
+        server.Reply([RankedEntry(1, 1001, 700)], own);
+        late.SetResult("Stale name");
+        foreach (bool step in RankedWait(() => !play.Disabled, "Friends standings")) yield return step;
+        Check(RankedText("Showing 250 of 273 friends") && RankedText("1001") && RankedText("New name") && !RankedText("Stale name"),
+            "wrong Friends filter, rank or name");
+        CheckOnScreen("Ranked Friends", screen);
+        Click(Ui.Centre(refresh));
+        foreach (bool step in RankedWait(() => server.Query?.RequestId == 5, "Friends refresh")) yield return step;
+        server.Deliver(new LeaderboardBusyMessage { RequestId = 5 });
+        yield return true;
+        Check(RankedText("Leaderboard busy. Try Refresh.") && RankedText("New name") && !play.Disabled, "busy lost the last board");
+        fake.Friends = [];
+        Click(Ui.Centre(refresh));
+        foreach (bool step in RankedWait(() => server.Query?.RequestId == 6, "empty Friends")) yield return step;
+        server.Reply([], own);
+        yield return true;
+        Check(RankedText("No friends have ranked yet") && !play.Disabled, "missing empty Friends state");
+        fake.Friends = null;
+        Click(Ui.Centre(refresh));
+        yield return true;
+        Check(RankedText("Steam friends unavailable") && !play.Disabled, "failed Steam lookup blocked Play");
+        Click(Ui.Centre(top));
+        Check(top.ButtonPressed && play.Disabled, "Top did not work after unavailable Steam friends");
     }
 
     private IEnumerable<bool> PracticeLaunchNeverStartsRanked()

@@ -1,5 +1,6 @@
 using System;
 using Godot;
+using PrecisionArena.ClientCore;
 using PrecisionArena.Protocol;
 
 namespace PrecisionArena.Client;
@@ -22,11 +23,45 @@ public sealed class SceneRouter
 
     public void Quit() => _quit();
 
-    public void ShowMenu(string? message = null)
+    public void ShowMenu(string? message = null) => Show(Menu(message));
+
+    private MainMenu Menu(string? message)
     {
         var menu = new MainMenu();
         menu.Init(this, _services, message);
-        Show(menu);
+        return menu;
+    }
+
+    public void ShowRankedLobby(RankedCoordinator app)
+    {
+        if (app.View is not (RankedView.SigningIn or RankedView.Lobby or RankedView.Problem)) return;
+
+        ShowRanked(app, () =>
+        {
+            var lobby = new RankedLobbyScreen();
+            lobby.Init(this, app);
+            return lobby;
+        });
+    }
+
+    internal void LeaveRanked(RankedCoordinator app)
+    {
+        app.Leave();
+        ShowRanked(app, () => Menu(null));
+    }
+
+    // Leaving or retrying invalidates queued switches before they can replace another screen.
+    private void ShowRanked(RankedCoordinator app, Func<Node> create)
+    {
+        long attempt = app.AttemptId;
+        RankedView destination = app.View;
+        Callable.From(() =>
+        {
+            if (app.AttemptId == attempt && app.View == destination && GodotObject.IsInstanceValid(_root) && _root.IsInsideTree())
+            {
+                Replace(create());
+            }
+        }).CallDeferred();
     }
 
     public void ShowPractice(SessionStartRequest request)
