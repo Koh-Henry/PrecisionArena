@@ -458,8 +458,8 @@ public class LeaderboardTests
 
     private sealed class UnavailableStore(bool duringSignIn) : IRoundStore
     {
-        public Admission CheckIn(ulong steamId, DateTimeOffset now) =>
-            duringSignIn ? throw new IOException("private storage details") : new(false, null);
+        public Admission? CheckIn(ulong steamId, DateTimeOffset now, Func<bool> canAdmit) =>
+            duringSignIn ? throw new IOException("private storage details") : canAdmit() ? new(false, null) : null;
         public BoardSnapshot ReadBoard(ulong caller, ulong[]? friendIds) => throw new IOException("private storage details");
         public SaveReceipt Save(RankedRoundRecord record, DateTimeOffset finishedUtc) => throw new NotSupportedException();
         public void Probe() { }

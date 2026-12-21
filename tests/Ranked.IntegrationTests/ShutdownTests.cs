@@ -709,7 +709,7 @@ public class ShutdownTests
 
     private sealed class FailingStore : IRoundStore
     {
-        public Admission CheckIn(ulong steamId, DateTimeOffset now) => new(false, null);
+        public Admission? CheckIn(ulong steamId, DateTimeOffset now, Func<bool> canAdmit) => canAdmit() ? new(false, null) : null;
         public SaveReceipt Save(RankedRoundRecord record, DateTimeOffset finishedUtc) => throw new InvalidOperationException("private detail");
         public BoardSnapshot ReadBoard(ulong caller, ulong[]? friendIds) => throw new NotSupportedException();
         public void Probe() => throw new NotSupportedException();

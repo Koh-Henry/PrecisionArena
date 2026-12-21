@@ -76,11 +76,95 @@ public class HandshakeTests
         Assert.Equal(1, server.Verifier.Ended.Count(id => id == Player));
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Abandoning_check_in_cannot_record_a_first_sign_in(bool withdraw)
+    {
+        var directory = Directory.CreateTempSubdirectory();
+        try
+        {
+            var database = new RankedDatabase(Path.Combine(directory.FullName, "admission.sqlite"));
+            database.Initialize();
+            // Pause the real file transaction after lookup, before it decides whether to commit.
+            var store = new GatedRoundStore(new RankedStore(database), GatedOperation.Admission);
+            await using var server = await TestServer.StartAsync(roundStore: store);
+            await using var client = await RawRankedClient.ConnectAsync(server.Port);
+            try
+            {
+                await client.SendAsync(Hello(Player, FakeIdentityVerifier.TicketFor(Player)));
+                await store.Entered.WaitAsync(Timeout);
+                if (withdraw)
+                {
+                    await Task.Run(() => server.Verifier.Withdraw(Player, "AuthTicketCanceled")).WaitAsync(Timeout);
+                }
+                else
+                {
+                    await client.DisposeAsync();
+                }
+            }
+            finally
+            {
+                store.Release();
+            }
+
+            if (withdraw)
+            {
+                await AssertClosedWithError(client, RankedErrorCodes.AuthFailed);
+            }
+
+            await WaitForEndedAsync(server, Player);
+            Assert.Equal([Player], server.Verifier.Ended);
+            using var db = database.Open(readOnly: true);
+            using var check = db.CreateCommand();
+            check.CommandText = "SELECT first_seen_ms FROM players";
+            Assert.Null(check.ExecuteScalar());
+            long before = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+            await using var next = await RawRankedClient.ConnectAsync(server.Port);
+            await next.SignInAsync(Player);
+            Assert.InRange(Assert.IsType<long>(check.ExecuteScalar()), before, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
     [Fact]
-    public async Task Closing_during_check_in_discards_the_late_acceptance()
+    public async Task Older_check_in_cannot_replace_the_newer_verified_session()
     {
         var store = new GatedRoundStore(new InMemoryRoundStore(), GatedOperation.CheckIn);
         await using var server = await TestServer.StartAsync(roundStore: store);
+        await using var older = await RawRankedClient.ConnectAsync(server.Port);
+        await using var newer = await RawRankedClient.ConnectAsync(server.Port);
+        try
+        {
+            await older.SendAsync(Hello(Player, FakeIdentityVerifier.TicketFor(Player)));
+            await store.Entered.WaitAsync(Timeout);
+            await newer.SignInAsync(Player);
+        }
+        finally
+        {
+            store.Release();
+        }
+
+        await AssertClosedWithError(older, RankedErrorCodes.AuthFailed);
+        await WaitForEndedAsync(server, Player);
+        Assert.Equal([Player], server.Verifier.Ended);
+        await newer.SendAsync(new StartRoundMessage());
+        await newer.ReceiveAsync<RoundStartingMessage>(Timeout);
+        server.Verifier.Withdraw(Player, "AuthTicketCanceled");
+        Assert.Equal("steamInvalid", (await newer.ReceiveAsync<RoundEndedMessage>(Timeout)).AbortReason);
+        await AssertClosedWithError(newer, RankedErrorCodes.AuthFailed);
+    }
+
+    [Fact]
+    public async Task Closing_during_check_in_discards_the_late_acceptance()
+    {
+        var store = new GatedRoundStore(new InMemoryRoundStore(), GatedOperation.CheckIn, holdCall: 2);
+        await using var server = await TestServer.StartAsync(roundStore: store);
+        await using var incumbent = await RawRankedClient.ConnectAsync(server.Port);
+        await incumbent.SignInAsync(Player);
         await using var client = await RawRankedClient.ConnectAsync(server.Port);
         try
         {
@@ -96,6 +180,8 @@ public class HandshakeTests
         await WaitForEndedAsync(server, Player);
         Assert.Equal([Player], server.Verifier.Ended);
         await Assert.ThrowsAsync<InvalidOperationException>(() => client.ReceiveAsync<RankedServerMessage>(Timeout));
+        await incumbent.SendAsync(new StartRoundMessage());
+        await incumbent.ReceiveAsync<RoundStartingMessage>(Timeout);
     }
 
     [Theory]

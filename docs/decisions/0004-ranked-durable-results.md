@@ -13,12 +13,15 @@ Require ranked wire version **3** on the existing `/ranked/v1` endpoint. Reject 
 
 The Kestrel host owns SQLite. It takes an exclusive maintenance lock, initializes the configured database before admission and keeps the lock through shutdown. A bounded writer commits each completed or aborted round and its replay together. Both round transports use this writer. Only a confirmed commit permits `roundEnded`. The result includes the best and rank decision from that transaction.
 
-Sign-in returns the player's current best and global rank in `welcome.best`. Top and Friends queries use paged WSS replies even after a channel binds. The game assembles a complete reply before replacing its standings. SQLite and local maintenance commands remain on the server.
+Sign-in returns the player's current best and global rank in `welcome.best`. The host checks that the connection and its verified Steam session are still current immediately before committing first-seen data. An earlier loss rolls back that transaction. A later loss can still prevent a welcome. Only a current verification can take the player's registration, so an abandoned replacement leaves the incumbent connected.
+
+Top and Friends queries use paged WSS replies even after a channel binds. The game assembles a complete reply before replacing its standings. SQLite and local maintenance commands remain on the server.
 
 ## Consequences
 
 - Deploy matching game and server builds. A v3 game refuses a v2 host, and a v3 host refuses a v2 game. Earlier in-memory results have no durable history to migrate.
 - Confirmation adds the save time. A definite failure yields `saveFailed`. An uncertain commit yields `saveUnconfirmed`. A lost acknowledgement can also leave the game uncertain. Never retry an uncertain insert or invent an award.
+- If an orderly DTLS close arrives first, the game stops sending immediately and gives WSS up to two seconds to deliver the closing error. Play never switches back to WSS after binding.
 - Keep the live database outside the publish tree. Follow the [operator guide](../ranked-admin.md) for verification, backup, restore and erasure.
 - Practice, Chaos v1 scoring, board identity, timing and round transport are unchanged. Ranked records stay at format 2. Audit retains the protocol claims recorded with each replay.
 

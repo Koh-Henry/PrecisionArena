@@ -31,6 +31,7 @@ internal sealed partial class PlayerConnection : ITickable, IFrameSink
 {
     private const string ChannelDetachedReason = "detached";
     private const string ConnectionClosedReason = "the connection closed";
+    private const string MalformedMessage = "malformed message";
 
     /// <summary>A ping unanswered this long is forgotten, so a client that skips pongs can't grow the map without bound.</summary>
     private const long PingStaleUs = 10_000_000;
@@ -366,7 +367,7 @@ internal sealed partial class PlayerConnection : ITickable, IFrameSink
 
                         if (!result.Ok)
                         {
-                            RefuseOnChannelLocked($"malformed message: {result.Error}");
+                            RefuseOnChannelLocked(MalformedMessage);
                             break;
                         }
 
@@ -487,7 +488,7 @@ internal sealed partial class PlayerConnection : ITickable, IFrameSink
 
             if (!decoded.Ok)
             {
-                FailLocked(RankedErrorCodes.ProtocolViolation, $"malformed message: {decoded.Error}");
+                FailLocked(RankedErrorCodes.ProtocolViolation, MalformedMessage);
                 return;
             }
 
@@ -803,18 +804,17 @@ internal sealed partial class PlayerConnection : ITickable, IFrameSink
     {
         string? failure;
         bool gaveUp = false;
-        IDisposable? session = null;
+        IdentityResult identity = IdentityResult.Unavailable;
         Task<IdentityResult>? verifying = null;
         try
         {
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(_aborted);
             timeout.CancelAfter(_options.VerifyTimeoutMs);
             verifying = _verifier.VerifyAsync(steamId, ticket, reason => Withdraw(steamId, reason), timeout.Token);
-            IdentityResult result = await verifying.WaitAsync(timeout.Token);
-            session = result.Session;
-            failure = result.Verdict switch
+            identity = await verifying.WaitAsync(timeout.Token);
+            failure = identity.Verdict switch
             {
-                IdentityVerdict.Accepted when session is not null => null,
+                IdentityVerdict.Accepted when identity.Session is not null => null,
                 IdentityVerdict.Accepted => "the login service accepted without a session",
                 IdentityVerdict.Rejected => "the ticket was rejected",
                 _ => "the login service is unavailable",
@@ -835,7 +835,7 @@ internal sealed partial class PlayerConnection : ITickable, IFrameSink
         }
 
         // On the verification worker. Neither the block list nor the database runs under the connection lock.
-        Admission? admission = failure is null ? CheckIn(steamId) : null;
+        Admission? admission = failure is null ? CheckIn(steamId, identity.Lease) : null;
         bool accepted = false;
         PlayerConnection? displaced = null;
         lock (_gate)
@@ -856,19 +856,24 @@ internal sealed partial class PlayerConnection : ITickable, IFrameSink
                     _stats.SignInFailed();
                     FailLocked(RankedErrorCodes.AuthFailed, $"Steam withdrew the sign-in: {withdrawnReason}");
                 }
-                else if (admission is null)
+                else if (admission is null && identity.Lease.IsCurrent && !_aborted.IsCancellationRequested)
                 {
                     FailLocked(RankedErrorCodes.InternalError, "internal error");
                 }
-                else if (admission.Blocked)
+                else if (admission is { Blocked: true })
                 {
                     FailLocked(RankedErrorCodes.Blocked, "this player is blocked");
                 }
+                else if (admission is not null && !_aborted.IsCancellationRequested
+                    && _registry.TrySignIn(steamId, this, identity.Lease, out displaced))
+                {
+                    AcceptLocked(steamId, identity.Session!, admission.Best);
+                    accepted = true;
+                }
                 else
                 {
-                    AcceptLocked(steamId, session!, admission.Best);
-                    displaced = _registry.SignIn(steamId, this);
-                    accepted = true;
+                    _stats.SignInFailed();
+                    FailLocked(RankedErrorCodes.AuthFailed, "the sign-in is no longer current");
                 }
 
                 CloseIfOverflowedLocked();
@@ -878,7 +883,7 @@ internal sealed partial class PlayerConnection : ITickable, IFrameSink
         if (!accepted)
         {
             // A result that arrived after the connection left Verifying, or a refusal or failure that came with a session.
-            DisposeSession(session, steamId);
+            DisposeSession(identity.Session, steamId);
         }
 
         if (displaced is not null)
@@ -889,20 +894,26 @@ internal sealed partial class PlayerConnection : ITickable, IFrameSink
         }
     }
 
-    private Admission? CheckIn(ulong steamId)
+    private Admission? CheckIn(ulong steamId, SignInLease lease)
     {
-        // Don't record a first sign-in for a verification already lost. VerifyAsync rechecks after the lookup.
-        lock (_gate)
+        // The store calls this once more just before commit. No SQL runs with the connection lock held.
+        bool CanAdmit()
         {
-            if (_state != ConnectionState.Verifying || _withdrawnWhileVerifying is not null)
+            lock (_gate)
             {
-                return null;
+                return _state == ConnectionState.Verifying && _withdrawnWhileVerifying is null
+                    && !_aborted.IsCancellationRequested && lease.IsCurrent;
             }
+        }
+
+        if (!CanAdmit())
+        {
+            return null;
         }
 
         try
         {
-            return _blockList.IsBlocked(steamId) ? new Admission(true, null) : _store.CheckIn(steamId, DateTimeOffset.UtcNow);
+            return _blockList.IsBlocked(steamId) ? new Admission(true, null) : _store.CheckIn(steamId, DateTimeOffset.UtcNow, CanAdmit);
         }
         catch (Exception)
         {

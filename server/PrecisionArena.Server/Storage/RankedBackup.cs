@@ -7,7 +7,7 @@ using Microsoft.Data.Sqlite;
 namespace PrecisionArena.Server;
 
 /// <summary>Online snapshot to a new standalone file, checked through fresh connections.</summary>
-public static class RankedBackup
+internal static class RankedBackup
 {
     public static void Create(RankedDatabase source, string destination)
     {

@@ -257,6 +257,34 @@ public class SteamIdentityVerifierTests
         Assert.False(first.IsCompleted);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Only_the_current_verified_ticket_can_take_the_connection_after_a_lookup(bool duplicateRequest)
+    {
+        var rig = new Rig();
+        var registry = new ConnectionRegistry<object>(64, 4, 32);
+        var incumbent = new object();
+        var older = await rig.Accept();
+        var other = await rig.Accept(Id + 1);
+        if (duplicateRequest)
+        {
+            rig.Fake.BeginResults.Enqueue(SteamBeginAuthResult.DuplicateRequest);
+        }
+
+        var newer = await rig.Accept();
+
+        Assert.True(registry.TrySignIn(Id, incumbent, newer.Lease, out var previous));
+        Assert.Null(previous);
+        Assert.False(registry.TrySignIn(Id, new object(), older.Lease, out _));
+        Assert.Same(incumbent, registry.SignIn(Id, new object()));
+        Assert.True(registry.TrySignIn(Id + 1, new object(), other.Lease, out _));
+
+        rig.Respond(Id, SteamAuthResponse.LoggedInElsewhere);
+        Assert.False(registry.TrySignIn(Id, new object(), newer.Lease, out _));
+        Assert.False(registry.TrySignIn(Id, new object(), older.Lease, out _));
+    }
+
     [Fact]
     public async Task A_second_sign_in_supersedes_the_first_on_duplicate_request()
     {
@@ -292,11 +320,18 @@ public class SteamIdentityVerifierTests
         var firstWithdrawn = new List<string>();
         var secondWithdrawn = new List<string>();
         IdentityResult first = await rig.Accept(Id, firstWithdrawn);
+        var registry = new ConnectionRegistry<object>(64, 4, 32);
+        var incumbent = new object();
+        Assert.True(registry.TrySignIn(Id, incumbent, first.Lease, out _));
 
         Task<IdentityResult> second = rig.Verify(Id, default, secondWithdrawn);
         rig.Verifier.Pump();
 
-        Assert.Equal(IdentityVerdict.Rejected, (await second).Verdict);
+        var rejected = await second;
+        Assert.Equal(IdentityVerdict.Rejected, rejected.Verdict);
+        Assert.False(first.Lease.IsCurrent);
+        Assert.False(registry.TrySignIn(Id, new object(), rejected.Lease, out _));
+        Assert.Same(incumbent, registry.SignIn(Id, new object()));
         Assert.Empty(firstWithdrawn);
         Assert.Empty(secondWithdrawn);
         first.Session!.Dispose();
@@ -319,6 +354,7 @@ public class SteamIdentityVerifierTests
         rig.Verifier.Pump();
 
         Assert.Equal(IdentityVerdict.Rejected, (await second).Verdict);
+        Assert.True(first.Lease.IsCurrent);
         first.Session!.Dispose();
         rig.Verifier.Pump();
         Assert.Equal(new[] { Id }, rig.Fake.Ends);

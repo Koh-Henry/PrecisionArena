@@ -202,12 +202,33 @@ public sealed class ConnectionRegistry<TConnection> : IRoundCount where TConnect
     /// <summary>Makes the connection the Steam ID's own and returns the one it displaces, or null.</summary>
     public TConnection? SignIn(ulong steamId, TConnection connection)
     {
+        TrySignIn(steamId, connection, null, out var displaced);
+        return displaced;
+    }
+
+    /// <summary>
+    /// Check the verifier's lease inside the same lock that assigns the ID. A newer sign-in cannot
+    /// slip between the check and the assignment, even if it has already signed out again.
+    /// </summary>
+    internal bool TrySignIn(ulong steamId, TConnection connection, SignInLease? lease, out TConnection? displaced)
+    {
         ArgumentNullException.ThrowIfNull(connection);
         lock (_gate)
         {
-            _bySteamId.TryGetValue(steamId, out TConnection? displaced);
+            if (lease is { IsCurrent: false })
+            {
+                displaced = null;
+                return false;
+            }
+
+            _bySteamId.TryGetValue(steamId, out displaced);
             _bySteamId[steamId] = connection;
-            return ReferenceEquals(displaced, connection) ? null : displaced;
+            if (ReferenceEquals(displaced, connection))
+            {
+                displaced = null;
+            }
+
+            return true;
         }
     }
 

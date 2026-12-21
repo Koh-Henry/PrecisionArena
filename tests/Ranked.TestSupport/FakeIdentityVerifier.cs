@@ -16,7 +16,7 @@ public sealed class FakeIdentityVerifier : IIdentityVerifier
     private readonly Lock _gate = new();
 
     // Guarded by _gate. Each Steam ID's pending and open verifications, oldest first; each removes only its own entry.
-    private readonly Dictionary<ulong, List<Action<string>>> _open = new();
+    private readonly Dictionary<ulong, List<Attempt>> _open = new();
     private int _calls;
 
     public static byte[] TicketFor(ulong steamId) =>
@@ -43,26 +43,27 @@ public sealed class FakeIdentityVerifier : IIdentityVerifier
     /// </summary>
     public void Withdraw(ulong steamId, string reason)
     {
-        Action<string>? withdrawn = null;
+        Attempt? attempt = null;
         lock (_gate)
         {
             if (_open.TryGetValue(steamId, out var entries))
             {
-                withdrawn = entries[^1];
+                attempt = entries[^1];
+                attempt.Lease?.Invalidate();
             }
         }
 
-        if (withdrawn is null)
+        if (attempt is null)
         {
             throw new InvalidOperationException($"no pending or open session for {steamId} to withdraw");
         }
 
-        withdrawn(reason);
+        attempt.Withdrawn(reason);
     }
 
     public async Task<IdentityResult> VerifyAsync(ulong steamId, ReadOnlyMemory<byte> ticket, Action<string> withdrawn, CancellationToken cancellationToken)
     {
-        var entry = Once(withdrawn);
+        var entry = new Attempt(Once(withdrawn));
         Add(steamId, entry);
         Interlocked.Increment(ref _calls);
         IdentityResult result;
@@ -84,7 +85,7 @@ public sealed class FakeIdentityVerifier : IIdentityVerifier
         return result;
     }
 
-    private async Task<IdentityResult> VerifyCoreAsync(ulong steamId, ReadOnlyMemory<byte> ticket, Action<string> entry, CancellationToken cancellationToken)
+    private async Task<IdentityResult> VerifyCoreAsync(ulong steamId, ReadOnlyMemory<byte> ticket, Attempt entry, CancellationToken cancellationToken)
     {
         if (AcceptAfter is { } delay)
         {
@@ -110,22 +111,36 @@ public sealed class FakeIdentityVerifier : IIdentityVerifier
         return ticket.Span.SequenceEqual(TicketFor(steamId)) ? Open(steamId, entry) : IdentityResult.Rejected;
     }
 
-    private IdentityResult Open(ulong steamId, Action<string> entry) => IdentityResult.Accepted(new Session(this, steamId, entry));
+    private IdentityResult Open(ulong steamId, Attempt entry)
+    {
+        lock (_gate)
+        {
+            // As in Steam, an accepted ticket supersedes the previous verification for this ID only.
+            foreach (var previous in _open[steamId])
+            {
+                previous.Lease?.Invalidate();
+            }
 
-    private void Add(ulong steamId, Action<string> entry)
+            var result = IdentityResult.Accepted(new Session(this, steamId, entry));
+            entry.Lease = result.Lease;
+            return result;
+        }
+    }
+
+    private void Add(ulong steamId, Attempt entry)
     {
         lock (_gate)
         {
             if (!_open.TryGetValue(steamId, out var entries))
             {
-                _open[steamId] = entries = new List<Action<string>>();
+                _open[steamId] = entries = new List<Attempt>();
             }
 
             entries.Add(entry);
         }
     }
 
-    private void Remove(ulong steamId, Action<string> entry)
+    private void Remove(ulong steamId, Attempt entry)
     {
         lock (_gate)
         {
@@ -148,7 +163,13 @@ public sealed class FakeIdentityVerifier : IIdentityVerifier
         };
     }
 
-    private sealed class Session(FakeIdentityVerifier owner, ulong steamId, Action<string> entry) : IDisposable
+    private sealed class Attempt(Action<string> withdrawn)
+    {
+        public Action<string> Withdrawn { get; } = withdrawn;
+        public SignInLease? Lease { get; set; }
+    }
+
+    private sealed class Session(FakeIdentityVerifier owner, ulong steamId, Attempt entry) : IDisposable
     {
         private int _disposed;
 

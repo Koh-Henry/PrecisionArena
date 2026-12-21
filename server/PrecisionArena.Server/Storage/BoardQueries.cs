@@ -88,7 +88,8 @@ internal static class BoardQueries
     {
         if (friendIds is null)
         {
-            return "global_rank <= 100";
+            command.Parameters.AddWithValue("$maxTop", RankedProtocol.MaxTopEntries);
+            return "global_rank <= $maxTop";
         }
 
         if (friendIds.Length == 0)

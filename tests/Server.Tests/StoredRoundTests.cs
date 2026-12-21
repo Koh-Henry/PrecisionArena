@@ -1,4 +1,5 @@
 using System;
+using System.Buffers.Binary;
 using System.IO;
 using System.IO.Compression;
 using System.Security.Cryptography;
@@ -234,6 +235,33 @@ public sealed class StoredRoundTests
         compressed[4] = 1; // MTIME
         var replay = new StoredReplay(SHA256.HashData(bytes), compressed);
         Assert.Equal(json, RankedRecordSerializer.Serialize(replay.Unpack()));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void An_oversized_replay_is_stopped_before_materialization_even_with_a_forged_footer(bool forgeSize)
+    {
+        byte[] expanded = new byte[RankedRecordSerializer.MaxBytes + 1];
+        using var buffer = new MemoryStream();
+        using (var gzip = new GZipStream(buffer, CompressionLevel.Fastest, leaveOpen: true))
+        {
+            gzip.Write(expanded);
+        }
+
+        byte[] compressed = buffer.ToArray();
+        if (forgeSize)
+        {
+            BinaryPrimitives.WriteUInt32LittleEndian(compressed.AsSpan(^4), 32);
+        }
+
+        var replay = new StoredReplay(SHA256.HashData(expanded), compressed);
+        long before = GC.GetAllocatedBytesForCurrentThread();
+        var error = Assert.Throws<InvalidDataException>(replay.Unpack);
+        long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+        // Parsing a fully inflated buffer would also reject it. Check the length guard and its memory bound.
+        Assert.Contains("length", error.Message, StringComparison.Ordinal);
+        Assert.InRange(allocated, 0, RankedRecordSerializer.MaxBytes - 1);
     }
 
     [Theory]

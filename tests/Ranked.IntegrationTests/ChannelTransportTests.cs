@@ -23,6 +23,60 @@ public class ChannelTransportTests(ITestOutputHelper output)
     private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(10);
     private static readonly TimeSpan TwoSeconds = TimeSpan.FromSeconds(2);
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task An_orderly_channel_close_without_a_final_WSS_error_stops_play_and_waits_only_briefly(bool dispose)
+    {
+        RankedServerOptions? options = null;
+        var store = new GatedRoundStore(new InMemoryRoundStore(), GatedOperation.ReadBoard);
+        await using var server = await TestServer.StartAsync(configure: o => options = o, roundStore: store);
+        var sink = new RecordingChannelSink();
+        using var peer = new ChannelListener(new ChannelListenerOptions(IPAddress.Loopback, 0),
+            ChannelCredentials.FromCertificate(server.Certificate), sink, NullLogger.Instance);
+        peer.Start();
+        options!.ChannelAdvertisedPort = peer.Port;
+        using var game = new Game();
+        int closes = 0;
+        game.Transport.Closed += _ => Interlocked.Increment(ref closes);
+        await game.SignInAsync(server);
+        await sink.WaitForAsync(() => sink.Datagrams.Count > 0, TwoSeconds);
+        var session = Assert.Single(sink.Established);
+        session.Send(ChannelFrame.Encode(1, [new(0, RankedCodec.Encode(new BoundMessage()))]));
+        await WaitForChannelAsync(game, ChannelState.Bound, TwoSeconds);
+
+        // The replacement listener can close DTLS while the actual WSS server remains open.
+        var elapsed = Stopwatch.StartNew();
+        session.Close("closed by test");
+        await WaitUntilAsync(() => game.Transport.ChannelState != ChannelState.Bound
+            || game.Connection.State == RankedConnectionState.Closed, TwoSeconds, "the channel to close");
+        Assert.Equal(0, Volatile.Read(ref closes));
+        try
+        {
+            if (dispose)
+            {
+                game.Dispose();
+                await Task.Delay(TimeSpan.FromSeconds(2.2));
+                Assert.Equal(0, Volatile.Read(ref closes));
+                return;
+            }
+
+            game.Connection.Post(new StartRoundMessage());
+            new LeaderboardClient(game.Connection).Begin(null);
+            await WaitUntilAsync(() => Volatile.Read(ref closes) > 0, TimeSpan.FromSeconds(3), "the final control deadline");
+            Assert.InRange(elapsed.Elapsed, TimeSpan.FromSeconds(1.8), TimeSpan.FromSeconds(3));
+            Assert.Equal(1, Volatile.Read(ref closes));
+            Assert.Contains("channel", game.Connection.CloseReason, StringComparison.Ordinal);
+            Assert.Equal(0, store.Reads);
+            Assert.Equal(0, store.Submissions);
+            Assert.Equal(0, server.RunningRounds);
+        }
+        finally
+        {
+            store.Release();
+        }
+    }
+
     [Fact]
     public async Task Leaderboard_uses_WSS_even_when_the_round_channel_is_bound()
     {

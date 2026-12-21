@@ -4,7 +4,7 @@ using System.IO;
 namespace PrecisionArena.Server;
 
 /// <summary>Local owner operations on arguments validated by AdminCommand.</summary>
-public static class AdminChanges
+internal static class AdminChanges
 {
     public static int Run(RankedDatabase database, string[] args, TextWriter output)
     {

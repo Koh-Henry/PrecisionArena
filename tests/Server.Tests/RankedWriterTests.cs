@@ -345,6 +345,7 @@ public sealed class RankedWriterTests
         private readonly InMemoryRoundStore _memory = new();
 
         public Admission CheckIn(ulong steamId, DateTimeOffset now) => _memory.CheckIn(steamId, now);
+        public Admission? CheckIn(ulong steamId, DateTimeOffset now, Func<bool> canAdmit) => _memory.CheckIn(steamId, now, canAdmit);
 
         public SaveReceipt Save(RankedRoundRecord record, DateTimeOffset finishedUtc)
         {

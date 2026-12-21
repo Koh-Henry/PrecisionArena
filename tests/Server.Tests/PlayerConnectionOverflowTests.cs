@@ -274,7 +274,7 @@ public class PlayerConnectionOverflowTests
         public InMemoryRoundStore Saved { get; } = new();
         public bool Fail { get; set; }
 
-        public Admission CheckIn(ulong steamId, DateTimeOffset now) => new(false, null);
+        public Admission? CheckIn(ulong steamId, DateTimeOffset now, Func<bool> canAdmit) => canAdmit() ? new(false, null) : null;
 
         public SaveReceipt Save(RankedRoundRecord record, DateTimeOffset finishedUtc)
         {

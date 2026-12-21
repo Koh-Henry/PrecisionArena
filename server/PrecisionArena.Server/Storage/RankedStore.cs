@@ -15,7 +15,9 @@ public sealed class RankedStore(RankedDatabase database) : IRoundStore
     internal RankedStore(RankedDatabase database, Action<SqliteTransaction> commitSave) : this(database) =>
         _commitSave = commitSave;
 
-    public Admission CheckIn(ulong steamId, DateTimeOffset now)
+    public Admission CheckIn(ulong steamId, DateTimeOffset now) => CheckIn(steamId, now, static () => true)!;
+
+    public Admission? CheckIn(ulong steamId, DateTimeOffset now, Func<bool> canAdmit)
     {
         using var db = database.Open(readOnly: false);
         using var tx = db.BeginTransaction();
@@ -37,6 +39,13 @@ public sealed class RankedStore(RankedDatabase database) : IRoundStore
         };
 
         var admission = new Admission(blocked, blocked ? null : BoardQueries.Best(db, tx, steamId)?.Best);
+        // This is the admission decision for first_seen_ms. On a lost sign-in disposal rolls back the
+        // tentative upsert. A later loss can still suppress the welcome after the commit.
+        if (!canAdmit())
+        {
+            return null;
+        }
+
         tx.Commit();
         return admission;
     }

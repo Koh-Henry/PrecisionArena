@@ -16,6 +16,7 @@ namespace PrecisionArena.ClientCore.Channel;
 /// </summary>
 public sealed class ChannelLink : IDisposable
 {
+    internal const string ServerClosed = "closed by the server";
     private const int ReceiveWaitMs = 100;
     private const int LockedReceiveWaitMs = 1;
 
@@ -198,7 +199,7 @@ public sealed class ChannelLink : IDisposable
                 {
                     // DTLS closes the transport when the server's close_notify arrives; a failed send aborts it.
                     var failure = Volatile.Read(ref _sendFailure);
-                    reason = failure is null ? "closed by the server" : "failed: " + failure.Message;
+                    reason = failure is null ? ServerClosed : "failed: " + failure.Message;
                     break;
                 }
 

@@ -113,6 +113,19 @@ public sealed class BoardQueriesTests
     }
 
     [Fact]
+    public void Lost_admission_rolls_back_even_the_first_seen_update_of_an_existing_player()
+    {
+        using var file = new RankedFileFixture();
+        var store = new RankedStore(file.Database);
+        Execute(file, "INSERT INTO players(steam) VALUES ('1')");
+        Assert.Null(store.CheckIn(Rook, Now, static () => false));
+        using var db = file.Database.Open(true);
+        Assert.Equal(1L, Scalar(db, "SELECT count(*) FROM players WHERE first_seen_ms IS NULL"));
+        store.CheckIn(Rook, Now.AddMilliseconds(1));
+        Assert.Equal(123456790L, Scalar(db, "SELECT first_seen_ms FROM players"));
+    }
+
+    [Fact]
     public void A_preemptive_block_preserves_first_successful_sign_in_and_hides_saves_until_unblocked()
     {
         using var file = new RankedFileFixture();

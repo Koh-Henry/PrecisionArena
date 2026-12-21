@@ -3,9 +3,13 @@ using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Net.WebSockets;
+using System.Threading;
 using System.Threading.Tasks;
+using PrecisionArena.ClientCore;
+using PrecisionArena.ClientCore.Channel;
 using PrecisionArena.Protocol;
 using PrecisionArena.Ranked.TestSupport;
+using PrecisionArena.RankedBot;
 using PrecisionArena.Server;
 using Xunit;
 
@@ -15,6 +19,67 @@ public class SaveDeliveryTests
 {
     private const ulong Player = 76561198000000001;
     private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(5);
+
+    [Theory]
+    [InlineData("saveFailed")]
+    [InlineData("saveUnconfirmed")]
+    public async Task Game_receives_the_save_error_when_channel_close_overtakes_WSS(string code)
+    {
+        await using var server = await TestServer.StartAsync(roundStore: new FailedStore(code));
+        var clock = new StopwatchClock();
+        var transport = new ChannelRankedTransport(clock);
+        using var game = new RankedConnection(transport, clock);
+        var holding = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var release = new ManualResetEventSlim(false);
+        var started = new TaskCompletionSource<long>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var closed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        transport.Closed += _ => closed.TrySetResult();
+        transport.Received += (message, _) =>
+        {
+            if (message is LeaderboardPageMessage)
+            {
+                // Hold only the WSS reader. The DTLS receive thread can still process close_notify.
+                holding.TrySetResult();
+                release.Wait(Timeout + Timeout);
+            }
+            else if (message is RoundStartingMessage round)
+            {
+                started.TrySetResult(round.RoundId);
+            }
+        };
+
+        await game.SignInAsync(server.Endpoint, new FakeSteamIdentity(Player), "test", "none", default);
+        using var timeout = new CancellationTokenSource(Timeout);
+        while (transport.ChannelState != ChannelState.Bound)
+        {
+            await Task.Delay(5, timeout.Token);
+        }
+
+        try
+        {
+            new LeaderboardClient(game).Begin(null);
+            await holding.Task.WaitAsync(Timeout);
+            game.Post(new StartRoundMessage());
+            long id = await started.Task.WaitAsync(Timeout);
+            game.Post(new StopRoundMessage { RoundId = id, Reason = RankedStopReasons.Restart });
+            while (!closed.Task.IsCompleted && transport.ChannelState == ChannelState.Bound)
+            {
+                await Task.Delay(5, timeout.Token);
+            }
+        }
+        finally
+        {
+            release.Set();
+        }
+
+        await closed.Task.WaitAsync(Timeout);
+        Assert.True(game.TryDequeue(out var first, out _));
+        Assert.IsType<RoundStartingMessage>(first);
+        Assert.True(game.TryDequeue(out var final, out _));
+        Assert.Equal(code, Assert.IsType<ServerErrorMessage>(final).Code);
+        Assert.False(game.TryDequeue(out _, out _));
+        Assert.Equal(RankedConnectionState.Closed, game.State);
+    }
 
     [Theory]
     [InlineData(false)]
@@ -79,14 +144,13 @@ public class SaveDeliveryTests
         long oldId = await new RoundPath(old, channel).StartAsync();
 
         var elapsed = Stopwatch.StartNew();
-        await using var replacement = await SignedInAsync(server, Player);
-        await using var replacementChannel = onChannel ? await BindAsync(server, replacement) : null;
-        var game = new RoundPath(replacement, replacementChannel);
-        long newId;
         try
         {
+            await using var replacement = await SignedInAsync(server, Player);
+            await using var replacementChannel = onChannel ? await BindAsync(server, replacement) : null;
+            var game = new RoundPath(replacement, replacementChannel);
             await store.Entered.WaitAsync(Timeout);
-            newId = await game.StartAsync();
+            long newId = await game.StartAsync();
             Assert.Equal(2, server.RunningRounds);
             Assert.Equal("replaced", (await old.ReceiveAsync<ServerErrorMessage>(Timeout)).Code);
             Assert.InRange(elapsed.Elapsed, TimeSpan.FromSeconds(1.9), Timeout);
@@ -98,23 +162,24 @@ public class SaveDeliveryTests
 
             Assert.Equal(2, server.RunningRounds);
             Assert.Empty(memory.Snapshot());
+            store.Release();
+
+            await WaitForRoundsAsync(server, 1);
+            var record = Assert.Single(memory.Snapshot());
+            Assert.Equal((oldId, "replaced"), (record.Envelope.RoundId, record.Envelope.End.AbortReason));
+            // The replacement's next response must belong to its own live round, even after the old save completes.
+            await game.SendAsync(Shot(newId, 0));
+            Assert.Equal(newId, (await game.NextAsync<ShotDecidedMessage>()).RoundId);
+            Assert.Equal(1, server.RunningRounds);
+            await game.StopAsync(newId);
+            Assert.Equal(newId, (await game.NextAsync<RoundEndedMessage>()).RoundId);
+            await WaitForRoundsAsync(server, 0);
+            Assert.Equal(2, store.Submissions);
         }
         finally
         {
             store.Release();
         }
-
-        await WaitForRoundsAsync(server, 1);
-        var record = Assert.Single(memory.Snapshot());
-        Assert.Equal((oldId, "replaced"), (record.Envelope.RoundId, record.Envelope.End.AbortReason));
-        // The replacement's next response must belong to its own live round, even after the old save completes.
-        await game.SendAsync(Shot(newId, 0));
-        Assert.Equal(newId, (await game.NextAsync<ShotDecidedMessage>()).RoundId);
-        Assert.Equal(1, server.RunningRounds);
-        await game.StopAsync(newId);
-        Assert.Equal(newId, (await game.NextAsync<RoundEndedMessage>()).RoundId);
-        await WaitForRoundsAsync(server, 0);
-        Assert.Equal(2, store.Submissions);
     }
 
     [Theory]
@@ -521,10 +586,10 @@ public class SaveDeliveryTests
 
     private sealed class FailedStore(string failure) : IRoundStore
     {
-        public Admission CheckIn(ulong steamId, DateTimeOffset now) => new(false, null);
+        public Admission? CheckIn(ulong steamId, DateTimeOffset now, Func<bool> canAdmit) => canAdmit() ? new(false, null) : null;
         public SaveReceipt Save(RankedRoundRecord record, DateTimeOffset finishedUtc) =>
             throw (failure == "saveUnconfirmed" ? new SaveUnconfirmedException() : new IOException("private"));
-        public BoardSnapshot ReadBoard(ulong caller, ulong[]? friendIds) => throw new NotSupportedException();
+        public BoardSnapshot ReadBoard(ulong caller, ulong[]? friendIds) => new(RankedBoard.CurrentId, [], null);
         public void Probe() => throw new IOException();
     }
 }

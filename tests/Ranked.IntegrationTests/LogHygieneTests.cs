@@ -21,6 +21,51 @@ public class LogHygieneTests
     private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(10);
     private static readonly TimeSpan OneSecond = TimeSpan.FromSeconds(1);
 
+    private const string MalformedQuery = """
+        {"type":"leaderboard","privateSentinel":1,"requestId":1,"kind":"top","part":0,"last":true,"friendIds":[]}
+        """;
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Malformed_leaderboard_fields_never_reach_the_error_or_disconnect_log(bool onChannel)
+    {
+        using var logs = new CapturingLoggerProvider();
+        await using var server = await TestServer.StartAsync(logs: logs);
+        await using var client = await RawRankedClient.ConnectAsync(server.Port);
+        await client.SignInAsync(Player);
+        await using var channel = onChannel ? await RawChannelClient.ConnectAsync("127.0.0.1", server.ChannelPort, server.Pin) : null;
+        if (channel is null)
+        {
+            await client.SendRawAsync(MalformedQuery);
+        }
+        else
+        {
+            channel.AutoPong = false;
+            await channel.SendAsync(new BindMessage { Token = (await client.OfferAsync(Timeout)).Token });
+            await channel.ReceiveAsync<BoundMessage>(Timeout);
+            await channel.SendRawAsync(ChannelFrame.Encode(1, [new(1, Encoding.UTF8.GetBytes(MalformedQuery))]));
+        }
+
+        var error = await client.ReceiveAsync<ServerErrorMessage>(Timeout);
+        Assert.Equal(RankedErrorCodes.ProtocolViolation, error.Code);
+        await client.WaitForCloseAsync(Timeout);
+        await WaitForAsync(() => logs.Lines.Any(l => l.Contains("disconnected:", StringComparison.Ordinal)));
+        Assert.DoesNotContain("privateSentinel", error.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain(logs.Lines, line => line.Contains("privateSentinel", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Malformed_first_channel_message_never_reaches_the_refusal_log()
+    {
+        using var logs = new CapturingLoggerProvider();
+        await using var server = await TestServer.StartAsync(logs: logs);
+        await using var channel = await RawChannelClient.ConnectAsync("127.0.0.1", server.ChannelPort, server.Pin);
+        await channel.SendRawAsync(ChannelFrame.Encode(0, [new(0, Encoding.UTF8.GetBytes(MalformedQuery))]));
+        await WaitForAsync(() => logs.Lines.Any(l => l.Contains("was refused:", StringComparison.Ordinal)));
+        Assert.DoesNotContain(logs.Lines, line => line.Contains("privateSentinel", StringComparison.Ordinal));
+    }
+
     [Fact]
     public async Task No_log_line_holds_a_ticket_or_a_round_key()
     {
@@ -221,7 +266,7 @@ public class LogHygieneTests
         public Exception Failure { get; } = code == RankedErrorCodes.SaveUnconfirmed
             ? new SaveUnconfirmedException() : new IOException("write error $build=private-parameter");
 
-        public Admission CheckIn(ulong steamId, DateTimeOffset now) => new(false, null);
+        public Admission? CheckIn(ulong steamId, DateTimeOffset now, Func<bool> canAdmit) => canAdmit() ? new(false, null) : null;
         public BoardSnapshot ReadBoard(ulong caller, ulong[]? friendIds) => throw new NotSupportedException();
         public void Probe() => throw new IOException();
 

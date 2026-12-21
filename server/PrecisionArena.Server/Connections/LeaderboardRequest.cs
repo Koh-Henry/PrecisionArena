@@ -1,4 +1,3 @@
-using System.Linq;
 using PrecisionArena.Protocol;
 
 namespace PrecisionArena.Server;
@@ -41,7 +40,7 @@ internal sealed class LeaderboardRequest
             _pending = null;
             return pending.Refused
                 ? Decide("busy")
-                : Decide("ready", first.FriendIds.Concat(part.FriendIds).Distinct().ToArray());
+                : Decide("ready", [.. first.FriendIds, .. part.FriendIds]);
         }
 
         if (part.Part != 0 || part.RequestId <= _lastId)
@@ -61,6 +60,6 @@ internal sealed class LeaderboardRequest
             return Decide("busy");
         }
 
-        return Decide("ready", part.Kind == RankedLeaderboardKinds.Top ? null : part.FriendIds.Distinct().ToArray());
+        return Decide("ready", part.Kind == RankedLeaderboardKinds.Top ? null : part.FriendIds);
     }
 }
