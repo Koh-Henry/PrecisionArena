@@ -7,6 +7,7 @@ $dir = Join-Path $root 'artifacts/dev-certificate'
 New-Item -ItemType Directory -Force -Path $dir | Out-Null
 $pfxPath = [System.IO.Path]::GetFullPath((Join-Path $dir 'ranked-dev.pfx'))
 $pinPath = [System.IO.Path]::GetFullPath((Join-Path $dir 'pin.txt'))
+$configPath = Join-Path $dir 'ranked_server.json'
 
 $ecdsa = [System.Security.Cryptography.ECDsa]::Create([System.Security.Cryptography.ECCurve+NamedCurves]::nistP256)
 try {
@@ -23,6 +24,8 @@ try {
 
         $pin = [Convert]::ToHexStringLower([System.Security.Cryptography.SHA256]::HashData($cert.PublicKey.ExportSubjectPublicKeyInfo()))
         [System.IO.File]::WriteAllText($pinPath, $pin)
+        $config = [ordered]@{ host = '127.0.0.1'; port = 7443; pin = $pin; buildId = 'dev' }
+        [System.IO.File]::WriteAllText($configPath, ($config | ConvertTo-Json))
     }
     finally {
         $cert.Dispose()
