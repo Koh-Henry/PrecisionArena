@@ -20,6 +20,15 @@ internal interface ISteamClientApi
 
     void CancelTicket(uint handle);
 
+    int ImmediateFriendCount();
+
+    ulong ImmediateFriendAt(int index);
+
+    string PersonaName(ulong id);
+
+    /// <summary>True if Steam requested the name, false if the cache can be read immediately.</summary>
+    bool RequestName(ulong id);
+
     void RunCallbacks();
 
     event Action<uint, bool>? TicketReady;   // handle, ok

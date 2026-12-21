@@ -13,31 +13,38 @@ namespace PrecisionArena.ClientCore.Steam;
 /// Init on the caller's thread before the pump begins, and <see cref="Dispose"/> runs Shutdown on the caller's thread after the pump
 /// has stopped.
 /// </summary>
-public sealed class SteamworksIdentity : ISteamIdentity, IDisposable
+public sealed class SteamworksIdentity : ISteamIdentity, ISteamSocial, IDisposable
 {
     public const int PumpIntervalMs = 10;
     public const int TicketTimeoutMs = 10_000;
     public const int MaxTicketBytes = 1024;
 
     private const long RetryIntervalMs = 100;
+    private const int MaxNameRequests = 8;
+    private static readonly TimeSpan NameTimeout = TimeSpan.FromSeconds(2);
 
     private readonly ISteamClientApi _api;
     private readonly TimeSpan _ticketTimeout;
+    private readonly TimeProvider _clock;
     private readonly ConcurrentQueue<Action> _work = new();
     private readonly Dictionary<uint, Request> _byHandle = new();
     private readonly List<Request> _pending = new();
     // Every request that has not settled, so Dispose can fail one the pump never began.
     private readonly ConcurrentDictionary<Request, byte> _live = new();
+    private readonly ConcurrentQueue<Action> _social = new();
+    private readonly Dictionary<ulong, NameLookup> _names = new();
+    private int _requestedNames;
     private readonly ManualResetEventSlim _stop = new(false);
     private readonly Thread? _pump;
     private readonly ulong _steamId;
     private uint _lastHandle;
     private int _disposed;
 
-    internal SteamworksIdentity(ISteamClientApi api, bool startPump, TimeSpan ticketTimeout)
+    internal SteamworksIdentity(ISteamClientApi api, bool startPump, TimeSpan ticketTimeout, TimeProvider? clock = null)
     {
         _api = api;
         _ticketTimeout = ticketTimeout;
+        _clock = clock ?? TimeProvider.System;
         SteamInitResult result = api.Init(out string detail);
         if (result != SteamInitResult.Ok)
         {
@@ -58,6 +65,48 @@ public sealed class SteamworksIdentity : ISteamIdentity, IDisposable
         new(new SteamworksClientApi(), startPump: true, TimeSpan.FromMilliseconds(TicketTimeoutMs));
 
     public ulong SteamId => _steamId;
+
+    public Task<ulong[]> GetImmediateFriendsAsync(CancellationToken token) =>
+        QueueSocial<ulong[]>(token, source =>
+        {
+            ulong[]? friends;
+            try
+            {
+                friends = ReadFriends(token);
+            }
+            catch (Exception error) when (IsSteamFailure(error))
+            {
+                friends = null;
+            }
+
+            if (CancelIfNeeded(source, token))
+            {
+                return;
+            }
+            if (friends is null)
+            {
+                source.TrySetException(new InvalidOperationException("Steam friends unavailable."));
+            }
+            else
+            {
+                source.TrySetResult(friends);
+            }
+        });
+
+    public Task<string?> GetNameAsync(ulong steamId, CancellationToken token)
+    {
+        long start = _clock.GetTimestamp();
+        return QueueSocial<string?>(token, source =>
+        {
+            if (!_names.TryGetValue(steamId, out NameLookup? lookup))
+            {
+                lookup = new NameLookup(start);
+                _names.Add(steamId, lookup);
+            }
+
+            lookup.Waiters.Add((source, token));
+        });
+    }
 
     /// <summary>
     /// A ticket naming no recipient. Fails with InvalidOperationException when Steam is signed out or refuses the ticket, and with
@@ -101,7 +150,7 @@ public sealed class SteamworksIdentity : ISteamIdentity, IDisposable
         }
     }
 
-    /// <summary>Stops the pump and shuts Steam down, once. Tickets still pending fail.</summary>
+    /// <summary>Stops the pump and shuts Steam down once. Pending tickets fail and social lookups are cancelled.</summary>
     public void Dispose()
     {
         if (Interlocked.Exchange(ref _disposed, 1) != 0)
@@ -117,11 +166,12 @@ public sealed class SteamworksIdentity : ISteamIdentity, IDisposable
 
         _api.TicketReady -= OnTicketReady;
         Drain();
+        PumpSocial();
         _api.Shutdown();
         _stop.Dispose();
     }
 
-    /// <summary>One pump step: queued work, due retries and timeouts, then Steam's callbacks.</summary>
+    /// <summary>Handle tickets and callbacks first so name lookups see the latest Steam cache.</summary>
     internal void Pump()
     {
         if (Volatile.Read(ref _disposed) != 0)
@@ -149,6 +199,7 @@ public sealed class SteamworksIdentity : ISteamIdentity, IDisposable
         }
 
         _api.RunCallbacks();
+        PumpSocial();
     }
 
     private void PumpLoop()
@@ -158,6 +209,172 @@ public sealed class SteamworksIdentity : ISteamIdentity, IDisposable
             Pump();
             _stop.Wait(PumpIntervalMs);
         }
+    }
+
+    private Task<T> QueueSocial<T>(CancellationToken token, Action<TaskCompletionSource<T>> begin)
+    {
+        if (token.IsCancellationRequested)
+        {
+            return Task.FromCanceled<T>(token);
+        }
+
+        if (Volatile.Read(ref _disposed) != 0)
+        {
+            return Task.FromException<T>(new ObjectDisposedException(nameof(SteamworksIdentity)));
+        }
+
+        var source = new TaskCompletionSource<T>(TaskCreationOptions.RunContinuationsAsynchronously);
+        _social.Enqueue(() =>
+        {
+            if (!CancelIfNeeded(source, token))
+            {
+                begin(source);
+            }
+        });
+        // Dispose may have drained the queue just before admission.
+        CancelIfNeeded(source, token);
+        return source.Task;
+    }
+
+    private bool CancelIfNeeded<T>(TaskCompletionSource<T> source, CancellationToken token)
+    {
+        if (!token.IsCancellationRequested && Volatile.Read(ref _disposed) == 0)
+        {
+            return false;
+        }
+
+        source.TrySetCanceled(token);
+        return true;
+    }
+
+    private static bool IsSteamFailure(Exception error) => error is InvalidOperationException
+        or DllNotFoundException or EntryPointNotFoundException or BadImageFormatException or TypeInitializationException;
+
+    private ulong[]? ReadFriends(CancellationToken token)
+    {
+        int count = _api.LoggedOn ? _api.ImmediateFriendCount() : -1;
+        if (count < 0)
+        {
+            return null;
+        }
+
+        var friends = new ulong[count];
+        for (int i = 0; i < count; i++)
+        {
+            if (token.IsCancellationRequested || Volatile.Read(ref _disposed) != 0)
+            {
+                return null;
+            }
+
+            // Steam returns the nil ID if the index is no longer valid.
+            friends[i] = _api.ImmediateFriendAt(i);
+            if (friends[i] == 0)
+            {
+                return null;
+            }
+        }
+
+        return friends;
+    }
+
+    private void PumpSocial()
+    {
+        while (_social.TryDequeue(out Action? begin))
+        {
+            begin();
+        }
+
+        foreach ((ulong id, NameLookup lookup) in _names)
+        {
+            lookup.Waiters.RemoveAll(waiter => CancelIfNeeded(waiter.Source, waiter.Token));
+
+            // Steam has no cancellation handle for a name. An issued request still occupies
+            // its slot until the cache fills or the deadline passes, even if all callers left.
+            string? name = null;
+            if (Volatile.Read(ref _disposed) == 0 && (lookup.Waiters.Count != 0 || lookup.State == NameState.Requested)
+                && _clock.GetElapsedTime(lookup.Start) < NameTimeout)
+            {
+                try
+                {
+                    if (!TryResolveName(id, lookup, out name))
+                    {
+                        continue;
+                    }
+                }
+                catch (Exception error) when (IsSteamFailure(error))
+                {
+                    // A failed persona lookup leaves the player's fallback and the ticket pump usable.
+                    name = null;
+                }
+            }
+
+            _names.Remove(id);
+            if (lookup.State == NameState.Requested)
+            {
+                _requestedNames--;
+            }
+
+            foreach (var waiter in lookup.Waiters)
+            {
+                if (!CancelIfNeeded(waiter.Source, waiter.Token))
+                {
+                    waiter.Source.TrySetResult(name);
+                }
+            }
+        }
+    }
+
+    private bool TryResolveName(ulong id, NameLookup lookup, out string? name)
+    {
+        name = null;
+        if (lookup.State == NameState.Queued && _requestedNames >= MaxNameRequests)
+        {
+            return false;
+        }
+
+        if (!_api.LoggedOn)
+        {
+            return true;
+        }
+
+        name = CachedName(id);
+        if (name is not null || id == _steamId)
+        {
+            return true;
+        }
+
+        if (lookup.State == NameState.Requested)
+        {
+            return false;
+        }
+
+        if (Volatile.Read(ref _disposed) != 0 || lookup.Waiters.TrueForAll(waiter => waiter.Token.IsCancellationRequested))
+        {
+            return true;
+        }
+
+        if (_requestedNames >= MaxNameRequests)
+        {
+            lookup.State = NameState.Queued;
+            return false;
+        }
+
+        if (!_api.RequestName(id))
+        {
+            // The name became available between the initial read and the request.
+            name = CachedName(id);
+            return true;
+        }
+
+        lookup.State = NameState.Requested;
+        _requestedNames++;
+        return false;
+    }
+
+    private string? CachedName(ulong id)
+    {
+        string name = _api.PersonaName(id);
+        return PlayerLabels.IsUnknown(name) ? null : name;
     }
 
     private void Begin(Request request)
@@ -309,6 +526,15 @@ public sealed class SteamworksIdentity : ISteamIdentity, IDisposable
         SteamInitResult.VersionMismatch => "This Steam client is too old for the game. Update Steam and try again.",
         _ => $"Steam could not start: {detail}",
     };
+
+    private enum NameState { New, Queued, Requested }
+
+    private sealed class NameLookup(long start)
+    {
+        public long Start { get; } = start;
+        public NameState State { get; set; }
+        public List<(TaskCompletionSource<string?> Source, CancellationToken Token)> Waiters { get; } = [];
+    }
 
     private sealed class Request(long deadline, CancellationToken token)
     {

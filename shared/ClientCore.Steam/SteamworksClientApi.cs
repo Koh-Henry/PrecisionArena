@@ -63,6 +63,17 @@ internal sealed class SteamworksClientApi : ISteamClientApi
 
     public void CancelTicket(uint handle) => SteamUser.CancelAuthTicket(new HAuthTicket(handle));
 
+    public int ImmediateFriendCount() => SteamFriends.GetFriendCount(EFriendFlags.k_EFriendFlagImmediate);
+
+    public ulong ImmediateFriendAt(int index) =>
+        SteamFriends.GetFriendByIndex(index, EFriendFlags.k_EFriendFlagImmediate).m_SteamID;
+
+    public string PersonaName(ulong id) => id == SteamId
+        ? SteamFriends.GetPersonaName()
+        : SteamFriends.GetFriendPersonaName(new CSteamID(id));
+
+    public bool RequestName(ulong id) => SteamFriends.RequestUserInformation(new CSteamID(id), true);
+
     public void RunCallbacks() => SteamAPI.RunCallbacks();
 
     public void Shutdown()
