@@ -5,6 +5,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using PrecisionArena.ClientCore;
 using PrecisionArena.Protocol;
+using PrecisionArena.Simulation;
 
 namespace PrecisionArena.Client;
 
@@ -74,6 +75,10 @@ internal sealed class SmokeRankedEnvironment : IRankedEnvironment
         public void Dispose() { }
         public bool Hello => _sent.Any(m => m is HelloMessage);
         public LeaderboardMessage? Query => _sent.OfType<LeaderboardMessage>().LastOrDefault(m => m.Last);
+        public int Starts => _sent.Count(m => m is StartRoundMessage);
+        public StopRoundMessage[] Stops => _sent.OfType<StopRoundMessage>().ToArray();
+        public ShotMessage[] Shots => _sent.OfType<ShotMessage>().ToArray();
+        public long? LastPong => _sent.OfType<PongMessage>().LastOrDefault()?.PingId;
         public void Drop() => Closed?.Invoke("private transport detail");
         public void Deliver(RankedServerMessage message) => Received?.Invoke(message, clock.NowMicroseconds);
         public void Welcome(BestEntryDto? best = null) => Deliver(new WelcomeMessage
@@ -84,6 +89,24 @@ internal sealed class SmokeRankedEnvironment : IRankedEnvironment
                 Version = 1, RenderMarginTicks = 2, JitterTicks = 2, CapTicks = 18,
                 MaxAgeTicks = 60, PingIntervalMs = 250, PingWindow = 8,
             },
+        });
+
+        public void Starting(long id, int countdownMs = 3000) => Deliver(new RoundStartingMessage
+        {
+            RoundId = id, CountdownMs = countdownMs, RulesHash = RulesetHash.Compute(Ruleset.ChaosClickV1),
+        });
+
+        public void Spawn(long id, int targetId, int roundTick) => Deliver(new TargetSpawnedMessage
+        {
+            RoundId = id, TargetId = targetId, RoundTick = roundTick, StartTick = 0,
+            State = new ChaosStateDto { X = 1210L << 16, Y = 400L << 16, Vx = 100_000, Vy = 100_000, Dx = 0, Dy = 0 },
+        });
+
+        public void Abort(long id, string reason) => Deliver(new RoundEndedMessage
+        {
+            RoundId = id, Terminal = RankedTerminals.Aborted, AbortReason = reason,
+            Score = 0, Hits = 0, Misses = 0, Expired = 0, Rejected = 0, AccuracyBasisPoints = 0,
+            MedianAcquisitionTicks = null, MeanAcquisitionTicksX1000 = null, NewBest = false, Rank = null,
         });
 
         public void Reply(LeaderboardEntryDto[] rows, LeaderboardEntryDto? own = null)

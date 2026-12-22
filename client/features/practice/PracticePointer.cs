@@ -18,6 +18,7 @@ public partial class PracticePointer : Node2D
     private ICursorLook _look = null!;
     private float _size;
     private bool _showTrail;
+    private bool _captureOnReady;
 
     /// <summary>The cursor in arena logical units. Hides <see cref="Node2D.Position"/>: the node itself stays at the origin.</summary>
     public new Vector2 Position => new((float)_cursor.X, (float)_cursor.Y);
@@ -31,7 +32,7 @@ public partial class PracticePointer : Node2D
     public int TrailCount => _trail.Count;
 
     /// <summary>Resolves the look once; the settings are read when the screen is created.</summary>
-    public void Init(PracticeSettings settings, ISessionClock clock, ArenaView arena, InputEvidenceTap? tap)
+    public void Init(PracticeSettings settings, ISessionClock clock, ArenaView arena, InputEvidenceTap? tap, bool captureOnReady = true)
     {
         _cursor = new VirtualCursor(settings.SensitivityHundredths);
         _clock = clock;
@@ -40,11 +41,22 @@ public partial class PracticePointer : Node2D
         _look = CursorLooks.Resolve(settings.CursorLook);
         _size = settings.CursorSize;
         _showTrail = settings.CursorTrail;
+        _captureOnReady = captureOnReady;
     }
 
     public override void _Ready()
     {
+        if (_captureOnReady) Capture();
+        else Visible = false;
+    }
+
+    /// <summary>Capture only when the screen is ready to aim. A resumed round starts at the current Windows pointer.</summary>
+    public void Capture()
+    {
+        if (Captured) return;
+
         StartFromViewport(GetViewport().GetMousePosition());
+        Visible = true;
         Input.MouseMode = Input.MouseModeEnum.Captured;
         RequestedMode = Input.MouseModeEnum.Captured;
         Captured = true;
@@ -70,14 +82,16 @@ public partial class PracticePointer : Node2D
     /// <summary>Gives the Windows pointer back, where the drawn cursor was. Safe to call more than once.</summary>
     public void Release()
     {
-        Input.MouseMode = Input.MouseModeEnum.Visible;
-        RequestedMode = Input.MouseModeEnum.Visible;
         if (!Captured)
         {
             return;
         }
 
         Captured = false;
+        Visible = false;
+        _trail.Clear();
+        Input.MouseMode = Input.MouseModeEnum.Visible;
+        RequestedMode = Input.MouseModeEnum.Visible;
         if (IsInsideTree() && _arena.IsInsideTree())
         {
             GetViewport().WarpMouse(_arena.GetGlobalTransformWithCanvas() * Position);

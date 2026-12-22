@@ -166,6 +166,11 @@ public partial class SmokeTest : Node
             yield return step;
         }
 
+        foreach (bool step in RankedArenaLifecycle())
+        {
+            yield return step;
+        }
+
         foreach (bool step in RankedLobbyNavigation())
         {
             yield return step;
@@ -375,6 +380,248 @@ public partial class SmokeTest : Node
         foreach (bool step in RankedWait(() => app.View == RankedView.Lobby && Router.Current is RankedLobbyScreen, "start refusal")) yield return step;
         Check(RankedText("The ranked server is busy.\nTry starting another round.") && app.AttemptId == attempt,
             "pending stop did not settle back in the same lobby");
+    }
+
+    private IEnumerable<bool> PrepareRankedArena(SmokeRankedEnvironment fake)
+    {
+        Launch(new LaunchOptions(DiagnosticsLevel.Samples, InputAccumulation.OffDuringRounds, false, []), ranked: fake);
+        foreach (bool step in WaitFor<MainMenu>()) yield return step;
+        var app = _main.Ranked;
+        app.Open();
+        Router.ShowRankedLobby(app);
+        foreach (bool step in RankedWait(() => fake.Current?.Hello == true, "arena sign-in")) yield return step;
+        var server = fake.Current!;
+        server.Welcome();
+        foreach (bool step in RankedWait(() => server.Query is not null, "arena board")) yield return step;
+        server.Reply([]);
+        foreach (bool step in RankedWait(() => app.Lobby.CanPlay, "ready to play")) yield return step;
+        Click(Ui.Centre(RankedButton("Play Ranked Chaos")));
+        Check(app.View == RankedView.Round && Router.Current is RankedLobbyScreen, "expected deferred arena switch");
+    }
+
+    private IEnumerable<bool> RankedArenaLifecycle()
+    {
+        _scenario = nameof(RankedArenaLifecycle);
+        bool saved = Input.UseAccumulatedInput;
+        var fake = new SmokeRankedEnvironment();
+        foreach (bool step in PrepareRankedArena(fake)) yield return step;
+        var app = _main.Ranked;
+        var server = fake.Current!;
+        CheckFullscreenSuppressed();
+        yield return true;
+        Check(CountDescendants<ArenaView>(Router.Current!) == 1 && CountDescendants<SessionController>(Router.Current!) == 0,
+            "expected one shared arena without a practice session controller");
+        var screen = Screen<RankedRoundScreen>();
+        var pointer = screen.Pointer;
+        var router = screen.Router;
+        var target = screen.Arena.Target;
+        var hud = screen.Hud;
+        var trigger = new Vector2(600, 700);
+        Check(!pointer.Captured && !target.Visible, "preparation captured aim");
+        server.Starting(1, 1500);
+        yield return true;
+        yield return true;
+        Check(RankedText("RANKED") && RankedText("Chaos · —") && hud.CountdownText == "2", "missing ranked countdown or mode");
+        CheckCentred("Ranked countdown", hud.CountdownLabel, 960, 540);
+        CheckFullscreenSuppressed();
+        Click(trigger);
+        Check(router.Submitted == 0, "countdown accepted input");
+        server.Deliver(new PingMessage { PingId = 1, RttMs = 42 });
+        _clock.Advance(500_000);
+        yield return true;
+        Check(hud.CountdownText == "1" && RankedText("Chaos · 42 ms"), "countdown or ping stalled between snapshots");
+        _clock.Advance(1_000_000);
+        yield return true;
+        Click(trigger);
+        Check(hud.CountdownText == "" && !target.Visible && router.Submitted == 0, "countdown started play locally");
+        server.Spawn(1, 1, 7080);
+        yield return true;
+        Click(trigger);
+        Check(router.Submitted == 0 && !target.Visible, "render margin accepted a shot");
+        _clock.Advance(16_667);
+        yield return true;
+        yield return true;
+        Check(pointer.Captured && !Input.UseAccumulatedInput && target.Visible && target.Look.Id == "orange", "first target did not enable aim");
+        Check(hud.Timer.Text == "1.00" && hud.Strip.Size.Y == ArenaLayout.HudHeight, "incorrect ranked timer or strip height");
+        CheckCentred("Ranked timer", hud.Timer);
+        CheckOnScreen("Ranked round", screen);
+        CheckFullscreenSuppressed();
+        pointer.Place(new Vector2(400, 50));
+        Click(trigger);
+        Check(router.Submitted == 0 && router.IgnoredOutsideArena == 1, "ranked shot crossed the HUD");
+        pointer.Place(target.Position);
+        Click(trigger);
+        Check(router.Submitted == 1 && screen.Arena.Feedback.Count == 1, "ranked shot did not use shared feedback");
+        foreach (bool step in RankedWait(() => server.Shots.Length == 1, "predicted shot")) yield return step;
+        Check(!target.Visible && pointer.Captured && hud.ScoreText == "0" && server.Shots.Single().Sequence == 0,
+            "predicted hit changed the score, failed to hide the target or released aim");
+        Click(trigger);
+        _clock.Advance(200_000);
+        yield return true;
+        Check(router.Submitted == 1 && hud.Timer.Text == "1.00", "hidden target accepted input or advanced time");
+        server.Deliver(new ShotDecidedMessage
+        {
+            RoundId = 1, TargetId = 1, Sequence = 0, Status = RankedShotStatuses.Miss, Reason = null, Hits = 0, Misses = 1,
+        });
+        yield return true;
+        Check(target.Visible && hud.Timer.Text == "0.80" && hud.ScoreText == "0" && RankedText("1"), "miss did not restore target and counters");
+        pointer.Place(target.Position);
+        Click(trigger);
+        foreach (bool step in RankedWait(() => server.Shots.Length == 2, "second shot")) yield return step;
+        server.Deliver(new ShotDecidedMessage
+        {
+            RoundId = 1, TargetId = 1, Sequence = 1, Status = RankedShotStatuses.Hit, Reason = null, Hits = 1, Misses = 1,
+        });
+        _clock.Advance(800_000);
+        yield return true;
+        yield return true;
+        Check(!pointer.Captured && !target.Visible, "waiting captured aim");
+        Check(Input.UseAccumulatedInput == saved, "input settings leaked");
+        Check(app.Round.Waiting && RankedText("Waiting for the official result") && app.Official is null, "local timer fabricated a result");
+        CheckFullscreenSuppressed();
+        CheckOnScreen("Ranked waiting", screen);
+        Key(Godot.Key.R);
+        Click(trigger);
+        Check(router.Submitted == 2 && !app.Round.Stopping, "waiting accepted restart or input");
+        server.Spawn(1, 2, 7140);
+        _clock.Advance(16_667);
+        yield return true;
+        Check(pointer.Captured && target.TargetId == 2 && !RankedText("Waiting for the official result"), "uninterrupted resume failed");
+        Check(hud.Timer.Text == "0.50" && hud.ScoreText == "100" && RankedText("50.00%"), "server decision missing after resume");
+        _clock.Advance(500_000);
+        yield return true;
+        _main.Notification((int)NotificationApplicationFocusOut);
+        GetTree().Root.EmitSignal(Window.SignalName.SizeChanged);
+        _main.Notification((int)NotificationApplicationFocusIn);
+        Check(app.Round.Waiting && app.Round.Interrupted && !app.Round.Stopping, "focus loss abandoned the pending result");
+        server.Spawn(1, 3, 7180);
+        _clock.Advance(16_667);
+        yield return true;
+        Click(trigger);
+        Check(!pointer.Captured && !target.Visible && router.Submitted == 2 && app.Round.Stopping, "interrupted resume allowed aim");
+        CheckFullscreenSuppressed();
+        server.Deliver(new PingMessage { PingId = 2, RttMs = 41 });
+        foreach (bool step in RankedWait(() => server.LastPong == 2, "stop queue to drain")) yield return step;
+        Check(server.Stops is [{ RoundId: 1, Reason: RankedStopReasons.FocusLoss }] && server.Starts == 1, "first interruption did not stop exactly once");
+        server.Abort(1, RankedStopReasons.FocusLoss);
+        foreach (bool step in WaitFor<RankedLobbyScreen>()) yield return step;
+        Check(!IsInstanceValid(screen) && app.Official is null && !app.RequiresReconnect, "abort lost the session or showed a result");
+        Check(_main.Services.RoundsEnded == 0 && _main.Services.LastDiagnosticsSave is null, "ranked round recorded locally");
+        Check(_main.Services.Diagnostics is { RoundId: LocalPracticeSession.NoRound, Capturing: false, TapPresses: 0, RouterSubmitted: 0 },
+            "ranked input reached practice diagnostics");
+
+        foreach (bool step in RankedInterruptions(saved)) yield return step;
+    }
+
+    private void CheckFullscreenSuppressed()
+    {
+        bool before = _main.Services.Settings.Fullscreen;
+        Key(Godot.Key.F11);
+        Check(_main.Services.Settings.Fullscreen == before, "F11 changed the display during Ranked");
+    }
+
+    private IEnumerable<bool> RankedInterruptions(bool saved)
+    {
+        _scenario = nameof(RankedInterruptions);
+        foreach (string first in new[] { RankedStopReasons.FocusLoss, RankedStopReasons.DisplayChange, RankedStopReasons.Restart })
+        {
+            var pending = new SmokeRankedEnvironment();
+            foreach (bool step in PrepareRankedArena(pending)) yield return step;
+            var transport = pending.Current!;
+            if (first == RankedStopReasons.Restart) Key(Godot.Key.R);
+            if (first == RankedStopReasons.DisplayChange) GetTree().Root.EmitSignal(Window.SignalName.SizeChanged);
+            else _main.Notification((int)NotificationWMWindowFocusOut);
+            Check(_main.Ranked.Round.Stopping, "deferred arena missed " + first);
+            yield return true;
+            var arena = Screen<RankedRoundScreen>();
+            Check(!arena.Pointer.Captured && !arena.Pointer.Visible, "deferred arena captured after " + first);
+            transport.Starting(1);
+            transport.Spawn(1, 1, 0);
+            _clock.Advance(16_667);
+            foreach (bool step in RankedWait(() => transport.Stops.Length > 0, "pending " + first)) yield return step;
+            Check(transport.Stops.Single().Reason == first && !arena.Pointer.Captured && !arena.Arena.Target.Visible,
+                "pending interruption allowed a target or capture");
+            transport.Abort(1, first);
+            yield return true;
+            Check(_main.Ranked.View == RankedView.Lobby && transport.Starts == 1, "interrupted restart reopened the arena");
+        }
+
+        var fake = new SmokeRankedEnvironment();
+        foreach (bool step in PrepareRankedArena(fake)) yield return step;
+        var app = _main.Ranked;
+        var server = fake.Current!;
+        yield return true;
+        var screen = Screen<RankedRoundScreen>();
+        var pointer = screen.Pointer;
+        server.Starting(2);
+        server.Spawn(2, 1, 0);
+        _clock.Advance(16_667);
+        yield return true;
+        Key(Godot.Key.R);
+        Key(Godot.Key.R);
+        Check(!pointer.Captured && Input.UseAccumulatedInput == saved && app.Round.Stopping, "restart kept captured input");
+        foreach (bool step in RankedWait(() => server.Stops.Length > 0, "restart stop")) yield return step;
+        Check(server.Starts == 1 && server.Stops.Single().Reason == RankedStopReasons.Restart, "restart raced settlement");
+        server.Abort(2, RankedStopReasons.Restart);
+        foreach (bool step in RankedWait(() => server.Starts == 2, "restart start")) yield return step;
+        Check(!pointer.Captured && !screen.Arena.Target.Visible, "restart recaptured while preparing");
+        server.Starting(3);
+        server.Spawn(3, 1, 0);
+        _clock.Advance(16_667);
+        yield return true;
+        Check(pointer.Captured && !Input.UseAccumulatedInput, "restart did not re-enable aiming");
+        Key(Godot.Key.Escape);
+        Check(!pointer.Captured && Input.UseAccumulatedInput == saved && app.Round.Stopping, "Escape did not release immediately");
+        foreach (bool step in RankedWait(() => server.Stops.Length == 2, "Escape stop")) yield return step;
+        Check(server.Stops.Last() is { RoundId: 3, Reason: RankedStopReasons.Menu }, "Escape stop did not match the new round");
+        server.Abort(3, RankedStopReasons.Menu);
+        foreach (bool step in WaitFor<RankedLobbyScreen>()) yield return step;
+
+        foreach (string exit in new[] { "menu", "focus", "resize", "disconnect" })
+        {
+            fake = new SmokeRankedEnvironment();
+            foreach (bool step in PrepareRankedArena(fake)) yield return step;
+            server = fake.Current!;
+            yield return true;
+            screen = Screen<RankedRoundScreen>();
+            pointer = screen.Pointer;
+            bool released = false;
+            pointer.TreeExited += () => released = !pointer.Captured;
+            server.Starting(1);
+            server.Spawn(1, 1, 7080);
+            _clock.Advance(16_667);
+            yield return true;
+            Check(pointer.Captured, "round never captured aim");
+            if (exit == "disconnect")
+            {
+                server.Drop();
+                yield return true;
+                Check(_main.Ranked.View == RankedView.Problem && _main.Ranked.Official is null, "disconnect fabricated a result");
+            }
+            else if (exit == "menu")
+            {
+                _clock.Advance(1_000_000);
+                yield return true;
+                yield return true;
+                Click(Ui.Centre(RankedButton("Menu")));
+                foreach (bool step in WaitFor<MainMenu>()) yield return step;
+                Check(_main.Ranked.View == RankedView.Closed && _main.Ranked.Official is null, "Menu left a pending result");
+            }
+            else
+            {
+                if (exit == "focus") _main.Notification((int)NotificationApplicationFocusOut);
+                else GetTree().Root.EmitSignal(Window.SignalName.SizeChanged);
+                Check(!pointer.Captured && !screen.Arena.Target.Visible && Input.UseAccumulatedInput == saved,
+                    exit + " did not release aim immediately");
+                foreach (bool step in RankedWait(() => server.Stops.Length > 0, exit + " stop")) yield return step;
+                string reason = exit == "focus" ? RankedStopReasons.FocusLoss : RankedStopReasons.DisplayChange;
+                Check(server.Stops.Single().Reason == reason, exit + " sent the wrong stop");
+                server.Abort(1, reason);
+                foreach (bool step in WaitFor<RankedLobbyScreen>()) yield return step;
+            }
+
+            Check(released && Input.UseAccumulatedInput == saved, exit + " leaked input");
+        }
     }
 
     private IEnumerable<bool> PracticeLaunchNeverStartsRanked()

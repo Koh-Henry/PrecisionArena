@@ -158,6 +158,33 @@ public sealed class RankedRoundFlowTests
         Assert.False(app.Round.Stopping);
     }
 
+    [Theory]
+    [InlineData(StopReason.FocusLoss, false)]
+    [InlineData(StopReason.DisplayChange, false)]
+    [InlineData(StopReason.Menu, false)]
+    [InlineData(StopReason.FocusLoss, true)]
+    public async Task Interruption_while_stopping_cancels_only_the_queued_restart(StopReason reason, bool completed)
+    {
+        await using var app = NewApp();
+        var server = await _environment.PlayAsync(app);
+        Run(app, server);
+        app.Interrupt(StopReason.Restart);
+        app.Interrupt(reason);
+        app.Interrupt(StopReason.Restart);
+        Assert.True(app.Round.Stopping);
+        Assert.False(app.Round.CanShoot);
+        var stop = Assert.IsType<StopRoundMessage>(await server.NextSentAsync());
+        Assert.Equal((0L, RankedStopReasons.Restart), (stop.RoundId, stop.Reason));
+
+        server.Deliver(completed ? End() : Abort(RankedStopReasons.Restart));
+        app.Pump();
+        Assert.Equal(completed ? RankedView.Official : RankedView.Lobby, app.View);
+        Assert.Equal(completed, app.Official is not null);
+        await CheckOutboxAsync(server);
+        Assert.Single(server.Sent.OfType<StopRoundMessage>());
+        Assert.Single(server.Sent.OfType<StartRoundMessage>());
+    }
+
     [Fact]
     public async Task Busy_refuses_the_start_even_with_a_pending_restart()
     {

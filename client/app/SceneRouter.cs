@@ -44,6 +44,18 @@ public sealed class SceneRouter
         });
     }
 
+    public void ShowRankedRound(RankedCoordinator app)
+    {
+        if (app.View != RankedView.Round) return;
+
+        ShowRanked(app, () =>
+        {
+            var round = new RankedRoundScreen();
+            round.Init(this, _services, app);
+            return round;
+        });
+    }
+
     internal void LeaveRanked(RankedCoordinator app)
     {
         app.Leave();

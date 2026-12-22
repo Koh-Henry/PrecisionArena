@@ -101,10 +101,31 @@ public partial class Main : Node
         GetTree().Root.SizeChanged += OnWindowResized;
         Pointer.Apply(Services.Settings);
         Router = new SceneRouter(GetNode<Node>("ScreenRoot"), Services, RequestQuit);
+        Ranked.Changed += OnRankedChanged;
         Router.ShowMenu(Services.StartupMessage);
     }
 
-    private void OnWindowResized() => Pointer.Apply(Services.Settings);
+    private void OnRankedChanged()
+    {
+        if (Ranked.View == RankedView.Round)
+            Router.ShowRankedRound(Ranked);
+        else if (Router.Current is RankedRoundScreen && RankedLobbyScreen.Displays(Ranked.View))
+            Router.ShowRankedLobby(Ranked);
+    }
+
+    private void OnWindowResized()
+    {
+        InterruptRanked(StopReason.DisplayChange);
+        Pointer.Apply(Services.Settings);
+    }
+
+    // The coordinator starts preparing before the deferred arena node can receive events.
+    private void InterruptRanked(StopReason reason)
+    {
+        if (Ranked?.View != RankedView.Round) return;
+        if (Router.Current is RankedRoundScreen arena) arena.Interrupt(reason);
+        else Ranked.Interrupt(reason);
+    }
 
     /// <summary>Stop accepting attempts and wait for the worker to release the connection and Steam identity.</summary>
     public Task BeginRankedShutdown() => _rankedShutdown ??= Ranked?.DisposeAsync().AsTask() ?? Task.CompletedTask;
@@ -173,6 +194,7 @@ public partial class Main : Node
         if (what == NotificationApplicationFocusOut || what == NotificationWMWindowFocusOut)
         {
             (Router?.Current as PracticeScreen)?.OnFocusLost();
+            InterruptRanked(StopReason.FocusLoss);
         }
         else if (what == NotificationWMCloseRequest)
         {
@@ -188,13 +210,20 @@ public partial class Main : Node
     /// <summary>F11 toggles fullscreen between rounds and is ignored during a countdown or round.</summary>
     public override void _UnhandledInput(InputEvent @event)
     {
+        if (Ranked?.View == RankedView.Round && @event.IsActionPressed(InputActions.Restart))
+        {
+            GetViewport().SetInputAsHandled();
+            InterruptRanked(StopReason.Restart);
+            return;
+        }
+
         if (Services is null || !@event.IsActionPressed(InputActions.ToggleFullscreen))
         {
             return;
         }
 
         GetViewport().SetInputAsHandled();
-        if (Router.Current is PracticeScreen { IsRoundActive: true })
+        if (Router.Current is PracticeScreen { IsRoundActive: true } || Ranked?.View == RankedView.Round)
         {
             return;
         }

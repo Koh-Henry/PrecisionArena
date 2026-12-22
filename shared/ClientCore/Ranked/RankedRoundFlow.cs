@@ -15,6 +15,7 @@ public sealed class RankedRoundFlow
     private (SessionResultDto Result, RankedSettlement Settlement)? _terminal;
     private string? _failure;
     private StopReason? _stop;
+    private bool _restartCancelled;
     private long? _waitingSince;
     private long? _stoppingSince;
 
@@ -77,13 +78,20 @@ public sealed class RankedRoundFlow
         _terminal = null;
         _failure = null;
         _stop = null;
+        _restartCancelled = false;
         _waitingSince = null;
         _stoppingSince = null;
     }
 
     internal void Interrupt(StopReason reason)
     {
-        if (Stopping) return;
+        if (Stopping)
+        {
+            // Preserve the first stop on the wire. Losing focus, resizing or leaving also cancels a queued restart.
+            if (_stop == StopReason.Restart && reason != StopReason.Restart) _restartCancelled = true;
+            return;
+        }
+
         if (Waiting)
         {
             if (reason is StopReason.FocusLoss or StopReason.DisplayChange) _stop ??= reason;
@@ -105,7 +113,7 @@ public sealed class RankedRoundFlow
     {
         if (_terminal is { } terminal)
         {
-            bool restart = _stop == StopReason.Restart;
+            bool restart = _stop == StopReason.Restart && !_restartCancelled;
             Reset();
             if (terminal.Result.Terminal == RankedTerminals.Completed)
                 return new(RankedView.Official, Official: new RankedOfficial(terminal.Result, terminal.Settlement));
