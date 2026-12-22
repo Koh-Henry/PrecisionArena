@@ -1,9 +1,10 @@
 PRECISION ARENA - PLAYTEST GUIDE
 Build: {{BUILD_ID}}   (please mention this build in your feedback)
 
-Thanks for testing! Precision Arena is a practice game: targets appear and
-you click them as fast and accurately as you can. Each round lasts 60
-seconds, after a 3-2-1 countdown.
+Click targets as fast and accurately as you can. Each standard round
+lasts 60 seconds after a 3-2-1 countdown.
+
+{{PACKAGE_GUIDE}}
 
 
 STARTING THE GAME
@@ -38,7 +39,7 @@ Esc              leave the round, or go back from a menu
 F11              fullscreen on/off (in the menus)
 
 
-MODES (pick one on the main menu, then press Start)
+PRACTICE MODES (pick one and press Start practice)
 ---------------------------------------------------
 Static Click                  targets appear and stay still
 Moving Click (side to side)   targets slide left and right
@@ -94,20 +95,17 @@ PLEASE INCLUDE IN YOUR FEEDBACK
 OPTIONAL: PERFORMANCE RECORDING
 -------------------------------
 To help us check smoothness, start the game with
-"Run with diagnostics.bat" instead of the .exe and play a few rounds.
+"Run with diagnostics.bat" instead of the .exe and play a few practice rounds.
 Each round then saves a small report to
 %APPDATA%\Godot\app_userdata\Precision Arena\diagnostics
-Please zip that folder and send it with your feedback. It contains timing
-figures, your game settings and your PC's hardware names (processor,
-graphics card, Windows version), and nothing else.
+Reports stay on this PC. They include timing figures, game settings and
+hardware names. Review them before sharing any feedback.
 
 
 KNOWN LIMITATIONS
 -----------------
 - Windows warns about the game because it isn't signed yet (see above).
 - Mouse and keyboard only; there's no gamepad support.
-- Practice only: there's no online play, and scores are stored on your PC
-  only.
 - The game's cursor can trail your hand very slightly (about one frame).
   If it feels laggy, please tell us.
 - The display font draws zeros with a slash. That's intentional.
