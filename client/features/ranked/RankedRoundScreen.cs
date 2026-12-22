@@ -69,14 +69,6 @@ public partial class RankedRoundScreen : Node
         ReleaseAim();
     }
 
-    public override void _UnhandledInput(InputEvent @event)
-    {
-        if (!@event.IsActionPressed(InputActions.Menu)) return;
-
-        GetViewport().SetInputAsHandled();
-        Interrupt(StopReason.Menu);
-    }
-
     internal void Interrupt(StopReason reason)
     {
         if (_app.View != RankedView.Round) return;

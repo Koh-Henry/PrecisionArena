@@ -16,6 +16,7 @@ public partial class Main : Node
     private bool _autoAcceptQuit;
     private bool _quitRequested;
     private Task? _rankedShutdown;
+    private (long Attempt, RankedView View) _rankedRoute;
 #if DEBUG
     private ulong _rankedFrame;
     private int _rankedPumps;
@@ -100,16 +101,24 @@ public partial class Main : Node
         GetTree().AutoAcceptQuit = false;
         GetTree().Root.SizeChanged += OnWindowResized;
         Pointer.Apply(Services.Settings);
-        Router = new SceneRouter(GetNode<Node>("ScreenRoot"), Services, RequestQuit);
+        Router = new SceneRouter(GetNode<Node>("ScreenRoot"), Services, Ranked, RequestQuit);
         Ranked.Changed += OnRankedChanged;
         Router.ShowMenu(Services.StartupMessage);
     }
 
     private void OnRankedChanged()
     {
+        // A sign-in can fail before its first deferred route runs. Queue the new destination
+        // even if the current screen is still the menu, but leave data-only changes to the view.
+        var next = (Ranked.AttemptId, Ranked.View);
+        if (_rankedRoute == next) return;
+        _rankedRoute = next;
+
         if (Ranked.View == RankedView.Round)
             Router.ShowRankedRound(Ranked);
-        else if (Router.Current is RankedRoundScreen && RankedLobbyScreen.Displays(Ranked.View))
+        else if (RankedResultScreen.Displays(Ranked))
+            Router.ShowRankedResult(Ranked);
+        else if (RankedLobbyScreen.Displays(Ranked))
             Router.ShowRankedLobby(Ranked);
     }
 
@@ -210,6 +219,15 @@ public partial class Main : Node
     /// <summary>F11 toggles fullscreen between rounds and is ignored during a countdown or round.</summary>
     public override void _UnhandledInput(InputEvent @event)
     {
+        // Escape belongs to the coordinator's current state, even between Play again and the deferred arena.
+        if (Ranked is { View: not RankedView.Closed } && @event.IsActionPressed(InputActions.Menu))
+        {
+            GetViewport().SetInputAsHandled();
+            if (Ranked.View == RankedView.Round) InterruptRanked(StopReason.Menu);
+            else Router.LeaveRanked(Ranked);
+            return;
+        }
+
         if (Ranked?.View == RankedView.Round && @event.IsActionPressed(InputActions.Restart))
         {
             GetViewport().SetInputAsHandled();

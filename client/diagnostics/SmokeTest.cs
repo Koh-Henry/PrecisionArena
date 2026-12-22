@@ -175,6 +175,331 @@ public partial class SmokeTest : Node
         {
             yield return step;
         }
+
+        foreach (bool step in RankedStartupFailures())
+        {
+            yield return step;
+        }
+
+        foreach (bool step in RankedRestartAndMenu())
+        {
+            yield return step;
+        }
+
+        foreach (bool step in RankedEndToEnd())
+        {
+            yield return step;
+        }
+    }
+
+    private IEnumerable<bool> RankedStartupFailures()
+    {
+        _scenario = nameof(RankedStartupFailures);
+        var fake = new SmokeRankedEnvironment { MissingEndpoint = true };
+        Launch(ranked: fake);
+        foreach (bool step in WaitFor<MainMenu>()) yield return step;
+        var app = _main.Ranked;
+
+        // In this isolated launch, advance the sole consumer before the deferred switch can run.
+        // This forces the fast worker failure without relying on which thread wins a frame.
+        _main.SetProcess(false);
+        Click(Ui.Centre(RankedButton("Ranked")));
+        Check(System.Threading.SpinWait.SpinUntil(() =>
+        {
+            app.Pump();
+            return app.View == RankedView.Problem;
+        }, 3000), "missing endpoint did not fail sign-in");
+        Check(Router.Current is MainMenu, "sign-in route was not deferred");
+        _main.SetProcess(true);
+        foreach (bool step in WaitFor<RankedLobbyScreen>()) yield return step;
+        Check(RankedText("Ranked server configuration is missing or invalid.") && fake.IdentityStarts == 0,
+            "early failure stranded the menu or started Steam");
+
+        fake.MissingEndpoint = false;
+        fake.MissingLibrary = true;
+        Click(Ui.Centre(RankedButton("Retry")));
+        foreach (bool step in RankedWait(() => app.View == RankedView.Problem, "missing Steam library")) yield return step;
+        Check(RankedText("Steam files are missing or incompatible.") && fake.Connections == 0, "incorrect Steam library failure");
+        Click(Ui.Centre(RankedButton("Main menu")));
+        foreach (bool step in WaitFor<MainMenu>()) yield return step;
+        Click(Ui.Centre(RankedButton("Ranked")));
+        Click(Ui.Centre(RankedButton("Start practice")));
+        foreach (bool step in WaitFor<PracticeScreen>()) yield return step;
+        Check(app.View == RankedView.Closed, "a queued ranked attempt survived entry to practice");
+        Key(Godot.Key.Escape);
+        foreach (bool step in WaitFor<MainMenu>()) yield return step;
+    }
+
+    private IEnumerable<bool> RankedRestartAndMenu()
+    {
+        _scenario = nameof(RankedRestartAndMenu);
+        var fake = new SmokeRankedEnvironment();
+        foreach (bool step in PrepareRankedArena(fake)) yield return step;
+        var server = fake.Current!;
+        server.Starting(1);
+        server.Complete(1);
+        foreach (bool step in Frames(3)) yield return step;
+        Click(Ui.Centre(RankedButton("Play again")));
+        Key(Godot.Key.R);
+        Check(_main.Ranked.Round.Stopping, "Play again lost a same-frame restart");
+        server.Starting(2);
+        foreach (bool step in RankedWait(() => server.Stops.Length == 1, "Play again restart")) yield return step;
+        Check(server.Stops.Single() is { RoundId: 2, Reason: RankedStopReasons.Restart }, "restart stopped the wrong round");
+        server.Abort(2, RankedStopReasons.Restart);
+        foreach (bool step in RankedWait(() => server.Starts == 3, "acknowledged restart")) yield return step;
+        server.Starting(3);
+        server.Complete(3);
+        server.Drop();
+        foreach (bool step in Frames(3)) yield return step;
+        Check(RankedText("Ranked — official") && RankedButton("Reconnect").Visible, "same-frame close lost the official result");
+        Click(Ui.Centre(RankedButton("Menu")));
+        foreach (bool step in WaitFor<MainMenu>()) yield return step;
+        Check(_main.Ranked.View == RankedView.Closed && fake.Connections == 1, "Menu reconnected after completion");
+    }
+
+    private IEnumerable<bool> RankedEndToEnd(Action<string>? capture = null)
+    {
+        _scenario = nameof(RankedEndToEnd);
+        var fake = new SmokeRankedEnvironment();
+        Launch(ranked: fake);
+        foreach (bool step in WaitFor<MainMenu>()) yield return step;
+        var services = _main.Services;
+        var app = _main.Ranked;
+        var custom = PracticeSettings.Defaults with { TargetRadius = 64, LifetimeTicks = 360, SaveReplays = true };
+        Check(services.UpdateSettings(custom) is null, "could not enable custom practice");
+        foreach (bool step in StartRound()) yield return step;
+        Key(Godot.Key.Escape);
+        foreach (bool step in WaitFor<MainMenu>()) yield return step;
+
+        // Compare the in-memory history and every persisted byte, including a real saved replay and the history backup.
+        string History() => Convert.ToBase64String(HistoryJson.Serialize(services.Recorder.History.Entries));
+        string Files() => string.Join("\n", Directory.GetFiles(_dataDirectory, "*", SearchOption.AllDirectories)
+            .Order().Select(path => path + ":" + Convert.ToBase64String(File.ReadAllBytes(path))));
+        Check(Directory.GetFiles(Path.Combine(_dataDirectory, ReplayArchive.DirectoryName)).Length > 0, "missing practice replay");
+        string historyBefore = History();
+        string archiveBefore = Files();
+        var menu = Screen<MainMenu>();
+        Click(Ui.Centre(menu.ModeButtons[(int)PracticeMode.Moving]));
+        yield return true;
+        Check(RankedText("Custom practice: radius 64, lifetime 3.00 s"), "missing custom practice note");
+        Check(Controls(menu).OfType<Button>().Any(b => b.IsVisibleInTree() && b.Text == "Ranked"), "missing Ranked button");
+        var ranked = RankedButton("Ranked");
+        Check(menu.StartButton.Text == "Start practice" && ranked.GetGlobalRect().Position.X > menu.StartButton.GetGlobalRect().End.X &&
+            Ui.Centre(menu.StartButton).Y == Ui.Centre(ranked).Y && ranked.GetThemeStylebox("normal") is StyleBoxFlat,
+            "expected outlined Ranked beside Start practice");
+
+        Click(Ui.Centre(ranked));
+        foreach (bool step in RankedWait(() => fake.Current?.Hello == true, "menu sign-in")) yield return step;
+        Check(RankedText("Signing in…"), "menu did not open Ranked");
+        var cancelled = fake.Current!;
+        Click(Ui.Centre(RankedButton("Main menu")));
+        cancelled.Welcome();
+        foreach (bool step in WaitFor<MainMenu>()) yield return step;
+        Click(Ui.Centre(RankedButton("Ranked")));
+        foreach (bool step in RankedWait(() => fake.Connections == 2 && fake.Current!.Hello, "second sign-in")) yield return step;
+        Check(fake.Cancellations == 1 && RankedText("Signing in…"), "cancelled attempt reached the new lobby");
+        capture?.Invoke("ranked-signin");
+
+        foreach (bool step in RankedOfficialRound(fake, capture)) yield return step;
+        foreach (bool step in RankedPlayAgain(fake)) yield return step;
+        foreach (bool step in RankedRecovery(fake, capture)) yield return step;
+
+        foreach (bool step in RankedWait(() => fake.Cancellations == fake.Connections, "final ticket cancellation")) yield return step;
+        Check(app.View == RankedView.Closed && services.RoundsEnded == 1, "ranked left a session or recorded practice");
+#if DEBUG
+        int framePumpCount = _main.MaxRankedPumpsPerFrame;
+        Check(fake.MaxLiveIdentities == 1 && framePumpCount == 1, "duplicate ranked lifetime");
+#endif
+        string historyAfter = History();
+        Check(historyAfter == historyBefore, "ranked changed practice history");
+        Check(Files() == archiveBefore, "ranked changed the practice archive");
+
+        fake.MissingEndpoint = true;
+        int attempts = fake.ConfigReads;
+        foreach (bool step in StartRound()) yield return step;
+        Check(fake.ConfigReads == attempts && Screen<PracticeScreen>().LastSnapshot?.Targets.Single().Radius == 64 * ArenaLayout.SubunitsPerUnit,
+            "offline custom practice changed after Ranked");
+        Key(Godot.Key.Escape);
+        foreach (bool step in WaitFor<MainMenu>()) yield return step;
+    }
+
+    private IEnumerable<bool> RankedOfficialRound(SmokeRankedEnvironment fake, Action<string>? capture)
+    {
+        _scenario = nameof(RankedOfficialRound);
+        var app = _main.Ranked;
+        var server = fake.Current!;
+        const string longName = "straylight across the midnight sky";
+        string[] names = ["Nova", "glasswing", "Lyra", longName, "Solstice", "Rook", "Mica", "Longbow", "halcyon", "koi"];
+        fake.Name = id => Task.FromResult(id == SmokeRankedEnvironment.Player ? "Aster" : id <= (ulong)names.Length ? names[id - 1] : null);
+        fake.Friends = [2, 4, 7, 9, 10];
+        server.Welcome(new BestEntryDto { Rank = 6, Score = 6800, Misses = 8 });
+        server.Deliver(new PingMessage { PingId = 1, RttMs = 42 });
+        foreach (bool step in RankedWait(() => server.Query?.Kind == "top", "initial board")) yield return step;
+        var own = RankedEntry(SmokeRankedEnvironment.Player, 6, 6800) with { Misses = 8 };
+        LeaderboardEntryDto[] top =
+        [
+            RankedEntry(1, 1, 8200), RankedEntry(2, 2, 7600) with { Misses = 6 }, RankedEntry(3, 3, 7300) with { Misses = 5 },
+            RankedEntry(4, 4, 7200) with { Misses = 2 }, RankedEntry(5, 5, 6900) with { Misses = 7 }, own,
+            RankedEntry(6, 7, 6800) with { Misses = 10 }, RankedEntry(7, 8, 6500) with { Misses = 4 }, RankedEntry(8, 9, 6300),
+            .. Enumerable.Range(10, 91).Select(rank => RankedEntry(rank == 43 ? 9 : (ulong)(rank + 100), rank, 6200 - 100 * ((rank - 10) / 8))
+                with { Misses = 8 + (rank - 10) % 8 }),
+        ];
+        server.Reply(top, own);
+        foreach (bool step in RankedWait(() => RankedText("YOU") && RankedText(longName), "Top names")) yield return step;
+        var lobby = Screen<RankedLobbyScreen>();
+        CheckCentred("Ranked Top", lobby.Content);
+        CheckOnScreen("Ranked Top", lobby);
+        capture?.Invoke("ranked-top");
+        var friends = RankedButton("Friends");
+        friends.GrabFocus();
+        UiKey(Godot.Key.Enter);
+        foreach (bool step in RankedWait(() => server.Query?.Kind == "friends", "Friends board")) yield return step;
+        server.Reply([top[1], top[3], top[7], top[42], RankedEntry(10, 1001, 4600)], own);
+        foreach (bool step in RankedWait(() => RankedText("1001") && RankedText(longName), "Friends names")) yield return step;
+        Check(friends.HasFocus() && Router.Current == lobby, "Friends lost keyboard focus");
+        CheckOnScreen("Ranked Friends", lobby);
+        capture?.Invoke("ranked-friends");
+
+        Click(Ui.Centre(RankedButton("Play Ranked Chaos")));
+        foreach (bool step in WaitFor<RankedRoundScreen>()) yield return step;
+        Check(app.Round.Request is { RulesetId: "chaos_click_v1", CustomRules: null }, "custom practice changed Ranked");
+        server.Starting(1);
+        yield return true;
+        var arena = Screen<RankedRoundScreen>();
+        arena.Pointer.Place(new Vector2(760, 620));
+        foreach (bool step in Frames(3)) yield return step;
+        Check(arena.Hud.CountdownText == "3" && RankedText("Chaos · 42 ms"), "incorrect initial countdown");
+        capture?.Invoke("ranked-countdown");
+        _clock.Advance(3_000_000);
+        server.Spawn(1, 31, 2938);
+        server.Deliver(new ShotDecidedMessage
+        {
+            RoundId = 1, TargetId = 30, Sequence = 33, Status = RankedShotStatuses.Hit, Reason = null, Hits = 30, Misses = 4,
+        });
+        _clock.Advance(16_667);
+        yield return true;
+        arena.Pointer.Place(new Vector2(830, 620));
+        foreach (bool step in Frames(3)) yield return step;
+        Check(arena.Arena.Target.Visible && arena.Hud.ScoreText == "3,000", "missing ranked target or live stats");
+        capture?.Invoke("ranked-round");
+        _clock.Advance(35_520_000);
+        foreach (bool step in Frames(3)) yield return step;
+        Check(RankedText("Waiting for the official result") && !arena.Arena.Target.Visible, "expected finalization");
+        capture?.Invoke("ranked-wait");
+
+        server.Complete(1);
+        foreach (bool step in Frames(3)) yield return step;
+        Check(RankedText("Ranked — official") && RankedText("Round complete"), "missing official result");
+        Check(RankedText("7,400") && RankedText("NEW PERSONAL BEST") && RankedText("Global rank #3"), "missing official standings");
+        Check(RankedText("74") && RankedText("5") && RankedText("0") && RankedText("93.67%") && RankedText("575 ms") && RankedText("616 ms"),
+            "wrong official statistics");
+        CheckOnScreen("Official result", Router.Current!);
+        CheckCentred("Official result", Screen<RankedResultScreen>().Score);
+        capture?.Invoke("ranked-official");
+
+        Click(Ui.Centre(RankedButton("Leaderboard")));
+        foreach (bool step in RankedWait(() => server.Query is { Kind: "top", RequestId: 3 }, "updated Top")) yield return step;
+        own = own with { Rank = 3, Score = 7400, Misses = 5 };
+        server.Reply([top[0], top[1], own, .. top[2..5].Select(row => row with { Rank = row.Rank + 1 }), .. top[6..]], own);
+        foreach (bool step in RankedWait(() => RankedText("YOU") && RankedText("#3"), "updated personal best")) yield return step;
+        Check(RankedText("7,400") && app.Official is null, "board did not reload after official result");
+    }
+
+    private IEnumerable<bool> RankedPlayAgain(SmokeRankedEnvironment fake)
+    {
+        _scenario = nameof(RankedPlayAgain);
+        var server = fake.Current!;
+        var app = _main.Ranked;
+        Click(Ui.Centre(RankedButton("Play Ranked Chaos")));
+        foreach (bool step in WaitFor<RankedRoundScreen>()) yield return step;
+        server.Starting(2);
+        server.Complete(2, newBest: false);
+        foreach (bool step in Frames(3)) yield return step;
+        Check(RankedText("4,200") && RankedText("Global rank #3") && !RankedText("NEW PERSONAL BEST"),
+            "lower score showed the prior result or a badge");
+
+        Click(Ui.Centre(RankedButton("Play again")));
+        CheckFullscreenSuppressed();
+        foreach (bool step in WaitFor<RankedRoundScreen>()) yield return step;
+        server.Starting(3);
+        server.Complete(2);
+        yield return true;
+        Check(app.View == RankedView.Round && app.Official is null && !RankedText("Ranked — official"), "stale result after Play again");
+        server.Complete(3, newBest: false, rank: null);
+        foreach (bool step in Frames(3)) yield return step;
+        Check(RankedText("Ranked — official") && !Labels(Router.Current!).Any(l => l.IsVisibleInTree() && l.Text.Contains("Global rank")),
+            "invented a missing rank");
+
+        // The result still owns the Godot controls until the deferred arena switch.
+        Click(Ui.Centre(RankedButton("Play again")));
+        Key(Godot.Key.Escape);
+        Check(app.View == RankedView.Round && app.Round.Stopping, "Play again lost the same-frame Escape");
+        server.Starting(4);
+        foreach (bool step in RankedWait(() => server.Stops.Length == 1, "deferred stop")) yield return step;
+        Check(server.Stops.Single() is { RoundId: 4, Reason: RankedStopReasons.Menu }, "wrong Play again stop");
+        server.Complete(4);
+        foreach (bool step in Frames(3)) yield return step;
+        var official = Router.Current;
+        server.Drop();
+        foreach (bool step in Frames(3)) yield return step;
+        Check(Router.Current == official && RankedText("7,400") && RankedText("Ranked — official") && fake.Connections == 2,
+            "a close replaced the official result or started another connection");
+        foreach (bool step in RankedReconnect(fake, "Reconnect")) yield return step;
+    }
+
+    private IEnumerable<bool> RankedReconnect(SmokeRankedEnvironment fake, string label)
+    {
+        int count = fake.Connections;
+        Click(Ui.Centre(RankedButton(label)));
+        foreach (bool step in RankedWait(() => fake.Connections == count + 1 && fake.Current!.Hello, label)) yield return step;
+        Check(RankedText("Signing in…") && fake.Cancellations == count, "reconnect reused the retired sign-in");
+        var server = fake.Current!;
+        server.Welcome();
+        foreach (bool step in RankedWait(() => server.Query?.Kind == "top", "reconnected Top")) yield return step;
+        var own = RankedEntry(SmokeRankedEnvironment.Player, 1, 7400);
+        server.Reply([own], own);
+        foreach (bool step in RankedWait(() => RankedText("YOU"), "reconnected standings")) yield return step;
+        Check(_main.Ranked.Official is null && server.Starts == 0 && RankedText("7,400"), "refresh inferred or resubmitted a result");
+    }
+
+    private IEnumerable<bool> RankedRecovery(SmokeRankedEnvironment fake, Action<string>? capture)
+    {
+        _scenario = nameof(RankedRecovery);
+        foreach (string code in new[] { RankedErrorCodes.SaveFailed, RankedErrorCodes.SaveUnconfirmed, "timeout" })
+        {
+            var server = fake.Current!;
+            Click(Ui.Centre(RankedButton("Play Ranked Chaos")));
+            foreach (bool step in WaitFor<RankedRoundScreen>()) yield return step;
+            server.Starting(1);
+            server.Spawn(1, 1, 7080);
+            _clock.Advance(1_016_667);
+            yield return true;
+            Check(_main.Ranked.Round.Waiting, "no finalization before " + code);
+            if (code == "timeout") _clock.Advance(10_000_000);
+            else server.Deliver(new ServerErrorMessage { Code = code, Message = "private server error" });
+            foreach (bool step in Frames(3)) yield return step;
+
+            bool failed = code == RankedErrorCodes.SaveFailed;
+            Check(RankedText(failed ? "Couldn’t save this round" : "Result unconfirmed") &&
+                RankedText(failed ? "The server couldn’t save your result. This round won’t count toward your best."
+                    : "Reconnect to check your best and rank."), "wrong recovery message for " + code);
+            Check(_main.Ranked.Official is null && !RankedText("Ranked — official") && !RankedText("private server error"),
+                "unsafe result for " + code);
+            var result = Screen<RankedResultScreen>();
+            var (score, badge, rank) = (result.Score, result.Badge, result.Rank);
+            Check(!score.Visible && !badge.Visible && !rank.Visible, "unconfirmed score shown");
+            CheckCentred("Result recovery", LabelWithText(result, _main.Ranked.Notice!.Title)!);
+            CheckOnScreen("Result recovery", Router.Current!);
+            if (code == "timeout")
+            {
+                Click(Ui.Centre(RankedButton("Menu")));
+                foreach (bool step in WaitFor<MainMenu>()) yield return step;
+                yield break;
+            }
+
+            capture?.Invoke(failed ? "ranked-save-failed" : "ranked-unconfirmed");
+            foreach (bool step in RankedReconnect(fake, failed ? "Back to Ranked" : "Reconnect")) yield return step;
+        }
     }
 
     // Wait for the real coordinator worker without advancing the simulated query and round deadlines.
@@ -213,8 +538,7 @@ public partial class SmokeTest : Node
         Launch(ranked: fake);
         foreach (bool step in WaitFor<MainMenu>()) yield return step;
         var app = _main.Ranked;
-        app.Open();
-        Router.ShowRankedLobby(app);
+        Router.OpenRanked();
         Check(Router.Current is MainMenu, "ranked switch ran during input");
         foreach (bool step in RankedWait(() => fake.Current?.Hello == true, "first sign-in")) yield return step;
         Check(RankedText("Signing in…"), "missing sign-in state");
@@ -227,8 +551,7 @@ public partial class SmokeTest : Node
 
         var pin = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         fake.Connect = pin.Task;
-        app.Open();
-        Router.ShowRankedLobby(app);
+        Router.OpenRanked();
         foreach (bool step in RankedWait(() => fake.Connections == 2, "second attempt")) yield return step;
         pin.SetException(new RankedPinMismatchException());
         foreach (bool step in RankedWait(() => app.View == RankedView.Problem, "rejected pin")) yield return step;
@@ -238,8 +561,7 @@ public partial class SmokeTest : Node
         foreach (bool step in WaitFor<MainMenu>()) yield return step;
 
         fake.Connect = Task.CompletedTask;
-        app.Open();
-        Router.ShowRankedLobby(app);
+        Router.OpenRanked();
         foreach (bool step in RankedWait(() => fake.Connections == 3 && fake.Current!.Hello, "third attempt")) yield return step;
         fake.Current!.Drop();
         foreach (bool step in RankedWait(() => app.View == RankedView.Problem, "failed connection")) yield return step;
@@ -256,8 +578,7 @@ public partial class SmokeTest : Node
         Check(!IsInstanceValid(screen) && app.View == RankedView.Closed, "Back kept the lobby alive");
 
         // A new attempt must not invoke an exited screen or install a stale view if cancelled before replacement.
-        app.Open();
-        Router.ShowRankedLobby(app);
+        Router.OpenRanked();
         app.Leave();
         yield return true;
         _ = Screen<MainMenu>();
@@ -387,8 +708,7 @@ public partial class SmokeTest : Node
         Launch(new LaunchOptions(DiagnosticsLevel.Samples, InputAccumulation.OffDuringRounds, false, []), ranked: fake);
         foreach (bool step in WaitFor<MainMenu>()) yield return step;
         var app = _main.Ranked;
-        app.Open();
-        Router.ShowRankedLobby(app);
+        Router.OpenRanked();
         foreach (bool step in RankedWait(() => fake.Current?.Hello == true, "arena sign-in")) yield return step;
         var server = fake.Current!;
         server.Welcome();
@@ -706,20 +1026,23 @@ public partial class SmokeTest : Node
         }
     }
 
-    /// <summary>Capture mode (--ui-capture=dir): visits the six screens, saves each as dir/name.png and skips every other scenario. Run it windowed so the renderer draws.</summary>
+    /// <summary>Capture mode (--ui-capture=dir): render both practice and offline ranked tours in a real window.</summary>
     private IEnumerable<bool> CaptureScript(string directory)
     {
         _scenario = "capture";
         Directory.CreateDirectory(directory);
-        foreach (bool s in ScreenTour(name =>
+        void Save(string name)
         {
-            Image image = GetViewport().GetTexture().GetImage();
+            using Image image = GetViewport().GetTexture().GetImage();
             Error saved = image.SavePng(Path.Combine(directory, name + ".png"));
             Check(saved == Error.Ok, $"could not save {name}.png ({saved})");
-        }))
-        {
-            yield return s;
         }
+
+        foreach (bool step in ScreenTour(Save)) yield return step;
+        foreach (bool step in RankedEndToEnd(Save)) yield return step;
+        // Release the windowed harness's hardware cursor while the renderer can still free its texture.
+        Input.SetCustomMouseCursor(null);
+        yield return true;
     }
 
     /// <summary>Visits menu, countdown, a running round (with a target), results, settings and a full History, in that order, and calls visit(name) three frames after each appears.</summary>
@@ -751,6 +1074,8 @@ public partial class SmokeTest : Node
         }
 
         PracticeScreen practice = Screen<PracticeScreen>();
+        // Keep the captured cursor off the countdown digit regardless of the initial desktop position.
+        practice.Pointer.Place(new Vector2(760, 620));
         foreach (bool s in Frames(3))
         {
             yield return s;

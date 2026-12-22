@@ -10,12 +10,14 @@ public sealed class SceneRouter
 {
     private readonly Node _root;
     private readonly AppServices _services;
+    private readonly RankedCoordinator _ranked;
     private readonly Action _quit;
 
-    public SceneRouter(Node root, AppServices services, Action quit)
+    public SceneRouter(Node root, AppServices services, RankedCoordinator ranked, Action quit)
     {
         _root = root;
         _services = services;
+        _ranked = ranked;
         _quit = quit;
     }
 
@@ -32,9 +34,14 @@ public sealed class SceneRouter
         return menu;
     }
 
+    public void OpenRanked()
+    {
+        if (Current is MainMenu && _ranked.View == RankedView.Closed) _ranked.Open();
+    }
+
     public void ShowRankedLobby(RankedCoordinator app)
     {
-        if (!RankedLobbyScreen.Displays(app.View)) return;
+        if (Current is RankedLobbyScreen || !RankedLobbyScreen.Displays(app)) return;
 
         ShowRanked(app, () =>
         {
@@ -53,6 +60,18 @@ public sealed class SceneRouter
             var round = new RankedRoundScreen();
             round.Init(this, _services, app);
             return round;
+        });
+    }
+
+    public void ShowRankedResult(RankedCoordinator app)
+    {
+        if (!RankedResultScreen.Displays(app)) return;
+
+        ShowRanked(app, () =>
+        {
+            var result = new RankedResultScreen();
+            result.Init(this, app);
+            return result;
         });
     }
 
@@ -104,11 +123,16 @@ public sealed class SceneRouter
         Show(settings);
     }
 
-    private void Show(Node screen, Action? init = null) => Callable.From(() =>
+    private void Show(Node screen, Action? init = null)
     {
-        init?.Invoke();
-        Replace(screen);
-    }).CallDeferred();
+        // A local action can win while sign-in is still queued on the visible menu.
+        _ranked.Leave();
+        Callable.From(() =>
+        {
+            init?.Invoke();
+            Replace(screen);
+        }).CallDeferred();
+    }
 
     private void Replace(Node screen)
     {

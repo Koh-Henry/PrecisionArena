@@ -12,9 +12,18 @@ public enum RankedView
     Problem,
 }
 
+public enum RankedResultProblem
+{
+    None,
+    SaveFailed,
+    Unconfirmed,
+}
+
 /// <summary>Only fixed, player-facing copy crosses from sign-in or connection failures to the view.</summary>
 public sealed record RankedNotice(string Title, string Detail, bool Retry)
 {
+    public RankedResultProblem ResultProblem { get; init; }
+
     internal static readonly RankedNotice InvalidConfig =
         new("Ranked server configuration is missing or invalid.", "Check the ranked server file and try again.", true);
 

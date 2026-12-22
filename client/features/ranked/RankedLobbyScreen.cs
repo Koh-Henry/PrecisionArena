@@ -130,34 +130,21 @@ public partial class RankedLobbyScreen : Control
         _table.RefreshRequested -= _app.Refresh;
     }
 
-    public override void _UnhandledInput(InputEvent @event)
-    {
-        if (!@event.IsActionPressed(InputActions.Menu)) return;
-
-        // Play changes the coordinator before the deferred screen switch takes this handler out of the tree.
-        if (_app.View == RankedView.Round)
-        {
-            GetViewport().SetInputAsHandled();
-            _app.Interrupt(StopReason.Menu);
-            return;
-        }
-
-        Leave();
-    }
-
     private void Leave()
     {
-        if (!Displays(_app.View)) return;
+        if (!Displays(_app)) return;
 
         GetViewport().SetInputAsHandled();
         _router.LeaveRanked(_app);
     }
 
-    internal static bool Displays(RankedView view) => view is RankedView.SigningIn or RankedView.Lobby or RankedView.Problem;
+    internal static bool Displays(RankedCoordinator app) =>
+        app.View is RankedView.SigningIn or RankedView.Lobby ||
+        app is { View: RankedView.Problem, Notice.ResultProblem: RankedResultProblem.None };
 
     private void Apply()
     {
-        _signIn.Visible = _app.View is RankedView.SigningIn or RankedView.Problem;
+        _signIn.Visible = Displays(_app) && _app.View != RankedView.Lobby;
         Content.Visible = _app.View == RankedView.Lobby;
         if (_signIn.Visible)
         {

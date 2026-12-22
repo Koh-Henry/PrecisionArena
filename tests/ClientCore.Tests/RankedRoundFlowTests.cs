@@ -467,6 +467,7 @@ public sealed class RankedRoundFlowTests
         app.Pump();
         Assert.Equal(RankedView.Problem, app.View);
         Assert.Equal(explanation, app.Notice!.Title);
+        Assert.Equal(RankedResultProblem.None, app.Notice.ResultProblem);
         Assert.True(app.Notice.Retry);
         Assert.DoesNotContain(Raw, app.Notice.Detail);
         Assert.False(round.CanShoot);
@@ -496,6 +497,7 @@ public sealed class RankedRoundFlowTests
         {
             Assert.Equal(RankedView.Problem, app.View);
             Assert.Equal("Couldn’t save this round", app.Notice!.Title);
+            Assert.Equal(RankedResultProblem.SaveFailed, app.Notice.ResultProblem);
             Assert.Equal("The server couldn’t save your result. This round won’t count toward your best.", app.Notice.Detail);
         }
         else
@@ -621,6 +623,7 @@ public sealed class RankedRoundFlowTests
     {
         Assert.Equal(RankedView.Problem, app.View);
         Assert.Equal("Result unconfirmed", app.Notice!.Title);
+        Assert.Equal(RankedResultProblem.Unconfirmed, app.Notice.ResultProblem);
         Assert.StartsWith("Reconnect to check your best and rank.", app.Notice.Detail);
         Assert.DoesNotContain(Raw, app.Notice.Detail);
         Assert.True(app.Notice.Retry);

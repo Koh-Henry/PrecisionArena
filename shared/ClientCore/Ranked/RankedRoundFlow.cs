@@ -135,7 +135,8 @@ public sealed class RankedRoundFlow
         {
             if (code == RankedErrorCodes.SaveFailed)
                 return new(RankedView.Problem, new RankedNotice("Couldn’t save this round",
-                    "The server couldn’t save your result. This round won’t count toward your best.", true));
+                    "The server couldn’t save your result. This round won’t count toward your best.", true)
+                    { ResultProblem = RankedResultProblem.SaveFailed });
             if (code == RankedErrorCodes.SaveUnconfirmed || Waiting || Stopping) return Unconfirmed(code);
             return new(RankedView.Problem, RankedNotice.ForCode(code));
         }
@@ -183,6 +184,7 @@ public sealed class RankedRoundFlow
         if (code is RankedErrorCodes.Replaced or RankedErrorCodes.AuthFailed or RankedErrorCodes.ServerShutdown)
             detail += "\n" + RankedNotice.ForCode(code).Title;
 
-        return new(RankedView.Problem, new RankedNotice("Result unconfirmed", detail, true));
+        return new(RankedView.Problem, new RankedNotice("Result unconfirmed", detail, true)
+            { ResultProblem = RankedResultProblem.Unconfirmed });
     }
 }
