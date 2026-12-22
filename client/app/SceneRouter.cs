@@ -34,7 +34,7 @@ public sealed class SceneRouter
 
     public void ShowRankedLobby(RankedCoordinator app)
     {
-        if (app.View is not (RankedView.SigningIn or RankedView.Lobby or RankedView.Problem)) return;
+        if (!RankedLobbyScreen.Displays(app.View)) return;
 
         ShowRanked(app, () =>
         {

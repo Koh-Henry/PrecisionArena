@@ -358,6 +358,23 @@ public partial class SmokeTest : Node
         Check(RankedText("Steam friends unavailable") && !play.Disabled, "failed Steam lookup blocked Play");
         Click(Ui.Centre(top));
         Check(top.ButtonPressed && play.Disabled, "Top did not work after unavailable Steam friends");
+        foreach (bool step in RankedWait(() => server.Query?.RequestId == 7, "return to Top")) yield return step;
+        server.Reply(full, own);
+        foreach (bool step in RankedWait(() => !play.Disabled, "Play after Top")) yield return step;
+
+        // The coordinator enters Round immediately, while the lobby still receives this input batch.
+        var app = _main.Ranked;
+        long attempt = app.AttemptId;
+        Click(Ui.Centre(play));
+        Check(app.View == RankedView.Round && app.Round.Phase == SessionPhase.Preparing, "Play did not start preparing");
+        Key(Godot.Key.Escape);
+        Check(app.View == RankedView.Round && app.Round.Stopping && app.AttemptId == attempt && !app.RequiresReconnect,
+            "Escape after Play discarded the preparing ranked session");
+        yield return true;
+        server.Deliver(new ServerErrorMessage { Code = RankedErrorCodes.Busy, Message = "private refusal" });
+        foreach (bool step in RankedWait(() => app.View == RankedView.Lobby && Router.Current is RankedLobbyScreen, "start refusal")) yield return step;
+        Check(RankedText("The ranked server is busy.\nTry starting another round.") && app.AttemptId == attempt,
+            "pending stop did not settle back in the same lobby");
     }
 
     private IEnumerable<bool> PracticeLaunchNeverStartsRanked()

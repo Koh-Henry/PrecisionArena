@@ -132,14 +132,28 @@ public partial class RankedLobbyScreen : Control
 
     public override void _UnhandledInput(InputEvent @event)
     {
-        if (@event.IsActionPressed(InputActions.Menu))
+        if (!@event.IsActionPressed(InputActions.Menu)) return;
+
+        // Play changes the coordinator before the deferred screen switch takes this handler out of the tree.
+        if (_app.View == RankedView.Round)
         {
             GetViewport().SetInputAsHandled();
-            Leave();
+            _app.Interrupt(StopReason.Menu);
+            return;
         }
+
+        Leave();
     }
 
-    private void Leave() => _router.LeaveRanked(_app);
+    private void Leave()
+    {
+        if (!Displays(_app.View)) return;
+
+        GetViewport().SetInputAsHandled();
+        _router.LeaveRanked(_app);
+    }
+
+    internal static bool Displays(RankedView view) => view is RankedView.SigningIn or RankedView.Lobby or RankedView.Problem;
 
     private void Apply()
     {
