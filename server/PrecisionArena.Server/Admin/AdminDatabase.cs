@@ -18,8 +18,11 @@ internal sealed class AdminDatabase
 {
     private static readonly TimeSpan CheckpointPause = TimeSpan.FromMilliseconds(500);
 
+    private const string LogNotEmptied =
+        "deleted data may still be in the log file: run the same command again; stopping the server first makes it certain";
+
     // Microsoft.Data.Sqlite tries a busy lock again every 150 ms, so a waiting save tries at least once in this time.
-    private static readonly TimeSpan BatchPause = TimeSpan.FromMilliseconds(200);
+    internal static readonly TimeSpan BatchPause = TimeSpan.FromMilliseconds(200);
 
     // LEFT JOINs, so that a round without its player or replay is reported and not passed over.
     private const string RoundBySeq = """
@@ -391,16 +394,23 @@ internal sealed class AdminDatabase
     private int EmptyTheLog(SqliteConnection c)
     {
         var waited = Stopwatch.StartNew();
-        while ((long)Scalar(c, "PRAGMA wal_checkpoint(TRUNCATE)")! != 0)
+        try
         {
-            if (waited.Elapsed >= _checkpointPatience)
+            while ((long)Scalar(c, "PRAGMA wal_checkpoint(TRUNCATE)")! != 0)
             {
-                AdminCli.Line(_error,
-                    "deleted data may still be in the log file: run the same command again; stopping the server first makes it certain");
-                return AdminCli.Failed;
-            }
+                if (waited.Elapsed >= _checkpointPatience)
+                {
+                    AdminCli.Line(_error, LogNotEmptied);
+                    return AdminCli.Failed;
+                }
 
-            Thread.Sleep(CheckpointPause);
+                Thread.Sleep(CheckpointPause);
+            }
+        }
+        catch (Exception e) when (e is SqliteException or IOException)
+        {
+            AdminCli.Line(_error, LogNotEmptied);
+            throw;
         }
 
         return AdminCli.Done;

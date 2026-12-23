@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.IO.Compression;
@@ -422,7 +423,12 @@ public class AdminCliTests
         byte[][] traces = [steam, replay.Gzip[16..48], replay.Sha256];
         int pauses = 0;
 
+        var taken = Stopwatch.StartNew();
+
         var (code, output, _) = Forget(store.Path, steamId, () => pauses++);
+
+        // Without the pause a save waiting for the lock may never get in between two batches.
+        Assert.True(taken.Elapsed >= pauses * AdminDatabase.BatchPause, $"{taken.Elapsed} for {pauses} pauses");
 
         Assert.Equal(AdminCli.Done, code);
         Assert.Equal(2, pauses); // 5 rounds in batches of 2
@@ -514,11 +520,53 @@ public class AdminCliTests
         using var store = new Store();
         AddRounds(store, 5, 5);
 
-        var (code, output, _) = Forget(store.Path, 5, () => store.Run("forget", "5", "--yes"));
+        using var server = new SqliteRoundStore(RankedDatabase.OpenForServer(store.Path));
+        long old = server.SignIn(5).PlayerId;
+        long back = 0;
+
+        var (code, output, _) = Forget(store.Path, 5, () =>
+        {
+            store.Run("forget", "5", "--yes");
+            back = server.SignIn(5).PlayerId;
+            server.Save(back, StoreRecords.Completed(5, 700, 0));
+        });
 
         Assert.Equal(AdminCli.Done, code);
         Assert.Contains("deleted 2 rounds, 2 replays,", output, StringComparison.Ordinal);
-        Assert.Equal(0L, store.Scalar("SELECT COUNT(*) FROM players"));
+        // The player who came back is a new one, and the old forget leaves them alone.
+        Assert.NotEqual(old, back);
+        Assert.Equal(back, store.Scalar("SELECT id FROM players"));
+        Assert.Equal(700L, store.Scalar("SELECT score FROM rounds"));
+        Assert.Equal(700L, store.Scalar("SELECT score FROM boards"));
+    }
+
+    [Fact]
+    public void A_log_that_fails_to_empty_says_to_run_the_command_again()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return; // the failure is made with a Unix file mode
+        }
+
+        using var store = new Store();
+        using SqliteConnection server = RankedDatabase.OpenForServer(store.Path).Connect();
+        store.Add(StoreRecords.Completed(6, 900, 0)); // something in the log to copy into the database
+        // A copy, because SQLite would reuse a writable handle this process already has on the original.
+        string path = store.Folder.File("readonly.db");
+        File.Copy(store.Path, path);
+        File.Copy(store.Path + "-wal", path + "-wal");
+        File.SetUnixFileMode(path, UnixFileMode.UserRead);
+        try
+        {
+            var (code, _, error) = Run(path, "forget", "5", "--yes");
+
+            Assert.Equal(AdminCli.Failed, code);
+            Assert.Contains("run the same command again", error, StringComparison.Ordinal);
+        }
+        finally
+        {
+            File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+        }
     }
 
     [Fact]

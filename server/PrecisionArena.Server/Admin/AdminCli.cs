@@ -39,7 +39,7 @@ public static class AdminCli
     /// <param name="betweenForgetBatches">Runs while <c>forget</c> holds no lock, after each batch but the last.</param>
     internal static int Run(
         IReadOnlyList<string> args, string databasePath, TextWriter output, TextWriter error, TimeSpan checkpointPatience,
-        int forgetBatch = 250, Action? betweenForgetBatches = null)
+        int forgetBatch = 50, Action? betweenForgetBatches = null)
     {
         ArgumentNullException.ThrowIfNull(args);
         ArgumentNullException.ThrowIfNull(output);
