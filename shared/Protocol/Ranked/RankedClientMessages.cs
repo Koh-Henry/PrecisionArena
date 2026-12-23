@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using System.Text.Json.Serialization;
 
 namespace PrecisionArena.Protocol;
@@ -10,6 +11,7 @@ namespace PrecisionArena.Protocol;
 [JsonDerivedType(typeof(StopRoundMessage), "stopRound")]
 [JsonDerivedType(typeof(PongMessage), "pong")]
 [JsonDerivedType(typeof(BindMessage), "bind")]
+[JsonDerivedType(typeof(LeaderboardMessage), "leaderboard")]
 public abstract record RankedClientMessage;
 
 public sealed record HelloMessage : RankedClientMessage
@@ -51,4 +53,13 @@ public sealed record BindMessage : RankedClientMessage
 {
     /// <summary>64 lowercase hex characters.</summary>
     public required string Token { get; init; }
+}
+
+/// <summary>Asks for one page of the board. Lobby only, and always over WSS.</summary>
+public sealed record LeaderboardMessage : RankedClientMessage
+{
+    public required int RequestId { get; init; }
+    public required string Kind { get; init; }
+    public required int Offset { get; init; }
+    public required IReadOnlyList<ulong> FriendIds { get; init; }
 }

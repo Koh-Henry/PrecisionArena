@@ -12,6 +12,8 @@ public static class RankedProtocol
     public const int DurationTicks = 7200;
     public const long MaxSpeedQ8 = 393_216;
     public const int MaxStartTick = 240;
+    public const int LeaderboardPageSize = 25;
+    public const int LeaderboardTopCount = 100;
 }
 
 public static class RankedErrorCodes
@@ -53,4 +55,19 @@ public static class RankedTerminals
 {
     public const string Completed = "completed";
     public const string Aborted = "aborted";
+}
+
+public static class RankedLeaderboardKinds
+{
+    public const string Top = "top";
+    public const string Friends = "friends";
+}
+
+public static class RankedBoardRefusals
+{
+    public const string Busy = "busy";
+    public const string RateLimited = "rateLimited";
+    public const string Unavailable = "unavailable";
+
+    public static bool IsKnown(string? refusal) => refusal is Busy or RateLimited or Unavailable;
 }
