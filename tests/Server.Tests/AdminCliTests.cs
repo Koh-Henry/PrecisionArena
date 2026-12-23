@@ -404,6 +404,124 @@ public class AdminCliTests
     }
 
     [Fact]
+    public void Forget_over_several_batches_leaves_no_trace()
+    {
+        using var store = new Store();
+        using SqliteConnection server = RankedDatabase.OpenForServer(store.Path).Connect();
+        RankedRoundRecord record = StoreRecords.Genuine();
+        store.Add(record);
+        ulong steamId = record.Envelope.SteamId;
+        for (int i = 0; i < 4; i++)
+        {
+            store.Add(StoreRecords.Completed(steamId, 100 + i, 0));
+        }
+
+        PackedReplay replay = StoredReplay.Pack(record);
+        byte[] steam = BitConverter.GetBytes(steamId);
+        Array.Reverse(steam);
+        byte[][] traces = [steam, replay.Gzip[16..48], replay.Sha256];
+        int pauses = 0;
+
+        var (code, output, _) = Forget(store.Path, steamId, () => pauses++);
+
+        Assert.Equal(AdminCli.Done, code);
+        Assert.Equal(2, pauses); // 5 rounds in batches of 2
+        Assert.Contains("deleted 5 rounds, 5 replays,", output, StringComparison.Ordinal);
+        Assert.Equal(0L, store.Scalar("SELECT (SELECT COUNT(*) FROM players) + (SELECT COUNT(*) FROM rounds)"));
+        Assert.All(traces, trace => Assert.False(store.FilesHold(trace)));
+    }
+
+    [Fact]
+    public void Another_players_save_gets_in_between_batches()
+    {
+        using var store = new Store();
+        using var server = new SqliteRoundStore(RankedDatabase.OpenForServer(store.Path));
+        AddRounds(store, 5, 4);
+        long other = server.SignIn(6).PlayerId;
+        int saved = 0;
+
+        var (code, _, _) = Forget(store.Path, 5, () =>
+        {
+            server.Save(other, StoreRecords.Completed(6, 700, 0));
+            saved++;
+        });
+
+        Assert.Equal(AdminCli.Done, code);
+        Assert.Equal(1, saved);
+        Assert.Equal(1L, store.Scalar("SELECT COUNT(*) FROM rounds"));
+        Assert.Equal(700L, store.Scalar("SELECT score FROM boards"));
+    }
+
+    [Fact]
+    public void A_round_saved_for_the_forgotten_player_between_batches_is_deleted_too()
+    {
+        using var store = new Store();
+        using var server = new SqliteRoundStore(RankedDatabase.OpenForServer(store.Path));
+        AddRounds(store, 5, 4);
+        long id = server.SignIn(5).PlayerId;
+        bool saved = false;
+
+        var (code, output, _) = Forget(store.Path, 5, () =>
+        {
+            if (!saved)
+            {
+                saved = true;
+                server.Save(id, StoreRecords.Completed(5, 999, 0)); // puts a board entry back
+            }
+        });
+
+        Assert.Equal(AdminCli.Done, code);
+        Assert.Contains("deleted 5 rounds, 5 replays, 2 board entries", output, StringComparison.Ordinal);
+        Assert.Equal(0L, store.Scalar(
+            "SELECT (SELECT COUNT(*) FROM players) + (SELECT COUNT(*) FROM rounds) + (SELECT COUNT(*) FROM boards)"));
+    }
+
+    [Fact]
+    public void A_player_blocked_between_batches_stays_blocked()
+    {
+        using var store = new Store();
+        AddRounds(store, 5, 4);
+
+        var (code, output, _) = Forget(store.Path, 5, () => store.Run("block", "5", "cheated"));
+
+        Assert.Equal(AdminCli.Done, code);
+        Assert.Contains("the block stays", output, StringComparison.Ordinal);
+        Assert.Equal(1L, store.Scalar("SELECT COUNT(*) FROM players WHERE blocked=1 AND block_reason IS NULL"));
+        Assert.Equal(0L, store.Scalar("SELECT COUNT(*) FROM rounds"));
+    }
+
+    [Fact]
+    public void An_interrupted_forget_is_finished_by_running_it_again()
+    {
+        using var store = new Store();
+        AddRounds(store, 5, 5);
+
+        var (code, _, error) = Forget(store.Path, 5, () => throw new IOException("stopped"));
+
+        Assert.Equal(AdminCli.Failed, code);
+        Assert.Contains("2 rounds deleted so far: run the same command again", error, StringComparison.Ordinal);
+        Assert.Equal(3L, store.Scalar("SELECT COUNT(*) FROM rounds"));
+        Assert.Equal(0L, store.Scalar("SELECT COUNT(*) FROM boards"));
+        Assert.Equal(1L, store.Scalar("SELECT COUNT(*) FROM players"));
+
+        Assert.Equal(AdminCli.Done, store.Run("forget", "5", "--yes").Code);
+        Assert.Equal(0L, store.Scalar("SELECT (SELECT COUNT(*) FROM players) + (SELECT COUNT(*) FROM rounds)"));
+    }
+
+    [Fact]
+    public void Forget_stops_quietly_when_another_forget_removed_the_player()
+    {
+        using var store = new Store();
+        AddRounds(store, 5, 5);
+
+        var (code, output, _) = Forget(store.Path, 5, () => store.Run("forget", "5", "--yes"));
+
+        Assert.Equal(AdminCli.Done, code);
+        Assert.Contains("deleted 2 rounds, 2 replays,", output, StringComparison.Ordinal);
+        Assert.Equal(0L, store.Scalar("SELECT COUNT(*) FROM players"));
+    }
+
+    [Fact]
     public void Forgetting_a_blocked_player_keeps_only_the_block()
     {
         using var store = new Store();
@@ -551,6 +669,24 @@ public class AdminCliTests
         ["block", "76561198000000001", "why"], ["unblock", "76561198000000001"], ["forget", "76561198000000001"],
         ["backup", store.Folder.File("every.db")], ["stats"], ["forget", "76561198000000001", "--yes"],
     ];
+
+    private static void AddRounds(Store store, ulong steamId, int count)
+    {
+        for (int i = 0; i < count; i++)
+        {
+            store.Add(StoreRecords.Completed(steamId, 100 + i, 0));
+        }
+    }
+
+    /// <summary><c>forget --yes</c> in batches of 2 rounds.</summary>
+    private static (int Code, string Output, string Error) Forget(string path, ulong steamId, Action betweenBatches)
+    {
+        var output = new StringWriter();
+        var error = new StringWriter();
+        int code = AdminCli.Run(
+            ["forget", Text(steamId), "--yes"], path, output, error, TimeSpan.Zero, forgetBatch: 2, betweenBatches);
+        return (code, output.ToString(), error.ToString());
+    }
 
     private static string Text(IFormattable value) => value.ToString(null, CultureInfo.InvariantCulture);
 

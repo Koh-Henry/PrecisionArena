@@ -35,8 +35,11 @@ public static class AdminCli
         Run(args, databasePath, output, error, TimeSpan.FromSeconds(30));
 
     /// <param name="checkpointPatience">How long <c>forget</c> keeps trying to empty the log; tests shorten it.</param>
+    /// <param name="forgetBatch">The most rounds <c>forget</c> deletes while it holds the write lock.</param>
+    /// <param name="betweenForgetBatches">Runs while <c>forget</c> holds no lock, after each batch but the last.</param>
     internal static int Run(
-        IReadOnlyList<string> args, string databasePath, TextWriter output, TextWriter error, TimeSpan checkpointPatience)
+        IReadOnlyList<string> args, string databasePath, TextWriter output, TextWriter error, TimeSpan checkpointPatience,
+        int forgetBatch = 250, Action? betweenForgetBatches = null)
     {
         ArgumentNullException.ThrowIfNull(args);
         ArgumentNullException.ThrowIfNull(output);
@@ -55,7 +58,8 @@ public static class AdminCli
         Line(error, "database: " + databasePath);
         try
         {
-            return command(new AdminDatabase(RankedDatabase.OpenForAdmin(databasePath), output, error, checkpointPatience));
+            return command(new AdminDatabase(
+                RankedDatabase.OpenForAdmin(databasePath), output, error, checkpointPatience, forgetBatch, betweenForgetBatches));
         }
         catch (RankedDatabaseException e)
         {

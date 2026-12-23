@@ -12,11 +12,14 @@ namespace PrecisionArena.Server;
 
 /// <summary>
 /// What each admin command does to the database; it returns <see cref="AdminCli"/>'s exit codes. The server may be
-/// running, so every write is one immediate transaction and every long read is split into short ones.
+/// running, so every write is an immediate transaction and every long read or delete is split into short ones.
 /// </summary>
 internal sealed class AdminDatabase
 {
     private static readonly TimeSpan CheckpointPause = TimeSpan.FromMilliseconds(500);
+
+    // Microsoft.Data.Sqlite tries a busy lock again every 150 ms, so a waiting save tries at least once in this time.
+    private static readonly TimeSpan BatchPause = TimeSpan.FromMilliseconds(200);
 
     // LEFT JOINs, so that a round without its player or replay is reported and not passed over.
     private const string RoundBySeq = """
@@ -44,13 +47,18 @@ internal sealed class AdminDatabase
     private readonly TextWriter _output;
     private readonly TextWriter _error;
     private readonly TimeSpan _checkpointPatience;
+    private readonly int _forgetBatch;
+    private readonly Action? _betweenForgetBatches;
 
-    public AdminDatabase(RankedDatabase db, TextWriter output, TextWriter error, TimeSpan checkpointPatience)
+    public AdminDatabase(RankedDatabase db, TextWriter output, TextWriter error, TimeSpan checkpointPatience,
+        int forgetBatch, Action? betweenForgetBatches)
     {
         _db = db;
         _output = output;
         _error = error;
         _checkpointPatience = checkpointPatience;
+        _forgetBatch = forgetBatch;
+        _betweenForgetBatches = betweenForgetBatches;
     }
 
     public int Verify(long roundId)
@@ -191,21 +199,10 @@ internal sealed class AdminDatabase
     {
         long steam = unchecked((long)steamId);
         using SqliteConnection c = _db.Connect();
-        using (SqliteTransaction t = c.BeginTransaction(deferred: !yes))
+        long id;
+        using (SqliteTransaction t = c.BeginTransaction(deferred: true)) // so that the counts agree
         {
-            long id = 0;
-            bool found, blocked = false;
-            using (SqliteCommand find = Command(c, "SELECT id, blocked FROM players WHERE steam_id = $steam", ("$steam", steam)))
-            using (SqliteDataReader r = find.ExecuteReader())
-            {
-                found = r.Read();
-                if (found)
-                {
-                    (id, blocked) = (r.GetInt64(0), r.GetInt64(1) != 0);
-                }
-            }
-
-            if (!found)
+            if (Scalar(c, "SELECT id FROM players WHERE steam_id = $steam", ("$steam", steam)) is not long found)
             {
                 t.Rollback(); // no checkpoint can run inside a transaction
                 if (yes)
@@ -217,34 +214,97 @@ internal sealed class AdminDatabase
                 return Unknown("Steam ID");
             }
 
-            long rounds = Count(c, "SELECT COUNT(*) FROM rounds WHERE player_id = $id", id);
-            long replays = Count(c, "SELECT COUNT(*) FROM replays WHERE seq IN (SELECT seq FROM rounds WHERE player_id = $id)", id);
-            long entries = Count(c, "SELECT COUNT(*) FROM boards WHERE player_id = $id", id);
-            string what = $"{Text(rounds)} rounds, {Text(replays)} replays, {Text(entries)} board entries and the player"
-                + (blocked ? " (the block stays, without its reason)" : string.Empty);
+            id = found;
             if (!yes)
             {
-                Say("would delete " + what);
+                long rounds = Count(c, "SELECT COUNT(*) FROM rounds WHERE player_id = $id", id);
+                long replays = Count(c, "SELECT COUNT(*) FROM replays WHERE seq IN (SELECT seq FROM rounds WHERE player_id = $id)", id);
+                long entries = Count(c, "SELECT COUNT(*) FROM boards WHERE player_id = $id", id);
+                bool blocked = Count(c, "SELECT blocked FROM players WHERE id = $id", id) != 0;
+                Say("would delete " + What(rounds, replays, entries) + PlayerToo(blocked));
                 Say("nothing was changed: add --yes to delete");
                 return AdminCli.Usage;
             }
-
-            // In this order for the foreign keys; replays go with their rounds.
-            Execute(c, "DELETE FROM boards WHERE player_id = $id", ("$id", id));
-            Execute(c, "DELETE FROM rounds WHERE player_id = $id", ("$id", id));
-            Execute(c, "DELETE FROM players WHERE id = $id", ("$id", id));
-            if (blocked)
-            {
-                // A new id, so that a save that is late for the old one still fails.
-                Execute(c, "INSERT INTO players(steam_id, blocked) VALUES($steam, 1)", ("$steam", steam));
-            }
-
-            t.Commit();
-            Say("deleted " + what);
         }
 
+        DeleteInBatches(c, steam, id);
         return EmptyTheLog(c);
     }
+
+    /// <summary>
+    /// Deletes a player in short transactions, because a save waits only a few seconds for the write lock and one
+    /// transaction over a long history holds it longer. Every batch clears the board first, because a save between two
+    /// batches can put an entry back; the last one also removes the player.
+    /// </summary>
+    private void DeleteInBatches(SqliteConnection c, long steam, long id)
+    {
+        const string Batch = "SELECT seq FROM rounds WHERE player_id = $id LIMIT $batch";
+        long rounds = 0, replays = 0, entries = 0;
+        bool told = false;
+        try
+        {
+            while (true)
+            {
+                using (SqliteTransaction t = c.BeginTransaction(deferred: false))
+                {
+                    // By the internal id, which is never reused, so that no other row can be hit.
+                    if (Scalar(c, "SELECT blocked FROM players WHERE id = $id", ("$id", id)) is not long blocked)
+                    {
+                        Say($"deleted {What(rounds, replays, entries)}; another command removed the player meanwhile");
+                        return;
+                    }
+
+                    bool last = (long)Scalar(c, $"SELECT COUNT(*) FROM ({Batch} + 1)", ("$id", id), ("$batch", _forgetBatch))!
+                        <= _forgetBatch;
+                    // In this order for the foreign keys; replays go with their rounds.
+                    int newEntries = Execute(c, "DELETE FROM boards WHERE player_id = $id", ("$id", id));
+                    long newReplays = (long)Scalar(
+                        c, $"SELECT COUNT(*) FROM replays WHERE seq IN ({Batch})", ("$id", id), ("$batch", _forgetBatch))!;
+                    int newRounds = Execute(
+                        c, $"DELETE FROM rounds WHERE seq IN ({Batch})", ("$id", id), ("$batch", _forgetBatch));
+                    if (last)
+                    {
+                        Execute(c, "DELETE FROM players WHERE id = $id", ("$id", id));
+                        if (blocked != 0)
+                        {
+                            // A new id, so that a save that is late for the old one still fails.
+                            Execute(c, "INSERT INTO players(steam_id, blocked) VALUES($steam, 1)", ("$steam", steam));
+                        }
+                    }
+
+                    t.Commit();
+                    (rounds, replays, entries) = (rounds + newRounds, replays + newReplays, entries + newEntries);
+                    if (last)
+                    {
+                        Say("deleted " + What(rounds, replays, entries) + PlayerToo(blocked != 0));
+                        return;
+                    }
+                }
+
+                if (!told)
+                {
+                    // Said before it can matter: a killed process prints nothing.
+                    Say("deleting in batches: if this stops early, run the same command again to finish it");
+                    told = true;
+                }
+
+                _betweenForgetBatches?.Invoke();
+                Thread.Sleep(BatchPause); // no lock is held, so a waiting save gets in
+            }
+        }
+        catch (Exception e) when (e is SqliteException or IOException)
+        {
+            AdminCli.Line(_error,
+                $"forget did not finish, {Text(rounds)} rounds deleted so far: run the same command again to finish it");
+            throw;
+        }
+    }
+
+    private static string What(long rounds, long replays, long entries) =>
+        $"{Text(rounds)} rounds, {Text(replays)} replays, {Text(entries)} board entries";
+
+    private static string PlayerToo(bool blocked) =>
+        " and the player" + (blocked ? " (the block stays, without its reason)" : string.Empty);
 
     public int Backup(string path)
     {
@@ -335,7 +395,7 @@ internal sealed class AdminDatabase
         {
             if (waited.Elapsed >= _checkpointPatience)
             {
-                AdminCli.Line(_error, 
+                AdminCli.Line(_error,
                     "deleted data may still be in the log file: run the same command again; stopping the server first makes it certain");
                 return AdminCli.Failed;
             }
