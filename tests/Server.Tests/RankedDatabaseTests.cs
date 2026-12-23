@@ -1,6 +1,7 @@
 using System;
 using System.IO;
 using System.Text;
+using System.Threading.Tasks;
 using Microsoft.Data.Sqlite;
 using PrecisionArena.Ranked.TestSupport;
 using Xunit;
@@ -80,6 +81,34 @@ public class RankedDatabaseTests
         byte[] before = File.ReadAllBytes(path);
         Assert.Throws<RankedDatabaseException>(() => RankedDatabase.OpenForServer(path));
         Assert.Equal(before, File.ReadAllBytes(path));
+    }
+
+    [Fact]
+    public async Task A_foreign_database_written_after_the_first_look_keeps_its_mode()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        using var folder = new TempFolder();
+        string path = folder.File("r.db");
+        File.WriteAllBytes(path, []);
+        UnixFileMode shared = UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.GroupRead | UnixFileMode.OtherRead;
+        File.SetUnixFileMode(path, shared);
+        using var other = new SqliteConnection($"Data Source={path};Pooling=False");
+        other.Open();
+        using SqliteCommand command = other.CreateCommand();
+        command.CommandText = "BEGIN IMMEDIATE";
+        command.ExecuteNonQuery();
+
+        Task open = Task.Run(() => RankedDatabase.OpenForServer(path));
+        await Task.Delay(500); // time for the first look, which sees an empty file; then it waits for the write lock
+        command.CommandText = "CREATE TABLE theirs(x); COMMIT";
+        command.ExecuteNonQuery();
+
+        await Assert.ThrowsAsync<RankedDatabaseException>(() => open);
+        Assert.Equal(shared, File.GetUnixFileMode(path));
     }
 
     [Fact]
