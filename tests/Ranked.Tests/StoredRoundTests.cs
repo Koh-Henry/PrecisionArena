@@ -86,14 +86,33 @@ public class StoredRoundTests
         var row = StoredRoundRow.From(Completed);
         Assert.Equal(["replay: hash does not match"], StoredRoundAudit.Verify(row, new byte[32], p.Gzip).Mismatches);
         Assert.Equal(["replay: missing"], StoredRoundAudit.Verify(row, p.Sha256, null).Mismatches);
-        Assert.StartsWith("replay: unreadable", Assert.Single(StoredRoundAudit.Verify(row, p.Sha256, [1, 2, 3]).Mismatches));
+        Assert.StartsWith("replay: unreadable: InvalidDataException: ", Assert.Single(StoredRoundAudit.Verify(row, p.Sha256, [1, 2, 3]).Mismatches));
     }
 
     [Fact]
     public void A_replay_that_unpacks_past_the_limit_is_refused_early()
     {
-        byte[] bomb = Gzip(new byte[RankedRecordSerializer.MaxBytes + 1]);
-        Assert.Throws<InvalidDataException>(() => StoredReplay.Unpack(bomb));
+        byte[] bomb = Gzip(new byte[2 * RankedRecordSerializer.MaxBytes]);
+        bomb[^8] ^= 0xff; // the checksum at the very end: only a reader that gets there trips over it
+        Assert.Throws<InvalidDataException>(() => new GZipStream(new MemoryStream(bomb), CompressionMode.Decompress).CopyTo(Stream.Null));
+
+        var refused = Assert.Throws<InvalidDataException>(() => StoredReplay.Unpack(bomb));
+        Assert.Contains("past the limit", refused.Message);
+    }
+
+    [Fact]
+    public void A_replay_cut_in_the_middle_fails()
+    {
+        PackedReplay p = StoredReplay.Pack(Completed);
+        StoredRoundReport report = StoredRoundAudit.Verify(StoredRoundRow.From(Completed), p.Sha256, p.Gzip[..(p.Gzip.Length / 2)]);
+        Assert.Equal(StoredRoundVerdict.Failed, report.Verdict);
+    }
+
+    [Fact]
+    public void A_mismatch_with_null_says_null()
+    {
+        StoredRoundReport report = Verify(Completed, r => r with { AbortReason = "menu" });
+        Assert.Equal(["row.abortReason: expected null, got menu"], report.Mismatches);
     }
 
     [Theory]
