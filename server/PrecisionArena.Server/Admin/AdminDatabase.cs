@@ -209,8 +209,13 @@ internal sealed class AdminDatabase
             {
                 t.Rollback(); // no checkpoint can run inside a transaction
                 // An earlier forget may have deleted the player and then failed to empty the log.
-                if (yes && EmptyTheLog(c) == AdminCli.Done)
+                if (yes)
                 {
+                    if (EmptyTheLog(c) != AdminCli.Done)
+                    {
+                        return AdminCli.Failed;
+                    }
+
                     Say("the log file is empty");
                 }
 

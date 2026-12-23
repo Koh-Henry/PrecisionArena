@@ -297,7 +297,7 @@ public class AdminCliTests
     }
 
     [Fact]
-    public void Forgetting_an_unknown_player_says_when_the_log_cannot_be_emptied()
+    public void Forgetting_an_unknown_player_fails_when_the_log_cannot_be_emptied()
     {
         using var store = new Store();
         using SqliteConnection server = RankedDatabase.OpenForServer(store.Path).Connect();
@@ -311,7 +311,7 @@ public class AdminCliTests
 
         int code = AdminCli.Run(["forget", "5", "--yes"], store.Path, output, error, TimeSpan.Zero);
 
-        Assert.Equal(AdminCli.UnknownId, code);
+        Assert.Equal(AdminCli.Failed, code);
         Assert.Contains("run the same command again", error.ToString(), StringComparison.Ordinal);
         Assert.DoesNotContain("the log file is empty", output.ToString(), StringComparison.Ordinal);
     }
