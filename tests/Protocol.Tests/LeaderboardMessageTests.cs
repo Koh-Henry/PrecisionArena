@@ -96,6 +96,7 @@ public class LeaderboardMessageTests
         yield return [Page(Entry(1, 5) with { Score = -1 }), "Entry.Score must be >= 0"];
         yield return [Page(Entry(1, 5) with { Misses = -1 }), "Entry.Misses must be >= 0"];
         yield return [Page(Entry(1, 5) with { AchievedUtcMs = MaxUtcMs + 1 }), "Entry.AchievedUtcMs out of range"];
+        yield return [Page(Entry(1, 5) with { AchievedUtcMs = -1 }), "Entry.AchievedUtcMs out of range"];
         yield return [Page() with { YourEntry = Entry(0, 5) }, "Entry.Rank out of range"];
         yield return [Page() with { Refused = "tired" }, "Refused unknown"];
         yield return [Page(Entry(1, 5)) with { Refused = RankedBoardRefusals.Busy }, "a refusal carries no entries"];
