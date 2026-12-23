@@ -1,6 +1,9 @@
+using System;
+using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
 using PrecisionArena.Ranked.TestSupport;
+using PrecisionArena.Server;
 using Xunit;
 
 namespace PrecisionArena.Ranked.IntegrationTests;
@@ -32,5 +35,11 @@ public class FullRoundTests
         Assert.All(server.Store.Snapshot(), x => Assert.Equal(RankedTransports.Channel, x.Envelope.Transport));
         Assert.Empty(StoredRounds.AuditFailures(server.Store, 2));
         Assert.Equal(reports.Select(r => r.Result.Score).Order(), server.Store.Snapshot().Select(x => x.Replay.Result.Score).Order());
+
+        await server.StopAsync();
+        using var output = new StringWriter();
+        using var error = new StringWriter();
+        Assert.Equal(AdminCli.Done, AdminCli.Run(["verify", "--all"], server.DatabasePath, output, error));
+        Assert.EndsWith("2 ok, 0 failed, 0 from an older board", output.ToString().TrimEnd(), StringComparison.Ordinal);
     }
 }

@@ -65,9 +65,11 @@ public class RankedDatabaseTests
     }
 
     [Theory]
-    [InlineData(true)] // the -wal and -shm files are there, loose as well
-    [InlineData(false)] // only the database is there; SQLite adds the others
-    public void A_filled_database_with_a_loose_mode_is_made_private(bool withWalFiles)
+    [InlineData(true, false)] // the -wal and -shm files are there, loose as well
+    [InlineData(false, false)] // only the database is there; SQLite adds the others
+    [InlineData(true, true)]
+    [InlineData(false, true)]
+    public void A_filled_database_with_a_loose_mode_is_made_private(bool withWalFiles, bool admin)
     {
         if (OperatingSystem.IsWindows())
         {
@@ -96,7 +98,7 @@ public class RankedDatabaseTests
             File.SetUnixFileMode(file, shared);
         }
 
-        var db = RankedDatabase.OpenForServer(path);
+        var db = admin ? RankedDatabase.OpenForAdmin(path) : RankedDatabase.OpenForServer(path);
 
         using SqliteConnection open = db.Connect();
         using SqliteCommand command = open.CreateCommand();

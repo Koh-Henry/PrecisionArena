@@ -14,6 +14,18 @@ IConfiguration configuration = new ConfigurationBuilder()
     .Build();
 RankedServerOptions options = configuration.GetSection("Ranked").Get<RankedServerOptions>() ?? new RankedServerOptions();
 
+// Any argument means "don't serve": a mistyped command must not start a server.
+if (args.Length > 0)
+{
+    if (args[0] == "admin")
+    {
+        return AdminCli.Run(args[1..], options.DatabasePath, Console.Out, Console.Error);
+    }
+
+    Console.Error.WriteLine("usage: PrecisionArena.Server [admin <command>]");
+    return AdminCli.Usage;
+}
+
 if (string.IsNullOrWhiteSpace(options.CertificatePath))
 {
     Console.Error.WriteLine("Ranked:CertificatePath must point to a PFX file");
