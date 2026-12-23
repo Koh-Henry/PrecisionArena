@@ -36,7 +36,10 @@ public sealed class RankedServerOptions
     /// <summary>How long the server waits for the answer to a ping frame before it closes the connection.</summary>
     public int KeepAliveTimeoutMs { get; set; } = 15000;
 
-    /// <summary>The most rounds running at once, across all connections; a start over it is answered with busy.</summary>
+    /// <summary>
+    /// The most rounds running at once, across all connections, a completed one counting until it is saved; a start over
+    /// it is answered with busy.
+    /// </summary>
     public int MaxRounds { get; set; } = 32;
 
     /// <summary>The most messages one connection may send within a second, on either path; more closes it with rateLimited.</summary>
@@ -56,4 +59,19 @@ public sealed class RankedServerOptions
 
     /// <summary>The most datagrams per second one address may send the round channel before they have passed the DTLS cookie exchange; more are dropped unanswered.</summary>
     public int ChannelMaxUnverifiedPerAddressPerSecond { get; set; } = 10;
+
+    /// <summary>The ranked database file, as an absolute path. Required.</summary>
+    public string DatabasePath { get; set; } = "";
+
+    /// <summary>With less than this free on the database's disk, no new round starts.</summary>
+    public int MinFreeDiskMb { get; set; } = 1024;
+
+    /// <summary>How many rounds one player may start at once before <see cref="RoundStartIntervalMs"/> applies.</summary>
+    public int RoundStartBurst { get; set; } = 10;
+
+    /// <summary>After the burst, a player may start one round per this long.</summary>
+    public int RoundStartIntervalMs { get; set; } = 3000;
+
+    /// <summary>How often the server asks the store about blocked and forgotten players and reads the free disk space.</summary>
+    public int StoreWatchIntervalMs { get; set; } = 1000;
 }

@@ -112,7 +112,7 @@ public class RoundWiringTests
             },
             decided);
         Assert.Empty(server.Store.Snapshot());
-        Assert.Empty(StoredRounds.AuditFailures(server.Store));
+        Assert.Empty(StoredRounds.AuditFailures(server.Store, 0));
     }
 
     [Fact]
@@ -239,11 +239,11 @@ public class RoundWiringTests
     [Fact]
     public async Task Stopping_the_server_aborts_rounds_with_serverShutdown()
     {
-        var server = await TestServer.StartAsync();
+        await using var server = await TestServer.StartAsync();
         await using var client = await SignedInAsync(server);
         var round = await PlayedRound.StartAsync(client);
 
-        Task stopping = server.DisposeAsync().AsTask();
+        Task stopping = server.StopAsync();
         var ended = await round.NextAsync<RoundEndedMessage>();
         var error = await client.ReceiveAsync<ServerErrorMessage>(Timeout);
         var status = await client.WaitForCloseAsync(Timeout);

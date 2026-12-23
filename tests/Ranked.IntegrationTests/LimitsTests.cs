@@ -185,7 +185,7 @@ public class LimitsTests
     [Fact]
     public async Task A_blocked_player_is_refused_with_blocked_and_its_session_ended()
     {
-        await using var server = await TestServer.StartAsync(blockList: new FixedBlockList(Player));
+        await using var server = await TestServer.StartAsync(blocked: [Player]);
         await using var client = await RawRankedClient.ConnectAsync(server.Port);
         await client.SendAsync(Hello(Player, FakeIdentityVerifier.TicketFor(Player)));
 
@@ -420,9 +420,4 @@ public class LimitsTests
         SteamId = steamId,
         Ticket = Convert.ToHexStringLower(ticket),
     };
-
-    private sealed class FixedBlockList(params ulong[] blocked) : IBlockList
-    {
-        public bool IsBlocked(ulong steamId) => blocked.Contains(steamId);
-    }
 }

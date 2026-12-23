@@ -30,7 +30,7 @@ public class FullRoundTests
 
         Assert.Equal(2, server.Store.Snapshot().Count);
         Assert.All(server.Store.Snapshot(), x => Assert.Equal(RankedTransports.Channel, x.Envelope.Transport));
-        Assert.Empty(StoredRounds.AuditFailures(server.Store));
+        Assert.Empty(StoredRounds.AuditFailures(server.Store, 2));
         Assert.Equal(reports.Select(r => r.Result.Score).Order(), server.Store.Snapshot().Select(x => x.Replay.Result.Score).Order());
     }
 }

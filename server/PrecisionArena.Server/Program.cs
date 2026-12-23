@@ -2,6 +2,7 @@ using System;
 using System.Security.Cryptography.X509Certificates;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using PrecisionArena.Server;
 
@@ -16,6 +17,18 @@ RankedServerOptions options = configuration.GetSection("Ranked").Get<RankedServe
 if (string.IsNullOrWhiteSpace(options.CertificatePath))
 {
     Console.Error.WriteLine("Ranked:CertificatePath must point to a PFX file");
+    return 1;
+}
+
+// Before the certificate and Steam: a database the server can't use stops it before it is seen anywhere.
+RankedDatabase database;
+try
+{
+    database = RankedDatabase.OpenForServer(options.DatabasePath);
+}
+catch (RankedDatabaseException e)
+{
+    Console.Error.WriteLine(e.Message);
     return 1;
 }
 
@@ -36,8 +49,19 @@ var verifier = new SteamIdentityVerifier(steam!, SteamIdentityVerifier.SpacewarA
 verifier.Start();
 try
 {
-    WebApplication app = RankedServerHost.Build(options, certificate, verifier, new InMemoryRoundStore());
+    var store = new SqliteRoundStore(database);
+    WebApplication app = RankedServerHost.Build(options, certificate, verifier, store);
+
+    // Taken now: RunAsync disposes the services.
+    RoundWriter writer = app.Services.GetRequiredService<RoundWriter>();
     await app.RunAsync();
+
+    // Otherwise a save is stuck on the disk and still uses the store: it is left, and SQLite rolls that transaction back
+    // at the next start.
+    if (writer.HasFinished)
+    {
+        store.Dispose();
+    }
 }
 finally
 {

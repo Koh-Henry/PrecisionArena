@@ -15,11 +15,16 @@ namespace PrecisionArena.Ranked.TestSupport;
 public sealed class TestServer : IAsyncDisposable
 {
     private readonly WebApplication _app;
+    private readonly RoundWriter _writer;
+    private readonly TempFolder? _folder;
     private Task? _stopping;
 
     private TestServer(
-        WebApplication app, int port, ChannelListener? channelListener, X509Certificate2 certificate, FakeIdentityVerifier verifier, InMemoryRoundStore store)
+        WebApplication app, int port, ChannelListener? channelListener, X509Certificate2 certificate, FakeIdentityVerifier verifier, TestStore store, TempFolder? folder)
     {
+        _writer = app.Services.GetRequiredService<RoundWriter>();
+        _folder = folder;
+        store.Writer = _writer;
         Stats = app.Services.GetRequiredService<ServerStats>();
         _app = app;
         Port = port;
@@ -46,7 +51,10 @@ public sealed class TestServer : IAsyncDisposable
 
     public FakeIdentityVerifier Verifier { get; }
 
-    public InMemoryRoundStore Store { get; }
+    public TestStore Store { get; }
+
+    /// <summary>The registry's <see cref="ConnectionRegistry{TConnection}.DrainStarted"/>. Callbacks registered on it run last-in, first-out.</summary>
+    public CancellationToken DrainStarted => _app.Services.GetRequiredService<ConnectionRegistry<PlayerConnection>>().DrainStarted;
 
     /// <summary>The counts behind the stats log; taking a snapshot resets them, so a test that does needs a long StatsIntervalMs.</summary>
     public ServerStats Stats { get; }
@@ -55,21 +63,49 @@ public sealed class TestServer : IAsyncDisposable
     /// Every client connects from 127.0.0.1, so at most four at once unless <paramref name="configure"/> raises the cap.
     /// Stopping aborts the rounds still running at once unless it sets a <see cref="RankedServerOptions.ShutdownDrainMs"/>.
     /// With <paramref name="logs"/> the host logs every category at Trace to it, whatever its configuration says.
+    /// The database is a file in a folder of its own, deleted on dispose, unless <paramref name="configure"/> names one.
+    /// The players in <paramref name="blocked"/> are blocked from the start. The disk never runs low unless
+    /// <paramref name="freeBytes"/> says so, so tests don't depend on the host's.
     /// </summary>
     public static async Task<TestServer> StartAsync(
-        FakeIdentityVerifier? verifier = null, Action<RankedServerOptions>? configure = null, IBlockList? blockList = null, ILoggerProvider? logs = null)
+        FakeIdentityVerifier? verifier = null, Action<RankedServerOptions>? configure = null, ulong[]? blocked = null, ILoggerProvider? logs = null, Func<long>? freeBytes = null)
     {
         var options = new RankedServerOptions { ListenAddress = "127.0.0.1", Port = 0, ShutdownDrainMs = 0 };
         configure?.Invoke(options);
         verifier ??= new FakeIdentityVerifier();
-        var store = new InMemoryRoundStore();
+        TempFolder? folder = null;
+        if (options.DatabasePath.Length == 0)
+        {
+            folder = new TempFolder();
+            options.DatabasePath = folder.File("ranked.db");
+        }
+
+        var store = new TestStore(options.DatabasePath);
+        foreach (ulong steamId in blocked ?? [])
+        {
+            store.Block(steamId);
+        }
+
         var certificate = TestCertificates.CreateServer();
-        var app = RankedServerHost.Build(options, certificate, verifier, store, blockList, logs is null ? null : logging => TraceTo(logging, logs));
+        WebApplication app;
+        try
+        {
+            app = RankedServerHost.Build(options, certificate, verifier, store, logs is null ? null : logging => TraceTo(logging, logs), freeBytes ?? (() => long.MaxValue));
+        }
+        catch
+        {
+            // A test of options the host refuses: nothing else would clean up.
+            certificate.Dispose();
+            store.Dispose();
+            folder?.Dispose();
+            throw;
+        }
+
         await app.StartAsync();
 
         // Port 0 binds a free port; the bound address is known only once the host has started.
         int port = new Uri(app.Urls.Single()).Port;
-        return new TestServer(app, port, app.Services.GetService<ChannelListener>(), certificate, verifier, store);
+        return new TestServer(app, port, app.Services.GetService<ChannelListener>(), certificate, verifier, store, folder);
     }
 
     private static void TraceTo(ILoggingBuilder logging, ILoggerProvider logs)
@@ -98,8 +134,17 @@ public sealed class TestServer : IAsyncDisposable
 
     public async ValueTask DisposeAsync()
     {
+        // A test that failed while holding saves must not leave the writer stuck.
+        Store.SavesMayRun.Set();
         await StopAsync();
         await _app.DisposeAsync();
         Certificate.Dispose();
+
+        // Otherwise a save is still using the store.
+        if (_writer.HasFinished)
+        {
+            Store.Dispose();
+            _folder?.Dispose();
+        }
     }
 }

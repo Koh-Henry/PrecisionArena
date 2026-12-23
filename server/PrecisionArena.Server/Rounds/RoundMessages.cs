@@ -62,7 +62,10 @@ public static class RoundMessages
         _ => throw new ArgumentOutOfRangeException(nameof(status), status, "Unknown shot status."),
     };
 
-    /// <summary>The abort reason is the round's exact ranked name; the board fills in NewBest and Rank (plan 3).</summary>
+    /// <summary>
+    /// The abort reason is the round's exact ranked name. NewBest and Rank stay empty here: a completed round's are filled
+    /// in once it is stored (see <c>PlayerConnection</c>), and an aborted round has none.
+    /// </summary>
     private static RoundEndedMessage Ended(long roundId, RoundEndedEvent e)
     {
         RoundResult r = e.Result;

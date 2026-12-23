@@ -13,7 +13,7 @@ namespace PrecisionArena.Server;
 /// The players, rounds and board in SQLite (spec "The database"). Writes share one connection, which also keeps the WAL
 /// from being folded away between reads. Each read opens its own, so no read waits for a save.
 /// </summary>
-public sealed class SqliteRoundStore : IDisposable
+public sealed class SqliteRoundStore : IRoundStore, IDisposable
 {
     private const string InsertRoundSql = """
         INSERT INTO rounds(round_id, player_id, board_id, status, abort_reason, score, hits, misses, expired, rejected,
