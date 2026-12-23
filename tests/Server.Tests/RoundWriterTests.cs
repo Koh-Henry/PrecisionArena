@@ -239,6 +239,11 @@ public class RoundWriterTests
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => waiter.WaitAsync(Patience));
         Assert.Empty(_log.Errors);
         Assert.False(writer.HasFinished);
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => writer.WhenIdleAsync().WaitAsync(Patience));
+
+        held.Release();
+        Assert.True(SpinWait.SpinUntil(() => writer.HasFinished, Patience));
+        await writer.WhenIdleAsync().WaitAsync(Patience); // the thread got through, and nothing was dropped
     }
 
     [Fact]

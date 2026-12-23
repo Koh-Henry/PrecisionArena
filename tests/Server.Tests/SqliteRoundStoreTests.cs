@@ -4,6 +4,7 @@ using System.Linq;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
+using System.Threading.Tasks;
 using Microsoft.Data.Sqlite;
 using PrecisionArena.Protocol;
 using PrecisionArena.Ranked;
@@ -106,7 +107,6 @@ public sealed class SqliteRoundStoreTests : IDisposable
             Assert.Null(_store.Top(Board, _store.SignIn(id).PlayerId, 0, 25).YourEntry);
         }
 
-
         ulong[] friends = [expected[40].Player, expected[2].Player, 3, 9999];
         BoardPage page = _store.Friends(Board, viewer, friends);
         Assert.Equal([expected[2], expected[40]], page.Entries.Select(Key));
@@ -162,6 +162,39 @@ public sealed class SqliteRoundStoreTests : IDisposable
         Assert.Equal((0L, 0L, 0L), (Count("rounds"), Count("replays"), Count("boards")));
         Run("DROP TRIGGER fail");
         Assert.True(_store.Save(id, StoreRecords.Completed(1, 100, 0)).NewBest);
+    }
+
+    [Fact]
+    public async Task A_save_waits_for_another_writer_and_then_succeeds()
+    {
+        long id = _store.SignIn(1).PlayerId;
+        using SqliteConnection other = _db.Connect();
+        Task<SavedRound> save;
+        using (SqliteTransaction held = other.BeginTransaction(deferred: false))
+        {
+            save = Task.Run(() => _store.Save(id, StoreRecords.Completed(1, 100, 0)));
+            await Task.Delay(500);
+            Assert.False(save.IsCompleted);
+            held.Commit();
+        }
+
+        Assert.Equal(new SavedRound(true, 1), await save.WaitAsync(TimeSpan.FromSeconds(10)));
+    }
+
+    [Fact]
+    public void A_save_that_gives_up_on_a_held_lock_leaves_nothing_and_the_next_one_works()
+    {
+        long id = _store.SignIn(1).PlayerId;
+        var record = StoreRecords.Completed(1, 100, 0);
+        using (SqliteConnection other = _db.Connect())
+        using (SqliteTransaction held = other.BeginTransaction(deferred: false))
+        {
+            var refused = Assert.Throws<SqliteException>(() => _store.Save(id, record)); // waits out the server's 5 s
+            Assert.Equal(5, refused.SqliteErrorCode); // SQLITE_BUSY
+        }
+
+        Assert.Equal((0L, 0L, 0L), (Count("rounds"), Count("replays"), Count("boards")));
+        Assert.True(_store.Save(id, record).NewBest);
     }
 
     [Fact]

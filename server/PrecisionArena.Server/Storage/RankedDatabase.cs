@@ -101,14 +101,10 @@ public sealed class RankedDatabase
         db.Guarded(() =>
         {
             using SqliteConnection c = db.Connect();
-            Identity first = ReadIdentity(c);
+            Identity first = LookAtIdentity(c);
             if (!first.IsEmpty)
             {
                 RequireOurs(path, first);
-            }
-            else if (!OperatingSystem.IsWindows())
-            {
-                MakePrivate(path); // before anything is written: SQLite copies this mode to the files it adds
             }
 
             using (SqliteTransaction t = c.BeginTransaction(deferred: false))
@@ -117,6 +113,17 @@ public sealed class RankedDatabase
                 Identity locked = ReadIdentity(c);
                 if (locked.IsEmpty)
                 {
+                    if (!OperatingSystem.IsWindows())
+                    {
+                        // Before the schema is written: SQLite copies this mode to the files it adds. Taking the lock
+                        // on an empty file has already added the journal, so that one is changed too.
+                        MakePrivate(path);
+                        if (File.Exists(path + "-journal"))
+                        {
+                            MakePrivate(path + "-journal");
+                        }
+                    }
+
                     Execute(c, SchemaV1 + $"PRAGMA application_id={ApplicationId};PRAGMA user_version={SchemaVersion};");
                 }
                 else
@@ -128,7 +135,11 @@ public sealed class RankedDatabase
             }
 
             // Only now: this writes to the file and persists, so a foreign one is turned away first.
-            Execute(c, "PRAGMA journal_mode=WAL");
+            // SQLite can refuse this by answering with the old mode instead of failing.
+            if (Text(c, "PRAGMA journal_mode=WAL") != "wal")
+            {
+                throw new RankedDatabaseException($"{path} could not be put into WAL mode");
+            }
         });
         return db;
     }
@@ -146,7 +157,7 @@ public sealed class RankedDatabase
         db.Guarded(() =>
         {
             using SqliteConnection c = db.Connect();
-            RequireOurs(path, ReadIdentity(c));
+            RequireOurs(path, LookAtIdentity(c));
         });
         return db;
     }
@@ -193,6 +204,13 @@ public sealed class RankedDatabase
         }
     }
 
+    /// <summary>In one read transaction: another process may be writing the schema between two statements.</summary>
+    private static Identity LookAtIdentity(SqliteConnection c)
+    {
+        using SqliteTransaction t = c.BeginTransaction(deferred: true);
+        return ReadIdentity(c);
+    }
+
     private static Identity ReadIdentity(SqliteConnection c) => new(
         Scalar(c, "PRAGMA application_id"), Scalar(c, "PRAGMA user_version"), Scalar(c, "SELECT COUNT(*) FROM sqlite_schema"));
 
@@ -217,7 +235,7 @@ public sealed class RankedDatabase
         }
     }
 
-    // The SQL given to these two is constant: CommandText never carries a value from outside.
+    // The SQL given to these three is constant: CommandText never carries a value from outside.
     private static void Execute(SqliteConnection c, string sql)
     {
         using SqliteCommand command = c.CreateCommand();
@@ -230,6 +248,13 @@ public sealed class RankedDatabase
         using SqliteCommand command = c.CreateCommand();
         command.CommandText = sql;
         return (long)command.ExecuteScalar()!;
+    }
+
+    private static string Text(SqliteConnection c, string sql)
+    {
+        using SqliteCommand command = c.CreateCommand();
+        command.CommandText = sql;
+        return (string)command.ExecuteScalar()!;
     }
 
     private void Guarded(Action open)
