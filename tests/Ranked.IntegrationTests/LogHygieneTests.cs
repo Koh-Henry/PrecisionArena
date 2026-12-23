@@ -30,6 +30,8 @@ public class LogHygieneTests
         {
             await wss.SignInAsync(Player);
             await PlayWssRoundAsync(wss);
+            await wss.SendAsync(new LeaderboardMessage { RequestId = 1, Kind = RankedLeaderboardKinds.Top, Offset = 0, FriendIds = [] });
+            Assert.Null((await wss.ReceiveAsync<LeaderboardPageMessage>(Timeout)).Refused);
         }
 
         await using (var wss = await RawRankedClient.ConnectAsync(server.Port))

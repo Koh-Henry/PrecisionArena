@@ -41,6 +41,9 @@ public sealed class TestStore : IRoundStore, IDisposable
     /// <summary>Released once as each save starts, held or not: it says that a round has ended and is waiting to be stored.</summary>
     public SemaphoreSlim SaveStarted { get; } = new(0);
 
+    /// <summary>Set unless a test resets it, which holds every board read.</summary>
+    public ManualResetEventSlim ReadsMayRun { get; } = new(initialState: true);
+
     public volatile bool FailSaves;
 
     public volatile bool FailReads;
@@ -57,9 +60,9 @@ public sealed class TestStore : IRoundStore, IDisposable
         return FailSaves ? throw new IOException("the test fails saves") : _store.Save(playerId, record);
     }
 
-    public BoardPage Top(string boardId, long playerId, int offset, int count) => Read(() => _store.Top(boardId, playerId, offset, count));
+    public BoardPage Top(string boardId, long playerId, int offset, int count) => ReadBoard(() => _store.Top(boardId, playerId, offset, count));
 
-    public BoardPage Friends(string boardId, long playerId, IReadOnlyList<ulong> steamIds) => Read(() => _store.Friends(boardId, playerId, steamIds));
+    public BoardPage Friends(string boardId, long playerId, IReadOnlyList<ulong> steamIds) => ReadBoard(() => _store.Friends(boardId, playerId, steamIds));
 
     public IReadOnlyDictionary<long, bool> BlockedById(IReadOnlyCollection<long> playerIds) => _store.BlockedById(playerIds);
 
@@ -116,6 +119,13 @@ public sealed class TestStore : IRoundStore, IDisposable
         _store.Dispose();
         SavesMayRun.Dispose();
         SaveStarted.Dispose();
+        ReadsMayRun.Dispose();
+    }
+
+    private BoardPage ReadBoard(Func<BoardPage> read)
+    {
+        ReadsMayRun.Wait();
+        return Read(read);
     }
 
     private T Read<T>(Func<T> read) => FailReads ? throw new IOException("the test fails reads") : read();

@@ -40,6 +40,8 @@ internal sealed class PlayerConnection : ITickable, IFrameSink, IWatchedPlayer
     /// <summary>How long after a round's end a draining connection waits for the game to acknowledge the result on the channel.</summary>
     private const long ResultGraceUs = 2_000_000;
 
+    private const int MaxBoardRequestsPerSecond = 15;
+
     private static readonly TimingRules Timing = TimingRules.V1;
     private static readonly string ServerVersion =
         typeof(PlayerConnection).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion ?? "unknown";
@@ -93,6 +95,11 @@ internal sealed class PlayerConnection : ITickable, IFrameSink, IWatchedPlayer
     private readonly MessageRateLimiter _rate;
     private WebSocketCloseStatus _closeStatus;
     private string _closeReason = "";
+
+    // Guarded by _gate. One board read at a time, and RunAsync waits for the last.
+    private readonly MessageRateLimiter _boardRate = new(MaxBoardRequestsPerSecond, MaxBoardRequestsPerSecond);
+    private Task? _boardRead;
+    private bool _readingBoard;
 
     // Guarded by _gate. The channel is attached once its bind is accepted, and switched to once the game acknowledges
     // bound; until then the connection runs on WSS and can let the channel go.
@@ -197,6 +204,13 @@ internal sealed class PlayerConnection : ITickable, IFrameSink, IWatchedPlayer
             }
 
             await (verification ?? Task.CompletedTask);
+            Task? boardRead;
+            lock (_gate)
+            {
+                boardRead = _boardRead;
+            }
+
+            await (boardRead ?? Task.CompletedTask);
         }
         finally
         {
@@ -586,6 +600,12 @@ internal sealed class PlayerConnection : ITickable, IFrameSink, IWatchedPlayer
             case BindMessage:
                 RefuseOnChannelLocked("the channel is already bound");
                 break;
+            case LeaderboardMessage when via == MessagePath.Channel:
+                FailLocked(RankedErrorCodes.ProtocolViolation, "leaderboard is only valid on WSS");
+                break;
+            case LeaderboardMessage request:
+                OnLeaderboardLocked(request, arrivalUs);
+                break;
             case StartRoundMessage or ShotMessage or StopRoundMessage when via != PathInUse:
                 FailLocked(RankedErrorCodes.ProtocolViolation, _switched ? "round messages travel on the channel" : "round messages travel over WSS");
                 break;
@@ -606,6 +626,28 @@ internal sealed class PlayerConnection : ITickable, IFrameSink, IWatchedPlayer
         if (RoundOrResultPendingLocked)
         {
             PostLocked(new ServerErrorMessage { Code = RankedErrorCodes.Busy, Message = "a round is already running" });
+            return;
+        }
+
+        switch (_access)
+        {
+            case PlayerAccess.Blocked:
+                FailLocked(RankedErrorCodes.Blocked, "this player is blocked");
+                return;
+            case PlayerAccess.Forgotten:
+                FailLocked(RankedErrorCodes.AuthFailed, "sign in again");
+                return;
+        }
+
+        if (_watch.IsDiskLow)
+        {
+            PostLocked(new ServerErrorMessage { Code = RankedErrorCodes.Busy, Message = "the server can't store rounds right now" });
+            return;
+        }
+
+        if (!_startLimiter.TryStart(_steamId!.Value, arrivalUs))
+        {
+            PostLocked(new ServerErrorMessage { Code = RankedErrorCodes.Busy, Message = "too many round starts: wait a few seconds" });
             return;
         }
 
@@ -696,6 +738,56 @@ internal sealed class PlayerConnection : ITickable, IFrameSink, IWatchedPlayer
         _stats.Rtt(sample.RttUs);
         _lastPongUs = arrivalUs;
     }
+
+    /// <summary>Refusals go in the page, never as an error: the game's round session ends its round on any error.</summary>
+    private void OnLeaderboardLocked(LeaderboardMessage request, long arrivalUs)
+    {
+        if (!_boardRate.TryCount(arrivalUs, isShot: false))
+        {
+            PostLocked(Refusal(request, RankedBoardRefusals.RateLimited));
+            return;
+        }
+
+        if (RoundOrResultPendingLocked || _resultSequence is not null || _readingBoard)
+        {
+            PostLocked(Refusal(request, RankedBoardRefusals.Busy));
+            return;
+        }
+
+        _readingBoard = true;
+        long playerId = _playerId!.Value;
+        _boardRead = Task.Run(() => ReadBoard(request, playerId)); // never under the lock: it waits for the disk
+    }
+
+    private void ReadBoard(LeaderboardMessage request, long playerId)
+    {
+        LeaderboardPageMessage answer;
+        try
+        {
+            BoardPage page = request.Kind == RankedLeaderboardKinds.Top
+                ? _store.Top(RankedBoard.CurrentId, playerId, request.Offset, RankedProtocol.LeaderboardPageSize)
+                : _store.Friends(RankedBoard.CurrentId, playerId, request.FriendIds);
+            answer = new LeaderboardPageMessage { RequestId = request.RequestId, Entries = page.Entries, YourEntry = page.YourEntry, Refused = null };
+        }
+        catch (Exception e)
+        {
+            _logger.LogError(e, "Reading the board for player {SteamId} failed", _steamId);
+            answer = Refusal(request, RankedBoardRefusals.Unavailable);
+        }
+
+        lock (_gate)
+        {
+            _readingBoard = false;
+            if (_state == ConnectionState.Ready)
+            {
+                PostLocked(answer);
+                CloseIfOverflowedLocked();
+            }
+        }
+    }
+
+    private static LeaderboardPageMessage Refusal(LeaderboardMessage request, string reason) =>
+        new() { RequestId = request.RequestId, Entries = [], YourEntry = null, Refused = reason };
 
     /// <summary>
     /// Takes what one <see cref="RankedRound"/> call returned, once it has returned: a round that has just ended is
