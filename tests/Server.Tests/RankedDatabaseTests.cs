@@ -50,8 +50,64 @@ public class RankedDatabaseTests
         using var folder = new TempFolder();
         string path = folder.File("r.db");
         Scalar(RankedDatabase.OpenForServer(path), change);
+        UnixFileMode shared = UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.GroupRead | UnixFileMode.OtherRead;
+        if (!OperatingSystem.IsWindows())
+        {
+            File.SetUnixFileMode(path, shared);
+        }
+
         Assert.Throws<RankedDatabaseException>(() => RankedDatabase.OpenForServer(path));
         Assert.Throws<RankedDatabaseException>(() => RankedDatabase.OpenForAdmin(path));
+        if (!OperatingSystem.IsWindows())
+        {
+            Assert.Equal(shared, File.GetUnixFileMode(path));
+        }
+    }
+
+    [Theory]
+    [InlineData(true)] // the -wal and -shm files are there, loose as well
+    [InlineData(false)] // only the database is there; SQLite adds the others
+    public void A_filled_database_with_a_loose_mode_is_made_private(bool withWalFiles)
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        using var folder = new TempFolder();
+        string path = folder.File("r.db");
+        var first = RankedDatabase.OpenForServer(path);
+        Scalar(first, "INSERT INTO players(steam_id) VALUES(5)");
+        string[] files = [path, path + "-wal", path + "-shm"];
+        UnixFileMode owner = UnixFileMode.UserRead | UnixFileMode.UserWrite;
+        UnixFileMode shared = owner | UnixFileMode.GroupRead | UnixFileMode.OtherRead;
+
+        // An open connection keeps the -wal and -shm files; without one, the last close deletes them.
+        using SqliteConnection? holder = withWalFiles ? first.Connect() : null;
+        if (holder is not null)
+        {
+            using SqliteCommand write = holder.CreateCommand();
+            write.CommandText = "INSERT INTO players(steam_id) VALUES(6)";
+            write.ExecuteNonQuery();
+        }
+
+        foreach (string file in withWalFiles ? files : [path])
+        {
+            File.SetUnixFileMode(file, shared);
+        }
+
+        var db = RankedDatabase.OpenForServer(path);
+
+        using SqliteConnection open = db.Connect();
+        using SqliteCommand command = open.CreateCommand();
+        command.CommandText = "INSERT INTO players(steam_id) VALUES(7)";
+        command.ExecuteNonQuery();
+        foreach (string file in files)
+        {
+            Assert.Equal(owner, File.GetUnixFileMode(file));
+        }
+
+        Assert.Equal(withWalFiles ? 3L : 2L, Scalar(db, "SELECT COUNT(*) FROM players"));
     }
 
     [Fact]

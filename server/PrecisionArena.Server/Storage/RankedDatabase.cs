@@ -111,24 +111,29 @@ public sealed class RankedDatabase
             {
                 // Another process may have written the file since the first look.
                 Identity locked = ReadIdentity(c);
-                if (locked.IsEmpty)
-                {
-                    if (!OperatingSystem.IsWindows())
-                    {
-                        // Before the schema is written: SQLite copies this mode to the files it adds. Taking the lock
-                        // on an empty file has already added the journal, so that one is changed too.
-                        MakePrivate(path);
-                        if (File.Exists(path + "-journal"))
-                        {
-                            MakePrivate(path + "-journal");
-                        }
-                    }
-
-                    Execute(c, SchemaV1 + $"PRAGMA application_id={ApplicationId};PRAGMA user_version={SchemaVersion};");
-                }
-                else
+                if (!locked.IsEmpty)
                 {
                     RequireOurs(path, locked);
+                }
+
+                if (!OperatingSystem.IsWindows())
+                {
+                    // Only now that the file is ours or empty, and before anything is written: SQLite copies this mode
+                    // to the files it adds. A restored backup can be loose, and connecting may already have copied that
+                    // to -wal and -shm. Taking the lock on an empty file has already added the journal.
+                    MakePrivate(path);
+                    foreach (string suffix in (string[])["-journal", "-wal", "-shm"])
+                    {
+                        if (File.Exists(path + suffix))
+                        {
+                            MakePrivate(path + suffix);
+                        }
+                    }
+                }
+
+                if (locked.IsEmpty)
+                {
+                    Execute(c, SchemaV1 + $"PRAGMA application_id={ApplicationId};PRAGMA user_version={SchemaVersion};");
                 }
 
                 t.Commit();
