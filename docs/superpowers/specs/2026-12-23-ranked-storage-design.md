@@ -51,7 +51,7 @@ While a completed round's save is pending, the connection holds the unsent `roun
 | the connection closes, or the player is replaced | the save still finishes; nobody is told; the round place is released when it finishes |
 | the drain's time runs out | the game gets `serverShutdown` and no result; the record is still written |
 
-The writer stops after Kestrel and the scheduler, and gets up to 10 s to empty its queue. That comes out of the existing 15 s shutdown margin. Whatever it abandons is logged by round id.
+The writer stops after Kestrel and the scheduler, and gets up to 10 s to empty its queue. That comes on top of the drain and Kestrel's 15 s margin, so whatever supervises the server must wait at least the drain plus 25 s before it kills it (plan 4's systemd unit). Whatever it abandons is logged by round id.
 
 **When the round place is released.** Exactly once, at the first of these that applies:
 - The save finishes and the server isn't draining, or the connection is on WSS: released as the result, or the error, is posted.
@@ -215,9 +215,9 @@ Admin never creates or migrates a database. It prints the database path to stder
 | `backup <path>` | see below | 1: the file exists |
 | `stats` | rounds by status, players, blocked, invalidated, file sizes, free disk; no Steam IDs | – |
 
-**`forget`** deletes the player's board entries, rounds, replays and row in one transaction. If the player is blocked, a new row is inserted with a new id, holding only the Steam ID and the flag (owner decision); the block reason goes too. It then runs `wal_checkpoint(TRUNCATE)`. If that reports busy it retries for 30 s, then says the deleted bytes may still be in the log file and exits 1.
+**`forget`** deletes the player's rounds and replays in short batches, each its own transaction that also clears their board entries, and the player's row in the last one. A single transaction would hold the write lock too long: 100,000 rounds took 6.9 s, and a save gives up after 5 s, so another player would lose a result. If it is interrupted, the player stays with fewer rounds, and running it again finishes the job. If the player is blocked, a new row is inserted with a new id, holding only the Steam ID and the flag (owner decision); the block reason goes too. It then runs `wal_checkpoint(TRUNCATE)`. If that reports busy it retries for 30 s, then says the deleted bytes may still be in the log file and exits 1; running the same command again retries this.
 
-**`backup`** creates `<path>.partial` (0600 on Linux, never overwriting), uses `SqliteConnection.BackupDatabase`, runs `quick_check`, and renames it without overwriting. On a 460 MB database it took 4–9 s and delayed saves by up to 2 s, which delays results but not rounds.
+**`backup`** creates `<path>.partial` (0600 on Linux, never overwriting), uses `SqliteConnection.BackupDatabase`, runs `quick_check`, and renames it without overwriting. On a 460 MB database it took 4–9 s and delayed saves by up to 2 s; on 843 MB the longest delay was 2.7 s. That delays results but not rounds, and stays under the 5 s after which a save gives up. The delay is disk I/O, so back up at a quiet time.
 
 **`verify`** checks, per round:
 - `RankedAudit.Verify`
