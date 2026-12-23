@@ -623,7 +623,7 @@ internal sealed class PlayerConnection : ITickable, IFrameSink, IWatchedPlayer
 
     private void OnStartRoundLocked(long arrivalUs)
     {
-        if (RoundOrResultPendingLocked)
+        if (RoundOrResultPendingLocked || _resultSequence is not null)
         {
             PostLocked(new ServerErrorMessage { Code = RankedErrorCodes.Busy, Message = "a round is already running" });
             return;
@@ -748,7 +748,8 @@ internal sealed class PlayerConnection : ITickable, IFrameSink, IWatchedPlayer
             return;
         }
 
-        if (RoundOrResultPendingLocked || _resultSequence is not null || _readingBoard)
+        // The place is asked for last: one taken is given back only by the read.
+        if (RoundOrResultPendingLocked || _resultSequence is not null || _readingBoard || !_registry.BoardReads.Wait(0))
         {
             PostLocked(Refusal(request, RankedBoardRefusals.Busy));
             return;
@@ -773,6 +774,11 @@ internal sealed class PlayerConnection : ITickable, IFrameSink, IWatchedPlayer
         {
             _logger.LogError(e, "Reading the board for player {SteamId} failed", _steamId);
             answer = Refusal(request, RankedBoardRefusals.Unavailable);
+        }
+        finally
+        {
+            // Before the answer goes out, so that the next request finds the place free.
+            _registry.BoardReads.Release();
         }
 
         lock (_gate)
@@ -802,6 +808,12 @@ internal sealed class PlayerConnection : ITickable, IFrameSink, IWatchedPlayer
     {
         bool completed = round.Phase is RankedPhase.Completed;
         bool aborted = round.Phase is RankedPhase.Aborted;
+
+        // Asked of the registry too, as in OnSavedLocked: the drain may have started and not reached this connection yet.
+        if (aborted)
+        {
+            _draining |= _registry.IsDraining;
+        }
 
         // Not when it was a close that aborted the round: the connection has left Ready then, and waits for nothing.
         bool awaitsResult = aborted && _draining && _switched && _state == ConnectionState.Ready;

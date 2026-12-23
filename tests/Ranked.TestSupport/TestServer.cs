@@ -134,8 +134,9 @@ public sealed class TestServer : IAsyncDisposable
 
     public async ValueTask DisposeAsync()
     {
-        // A test that failed while holding saves must not leave the writer stuck.
+        // A test that failed while holding saves or reads must not leave the writer or a connection stuck.
         Store.SavesMayRun.Set();
+        Store.ReadsMayRun.Set();
         await StopAsync();
         await _app.DisposeAsync();
         Certificate.Dispose();

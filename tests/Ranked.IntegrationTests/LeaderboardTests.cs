@@ -15,6 +15,7 @@ public class LeaderboardTests
     private const ulong Player = 76561198000000001;
     private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(5);
     private static readonly TimeSpan OneSecond = TimeSpan.FromSeconds(1);
+    private static readonly TimeSpan CloseSettle = TimeSpan.FromMilliseconds(500);
 
     [Fact]
     public async Task Top_pages_return_entries_in_board_order()
@@ -156,6 +157,111 @@ public class LeaderboardTests
         var first = await client.ReceiveAsync<LeaderboardPageMessage>(Timeout);
         Assert.Equal((1, (string?)null), (first.RequestId, first.Refused));
         Assert.Equal(Player, Assert.Single(first.Entries).SteamId);
+    }
+
+    [Fact]
+    public async Task A_request_beyond_the_server_wide_read_places_is_refused()
+    {
+        await using var server = await TestServer.StartAsync();
+        await using var first = await RawRankedClient.ConnectAsync(server.Port);
+        await first.SignInAsync(Player);
+        await using var second = await RawRankedClient.ConnectAsync(server.Port);
+        await second.SignInAsync(Player + 1);
+        await using var extra = await RawRankedClient.ConnectAsync(server.Port);
+        await extra.SignInAsync(Player + 2);
+        server.Store.ReadsMayRun.Reset();
+        try
+        {
+            foreach (var holder in new[] { first, second })
+            {
+                await holder.SendAsync(Top(1));
+                Assert.True(await server.Store.ReadStarted.WaitAsync(Timeout), "the read never started");
+            }
+
+            AssertRefused(await RequestAsync(extra, Top(2)), 2, RankedBoardRefusals.Busy);
+        }
+        finally
+        {
+            server.Store.ReadsMayRun.Set();
+        }
+
+        Assert.Null((await first.ReceiveAsync<LeaderboardPageMessage>(Timeout)).Refused);
+        Assert.Null((await second.ReceiveAsync<LeaderboardPageMessage>(Timeout)).Refused);
+
+        // More failures than places: a failed read gives its place back too.
+        server.Store.FailReads = true;
+        for (int id = 3; id <= 5; id++)
+        {
+            AssertRefused(await RequestAsync(extra, Top(id)), id, RankedBoardRefusals.Unavailable);
+        }
+
+        server.Store.FailReads = false;
+        Assert.Null((await RequestAsync(extra, Top(6))).Refused);
+    }
+
+    [Fact]
+    public async Task A_board_read_in_flight_keeps_a_closed_connections_place()
+    {
+        await using var server = await TestServer.StartAsync(configure: o => o.MaxConnections = 1);
+        server.Store.ReadsMayRun.Reset();
+        await using (var client = await RawRankedClient.ConnectAsync(server.Port))
+        {
+            await client.SignInAsync(Player);
+            await client.SendAsync(Top(1));
+            Assert.True(await server.Store.ReadStarted.WaitAsync(Timeout), "the read never started");
+        }
+
+        // Long enough for the server to end a connection that didn't wait for its read.
+        await Task.Delay(CloseSettle);
+        await using (var refused = await RawRankedClient.ConnectAsync(server.Port))
+        {
+            var error = await refused.ReceiveAsync<ServerErrorMessage>(Timeout);
+            Assert.Equal((RankedErrorCodes.Busy, "the server is full"), (error.Code, error.Message));
+        }
+
+        Assert.DoesNotContain(Player, server.Verifier.Ended);
+        server.Store.ReadsMayRun.Set();
+
+        // The place is given back just after the connection has ended, which nothing tells a client.
+        var watch = Stopwatch.StartNew();
+        while (true)
+        {
+            await using var next = await RawRankedClient.ConnectAsync(server.Port);
+            try
+            {
+                await next.SignInAsync(Player);
+                return;
+            }
+            catch (Exception e) when (e is InvalidOperationException or WebSocketException)
+            {
+                Assert.True(watch.Elapsed < Timeout, "the place was never freed");
+                await Task.Delay(50);
+            }
+        }
+    }
+
+    [Fact]
+    public async Task Stopping_the_server_waits_for_a_board_read_in_flight()
+    {
+        await using var server = await TestServer.StartAsync();
+        server.Store.ReadsMayRun.Reset();
+        Task stopping;
+        await using (var client = await RawRankedClient.ConnectAsync(server.Port))
+        {
+            await client.SignInAsync(Player);
+            await client.SendAsync(Top(1));
+            Assert.True(await server.Store.ReadStarted.WaitAsync(Timeout), "the read never started");
+            stopping = server.StopAsync();
+            Assert.Equal(RankedErrorCodes.ServerShutdown, (await client.ReceiveAsync<ServerErrorMessage>(Timeout)).Code);
+        }
+
+        await Task.Delay(CloseSettle);
+        Assert.False(stopping.IsCompleted, "the server stopped with a board read in flight");
+        Assert.DoesNotContain(Player, server.Verifier.Ended);
+
+        server.Store.ReadsMayRun.Set();
+        await stopping.WaitAsync(Timeout);
+        Assert.Contains(Player, server.Verifier.Ended);
     }
 
     [Fact]

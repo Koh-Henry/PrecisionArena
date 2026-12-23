@@ -52,6 +52,38 @@ public class SavedResultTests(SavedResultRounds rounds) : IClassFixture<SavedRes
     public Task A_save_finishing_as_the_drain_starts_still_delivers_the_result_on_the_channel() => rounds.DrainGap;
 
     [Fact]
+    public Task A_round_aborted_as_the_drain_starts_still_delivers_the_result_on_the_channel() => rounds.DrainGapAborted;
+
+    [Fact]
+    public async Task StartRound_while_the_drain_waits_for_a_results_acknowledgement_is_busy()
+    {
+        await using var server = await TestServer.StartAsync(configure: o => o.ShutdownDrainMs = 20_000);
+        await using var idle = await SavedResultRounds.SignedInAsync(server, OtherPlayer);
+        await using var wss = await SavedResultRounds.SignedInAsync(server, Player);
+        var offer = await wss.OfferAsync(Timeout);
+        await using var channel = await RawChannelClient.ConnectAsync("127.0.0.1", server.ChannelPort, server.Pin);
+        await channel.SendAsync(new BindMessage { Token = offer.Token });
+        await channel.ReceiveAsync<BoundMessage>(Timeout);
+        await channel.SendAsync(new StartRoundMessage());
+        long roundId = (await channel.ReceiveAsync<RoundStartingMessage>(Timeout)).RoundId;
+
+        // Idle signed in first, so it hears of the drain after the player's connection has.
+        Task stopping = server.StopAsync();
+        await idle.ReceiveAsync<ServerErrorMessage>(Timeout);
+        channel.Acknowledge = false;
+        await channel.SendAsync(new StopRoundMessage { RoundId = roundId, Reason = RankedStopReasons.Restart });
+        await channel.ReceiveAsync<RoundEndedMessage>(Timeout);
+        await channel.SendAsync(new StartRoundMessage());
+        var busy = await channel.ReceiveAsync<ServerErrorMessage>(OneSecond);
+        channel.Acknowledge = true;
+        var error = await wss.ReceiveAsync<ServerErrorMessage>(Timeout);
+
+        Assert.Equal(RankedErrorCodes.Busy, busy.Code);
+        Assert.Equal(RankedErrorCodes.ServerShutdown, error.Code);
+        await stopping.WaitAsync(Timeout);
+    }
+
+    [Fact]
     public Task A_drain_that_runs_out_stores_the_round_without_showing_it() => rounds.DrainRanOut;
 
     [Fact]
@@ -224,6 +256,8 @@ public sealed class SavedResultRounds : IAsyncLifetime
 
     public Task DrainGap { get; private set; } = Task.CompletedTask;
 
+    public Task DrainGapAborted { get; private set; } = Task.CompletedTask;
+
     public Task DrainRanOut { get; private set; } = Task.CompletedTask;
 
     public Task Replaced { get; private set; } = Task.CompletedTask;
@@ -239,6 +273,7 @@ public sealed class SavedResultRounds : IAsyncLifetime
         DrainOverWss = Task.Run(PlayDrainOverWssAsync);
         DrainOverChannel = Task.Run(() => PlayDrainOnChannelAsync(saveAsTheDrainStarts: false));
         DrainGap = Task.Run(() => PlayDrainOnChannelAsync(saveAsTheDrainStarts: true));
+        DrainGapAborted = Task.Run(() => PlayDrainOnChannelAsync(saveAsTheDrainStarts: true, abort: true));
         DrainRanOut = Task.Run(PlayDrainRanOutAsync);
         Replaced = Task.Run(PlayReplacedAsync);
         return Task.CompletedTask;
@@ -247,7 +282,7 @@ public sealed class SavedResultRounds : IAsyncLifetime
     // Each test reports its own scenario's failure; this only keeps a server from outliving the class.
     public Task DisposeAsync() => Task.WhenAny(Task.WhenAll(
         CompletedWaits, FailedSave, StartWhilePending, SwitchWhilePending, LateShot, PlaceHeld, DrainOverWss, DrainOverChannel,
-        DrainGap, DrainRanOut, Replaced));
+        DrainGap, DrainGapAborted, DrainRanOut, Replaced));
 
     public static async Task<RawRankedClient> SignedInAsync(TestServer server, ulong steamId)
     {
@@ -407,9 +442,10 @@ public sealed class SavedResultRounds : IAsyncLifetime
     /// <summary>
     /// The server's datagrams are dropped while the result goes out, so a connection that doesn't wait for the game to
     /// acknowledge it closes while the game still doesn't have it. With <paramref name="saveAsTheDrainStarts"/> the save
-    /// finishes after the registry has started draining and before the connection has heard of it.
+    /// finishes after the registry has started draining and before the connection has heard of it. With
+    /// <paramref name="abort"/> the game stops the round in that same gap, rather than the round completing before it.
     /// </summary>
-    private static async Task PlayDrainOnChannelAsync(bool saveAsTheDrainStarts)
+    private static async Task PlayDrainOnChannelAsync(bool saveAsTheDrainStarts, bool abort = false)
     {
         RankedServerOptions? options = null;
         await using var server = await TestServer.StartAsync(configure: o =>
@@ -432,7 +468,11 @@ public sealed class SavedResultRounds : IAsyncLifetime
         await channel.ReceiveAsync<BoundMessage>(Timeout);
         await channel.SendAsync(new StartRoundMessage());
         long roundId = (await NextAsync<RoundStartingMessage>(channel, Timeout)).RoundId;
-        Assert.True(await server.Store.SaveStarted.WaitAsync(RoundTimeout), "the round never ended");
+        if (!abort)
+        {
+            Assert.True(await server.Store.SaveStarted.WaitAsync(RoundTimeout), "the round never ended");
+        }
+
         Volatile.Write(ref dropping, true);
 
         // Registered after the connection's own callback, so it runs before it.
@@ -441,6 +481,13 @@ public sealed class SavedResultRounds : IAsyncLifetime
             ? default
             : server.DrainStarted.Register(() =>
             {
+                if (abort)
+                {
+                    // The save starting says the server has the stop; the count below fails if it never did.
+                    channel.SendAsync(new StopRoundMessage { RoundId = roundId, Reason = RankedStopReasons.Restart }).GetAwaiter().GetResult();
+                    server.Store.SaveStarted.Wait(Timeout);
+                }
+
                 server.Store.SavesMayRun.Set();
                 storedBeforeTheConnectionHeard = server.Store.Snapshot().Count;
             });
@@ -458,7 +505,7 @@ public sealed class SavedResultRounds : IAsyncLifetime
         var ended = await NextAsync<RoundEndedMessage>(channel, Timeout);
         var error = await NextAsync<ServerErrorMessage>(wss);
 
-        Assert.Equal((roundId, RankedTerminals.Completed), (ended.RoundId, ended.Terminal));
+        Assert.Equal((roundId, abort ? RankedTerminals.Aborted : RankedTerminals.Completed), (ended.RoundId, ended.Terminal));
         Assert.Equal(RankedErrorCodes.ServerShutdown, error.Code);
         await stopping.WaitAsync(Timeout);
     }

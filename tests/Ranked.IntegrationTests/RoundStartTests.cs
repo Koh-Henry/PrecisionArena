@@ -15,6 +15,9 @@ public class RoundStartTests
     private const ulong Player = 76561198000000001;
     private const ulong Probe = 76561198000000002;
     private const int WatchMs = 50;
+
+    // For the retry loops: a slow runner must not reach the start limit instead of the refusal under test.
+    private const int NoStartLimit = 10_000;
     private const string TooMany = "too many round starts: wait a few seconds";
     private const string DiskLow = "the server can't store rounds right now";
     private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(5);
@@ -67,7 +70,6 @@ public class RoundStartTests
             o.RoundStartIntervalMs = 60_000;
             o.StoreWatchIntervalMs = WatchMs;
         });
-        await using var second = await RawRankedClient.ConnectAsync(server.Port);
         await using (var first = await RawRankedClient.ConnectAsync(server.Port))
         {
             await first.SignInAsync(Player);
@@ -77,6 +79,8 @@ public class RoundStartTests
             }
         }
 
+        // Connected only now, so that the hello timeout doesn't run while the first plays.
+        await using var second = await RawRankedClient.ConnectAsync(server.Port);
         await second.SignInAsync(Player);
         await second.SendAsync(new StartRoundMessage());
         var refused = await second.ReceiveAsync<ServerErrorMessage>(Timeout);
@@ -86,7 +90,11 @@ public class RoundStartTests
     [Fact]
     public async Task A_player_blocked_while_connected_finishes_the_round_and_cannot_start_another()
     {
-        await using var server = await TestServer.StartAsync(configure: o => o.StoreWatchIntervalMs = WatchMs);
+        await using var server = await TestServer.StartAsync(configure: o =>
+        {
+            o.StoreWatchIntervalMs = WatchMs;
+            o.RoundStartBurst = NoStartLimit;
+        });
         await using var client = await RawRankedClient.ConnectAsync(server.Port);
         await client.SignInAsync(Player);
         await client.SendAsync(new StartRoundMessage());
@@ -109,7 +117,11 @@ public class RoundStartTests
     [Fact]
     public async Task A_forgotten_player_must_sign_in_again()
     {
-        await using var server = await TestServer.StartAsync(configure: o => o.StoreWatchIntervalMs = WatchMs);
+        await using var server = await TestServer.StartAsync(configure: o =>
+        {
+            o.StoreWatchIntervalMs = WatchMs;
+            o.RoundStartBurst = NoStartLimit;
+        });
         long playerId = server.Store.SignIn(Player).PlayerId;
         server.Store.Save(playerId, StoreRecords.Completed(Player, 500, 0));
         await using var client = await RawRankedClient.ConnectAsync(server.Port);
@@ -144,6 +156,9 @@ public class RoundStartTests
         // The save was tried, so what Snapshot finds once the writer is idle is all it left.
         Assert.True(await server.Store.SaveStarted.WaitAsync(Timeout), "the round was never saved");
         Assert.Empty(server.Store.Snapshot());
+        Assert.Equal(
+            (0L, 0L, 0L),
+            (server.Store.CountRows("rounds"), server.Store.CountRows("replays"), server.Store.CountRows("players")));
     }
 
     [Fact]
@@ -151,7 +166,12 @@ public class RoundStartTests
     {
         long freeBytes = 0;
         await using var server = await TestServer.StartAsync(
-            configure: o => o.StoreWatchIntervalMs = WatchMs, freeBytes: () => Interlocked.Read(ref freeBytes));
+            configure: o =>
+            {
+                o.StoreWatchIntervalMs = WatchMs;
+                o.RoundStartBurst = NoStartLimit;
+            },
+            freeBytes: () => Interlocked.Read(ref freeBytes));
         await using var client = await RawRankedClient.ConnectAsync(server.Port);
         await client.SignInAsync(Player);
 

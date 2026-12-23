@@ -44,6 +44,9 @@ public sealed class TestStore : IRoundStore, IDisposable
     /// <summary>Set unless a test resets it, which holds every board read.</summary>
     public ManualResetEventSlim ReadsMayRun { get; } = new(initialState: true);
 
+    /// <summary>Released once as each board read starts, held or not.</summary>
+    public SemaphoreSlim ReadStarted { get; } = new(0);
+
     public volatile bool FailSaves;
 
     public volatile bool FailReads;
@@ -86,6 +89,15 @@ public sealed class TestStore : IRoundStore, IDisposable
         .Select(r => RankedRecordSerializer.Deserialize(Encoding.UTF8.GetString(StoredReplay.Unpack(r.Gzip!))))
         .ToArray();
 
+    /// <summary>Every row of the table, joined to nothing, so that one whose player is gone still counts. It doesn't wait for the writer.</summary>
+    public long CountRows(string table)
+    {
+        using SqliteConnection c = _database.Connect();
+        using SqliteCommand command = c.CreateCommand();
+        command.CommandText = "SELECT COUNT(*) FROM " + table;
+        return (long)command.ExecuteScalar()!;
+    }
+
     /// <summary>As <see cref="Snapshot"/>, as the database holds them.</summary>
     internal IReadOnlyList<(StoredRoundRow Row, byte[] Sha256, byte[]? Gzip)> StoredRows()
     {
@@ -120,10 +132,12 @@ public sealed class TestStore : IRoundStore, IDisposable
         SavesMayRun.Dispose();
         SaveStarted.Dispose();
         ReadsMayRun.Dispose();
+        ReadStarted.Dispose();
     }
 
     private BoardPage ReadBoard(Func<BoardPage> read)
     {
+        ReadStarted.Release();
         ReadsMayRun.Wait();
         return Read(read);
     }

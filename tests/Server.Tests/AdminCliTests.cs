@@ -289,8 +289,10 @@ public class AdminCliTests
         Assert.Contains("stopping the server first", error.ToString(), StringComparison.Ordinal);
         Assert.Contains(traces, store.FilesHold);
 
-        Assert.Equal(AdminCli.UnknownId, store.Run(args).Code);
+        var (again, output, _) = store.Run(args);
 
+        Assert.Equal(AdminCli.UnknownId, again);
+        Assert.Contains("the log file is empty", output, StringComparison.Ordinal);
         Assert.All(traces, trace => Assert.False(store.FilesHold(trace)));
     }
 
@@ -304,12 +306,14 @@ public class AdminCliTests
         read.CommandText = "SELECT COUNT(*) FROM rounds";
         read.ExecuteScalar();
         store.Add(StoreRecords.Completed(6, 900, 0)); // the log now holds more than the reader has seen
+        var output = new StringWriter();
         var error = new StringWriter();
 
-        int code = AdminCli.Run(["forget", "5", "--yes"], store.Path, new StringWriter(), error, TimeSpan.Zero);
+        int code = AdminCli.Run(["forget", "5", "--yes"], store.Path, output, error, TimeSpan.Zero);
 
         Assert.Equal(AdminCli.UnknownId, code);
         Assert.Contains("run the same command again", error.ToString(), StringComparison.Ordinal);
+        Assert.DoesNotContain("the log file is empty", output.ToString(), StringComparison.Ordinal);
     }
 
     [Fact]
@@ -429,6 +433,8 @@ public class AdminCliTests
 
         // Without the pause a save waiting for the lock may never get in between two batches.
         Assert.True(taken.Elapsed >= pauses * AdminDatabase.BatchPause, $"{taken.Elapsed} for {pauses} pauses");
+        // A shorter pause could end before a waiting save tries its lock again: SQLite retries every 150 ms.
+        Assert.True(AdminDatabase.BatchPause > TimeSpan.FromMilliseconds(150), $"{AdminDatabase.BatchPause}");
 
         Assert.Equal(AdminCli.Done, code);
         Assert.Equal(2, pauses); // 5 rounds in batches of 2
@@ -561,7 +567,8 @@ public class AdminCliTests
             var (code, _, error) = Run(path, "forget", "5", "--yes");
 
             Assert.Equal(AdminCli.Failed, code);
-            Assert.Contains("run the same command again", error, StringComparison.Ordinal);
+            Assert.Contains("fix the error below, then run the same command again", error, StringComparison.Ordinal);
+            Assert.DoesNotContain("stopping the server", error, StringComparison.Ordinal);
         }
         finally
         {

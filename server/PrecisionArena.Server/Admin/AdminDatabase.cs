@@ -208,10 +208,10 @@ internal sealed class AdminDatabase
             if (Scalar(c, "SELECT id FROM players WHERE steam_id = $steam", ("$steam", steam)) is not long found)
             {
                 t.Rollback(); // no checkpoint can run inside a transaction
-                if (yes)
+                // An earlier forget may have deleted the player and then failed to empty the log.
+                if (yes && EmptyTheLog(c) == AdminCli.Done)
                 {
-                    // An earlier forget may have deleted the player and then failed to empty the log.
-                    EmptyTheLog(c);
+                    Say("the log file is empty");
                 }
 
                 return Unknown("Steam ID");
@@ -409,7 +409,8 @@ internal sealed class AdminDatabase
         }
         catch (Exception e) when (e is SqliteException or IOException)
         {
-            AdminCli.Line(_error, LogNotEmptied);
+            // Stopping the server cures a busy log, not a read-only file or a full disk.
+            AdminCli.Line(_error, "deleted data may still be in the log file: fix the error below, then run the same command again");
             throw;
         }
 

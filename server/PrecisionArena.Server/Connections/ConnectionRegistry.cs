@@ -16,6 +16,9 @@ namespace PrecisionArena.Server;
 /// </summary>
 public sealed class ConnectionRegistry<TConnection> where TConnection : class
 {
+    // Board reads are synchronous SQLite work on pool threads, which the receive loops need to stamp shots on time.
+    private const int MaxConcurrentBoardReads = 2;
+
     private readonly Lock _gate = new();
     private readonly int _maxConnections;
     private readonly int _maxConnectionsPerAddress;
@@ -42,6 +45,9 @@ public sealed class ConnectionRegistry<TConnection> where TConnection : class
         _maxConnectionsPerAddress = maxConnectionsPerAddress;
         _maxRounds = maxRounds;
     }
+
+    /// <summary>The places for board reads, server-wide: take one without waiting, and release it when the read ends.</summary>
+    public SemaphoreSlim BoardReads { get; } = new(MaxConcurrentBoardReads);
 
     /// <summary>Connections admitted and not yet ended, signed in or not.</summary>
     public int OpenConnections
