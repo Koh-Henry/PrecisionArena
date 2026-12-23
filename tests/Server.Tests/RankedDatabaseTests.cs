@@ -113,6 +113,24 @@ public class RankedDatabaseTests
     }
 
     [Fact]
+    public void Admin_makes_a_loose_read_only_database_private_and_keeps_it_read_only()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        using var folder = new TempFolder();
+        string path = folder.File("r.db");
+        Scalar(RankedDatabase.OpenForServer(path), "INSERT INTO players(steam_id) VALUES(5)");
+        File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.GroupRead | UnixFileMode.OtherRead);
+
+        RankedDatabase.OpenForAdmin(path);
+
+        Assert.Equal(UnixFileMode.UserRead, File.GetUnixFileMode(path));
+    }
+
+    [Fact]
     public void A_file_that_is_no_database_is_refused_and_left_alone()
     {
         using var folder = new TempFolder();

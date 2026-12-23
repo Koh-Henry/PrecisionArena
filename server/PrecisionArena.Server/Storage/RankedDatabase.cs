@@ -197,11 +197,12 @@ public sealed class RankedDatabase
     /// the files it adds later. A restored backup can be loose, and connecting may already have copied that to -wal and
     /// -shm. Taking the lock on an empty file has already added the journal.
     /// </summary>
-    /// <param name="looseOnly">Leaves a file that group and others can't reach as it is, so that a private read-only file stays read-only.</param>
+    /// <param name="looseOnly">Only takes access away: a file that group and others can't reach is left alone, and a read-only file stays read-only.</param>
     [UnsupportedOSPlatform("windows")]
     private static void MakePrivate(string path, bool looseOnly)
     {
-        const UnixFileMode Owner = UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute;
+        const UnixFileMode ReadWrite = UnixFileMode.UserRead | UnixFileMode.UserWrite;
+        const UnixFileMode Owner = ReadWrite | UnixFileMode.UserExecute;
         foreach (string suffix in (string[])["", "-journal", "-wal", "-shm"])
         {
             string file = path + suffix;
@@ -212,12 +213,13 @@ public sealed class RankedDatabase
 
             try
             {
-                if (looseOnly && (File.GetUnixFileMode(file) & ~Owner) == 0)
+                UnixFileMode mode = File.GetUnixFileMode(file);
+                if (looseOnly && (mode & ~Owner) == 0)
                 {
                     continue;
                 }
 
-                File.SetUnixFileMode(file, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+                File.SetUnixFileMode(file, looseOnly ? mode & ReadWrite : ReadWrite);
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException)
             {

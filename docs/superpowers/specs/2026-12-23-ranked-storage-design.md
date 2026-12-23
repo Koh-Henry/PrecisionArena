@@ -189,7 +189,7 @@ public sealed record LeaderboardPageMessage : RankedServerMessage    // "leaderb
 **Server rules**
 - WSS only. On the channel it is a `protocolViolation`.
 - Refusals use `Refused`, never `error`: `RankedSessionClient` aborts a running round on any `error`.
-- `busy` while a round runs, a result is pending, or another request is in flight. `rateLimited` above 15 in a second. `unavailable` when the query fails. None of these close the connection. The general 40 messages/s limit still applies.
+- `busy` while a round runs, a result is pending, another request is in flight, or two board reads are already running server-wide; the game retries that last case after a short delay (plan 4). `rateLimited` above 15 in a second. `unavailable` when the query fails. None of these close the connection. The general 40 messages/s limit still applies.
 - The query runs on the thread pool, outside `_gate`.
 - Pages are separate reads, so an entry can repeat or be missed if the board changes between them. The game drops repeats by Steam ID (plan 4).
 
@@ -234,7 +234,7 @@ What it proves is consistency. Someone who can write to the database can forge a
 - **Chain for `leaderboard`:** Steam-verified connection → codec and `RankedPayloadLimits` → general rate limit → path → its own limit → lobby-only check → parameterized read for the connection's own player id.
 - **Chain for `startRound`:** the same connection, codec and general limit → path → blocked, forgotten and disk flags → start limit → round place.
 - **Database path:** `Ranked:DatabasePath` is required and must be absolute. The server won't start without it. On Linux a new database is created 0600; its WAL files inherit that. `.gitignore` gains `*.db`, `*.db-wal`, `*.db-shm` and `*.db.partial`.
-- **What `forget` can't reach:** earlier backups, and logs, which hold Steam IDs. Restoring a backup also undoes later blocks and invalidations. To restore, stop the server and every admin command, delete any leftover `-wal` and `-shm` beside the database, and only then put the backup in its place: a stale `-wal` can bring back data newer than the backup. Plan 4's runbook must say so.
+- **What `forget` can't reach:** earlier backups, and logs, which hold Steam IDs. Restoring a backup also undoes later blocks and invalidations. To restore, stop the server and every admin command, delete any leftover `-wal`, `-shm` and `-journal` beside the database, and only then put the backup in its place: a stale `-wal` can bring back data newer than the backup. Plan 4's runbook must say so.
 - `security-reviewer` on Opus reviews the store, the admin commands and the connection changes before merge.
 
 ## Testing
