@@ -112,6 +112,7 @@ These versions were resolved with `dotnet add package` on 2026-11-16 and pinned 
 |---|---|
 | ASP.NET Core shared framework | `Microsoft.AspNetCore.App`, part of the pinned SDK 10.0.403; no separate install |
 | `BouncyCastle.Cryptography` | 2.7.0, for DTLS 1.2 on the round channel (server and game) |
+| `Microsoft.Data.Sqlite` | 10.0.16, for the ranked server's storage (native SQLite 3.54.0 through SQLitePCLRaw 2.1.14) |
 | Server publish | self-contained `linux-x64` (`dotnet publish`), run as a systemd service |
 | Network gate emulator | WSL2 Ubuntu, kernel 6.18.33.1-microsoft-standard-WSL2, with iproute2 `tc netem` on loopback, run as root by `tools/network_gate.sh` (2026-12-04) |
 

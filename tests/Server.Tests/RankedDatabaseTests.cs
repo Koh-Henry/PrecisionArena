@@ -1,0 +1,99 @@
+using System;
+using System.IO;
+using System.Text;
+using PrecisionArena.Ranked.TestSupport;
+using Xunit;
+
+namespace PrecisionArena.Server.Tests;
+
+public class RankedDatabaseTests
+{
+    private static object? Scalar(RankedDatabase db, string sql)
+    {
+        using var c = db.Connect();
+        using var cmd = c.CreateCommand();
+        cmd.CommandText = sql;
+        return cmd.ExecuteScalar();
+    }
+
+    [Fact]
+    public void A_new_database_has_the_schema_and_the_safe_settings()
+    {
+        using var folder = new TempFolder();
+        var db = RankedDatabase.OpenForServer(folder.File("r.db"));
+
+        Assert.Equal((long)RankedDatabase.SchemaVersion, Scalar(db, "PRAGMA user_version"));
+        Assert.Equal((long)RankedDatabase.ApplicationId, Scalar(db, "PRAGMA application_id"));
+        Assert.Equal("wal", Scalar(db, "PRAGMA journal_mode"));
+        Assert.Equal(2L, Scalar(db, "PRAGMA synchronous")); // FULL
+        Assert.Equal(1L, Scalar(db, "PRAGMA secure_delete"));
+        Assert.Equal(1L, Scalar(db, "PRAGMA foreign_keys"));
+        Assert.Equal(4L, Scalar(db, "SELECT COUNT(*) FROM sqlite_schema WHERE type='table' AND name IN ('players','rounds','replays','boards')"));
+    }
+
+    [Fact]
+    public void Opening_again_keeps_what_is_there()
+    {
+        using var folder = new TempFolder();
+        string path = folder.File("r.db");
+        Scalar(RankedDatabase.OpenForServer(path), "INSERT INTO players(steam_id) VALUES(5)");
+        Assert.Equal(1L, Scalar(RankedDatabase.OpenForServer(path), "SELECT COUNT(*) FROM players"));
+    }
+
+    [Theory]
+    [InlineData("PRAGMA user_version=2")]
+    [InlineData("PRAGMA application_id=7")]
+    public void A_newer_or_foreign_database_is_refused_by_both(string change)
+    {
+        using var folder = new TempFolder();
+        string path = folder.File("r.db");
+        Scalar(RankedDatabase.OpenForServer(path), change);
+        Assert.Throws<RankedDatabaseException>(() => RankedDatabase.OpenForServer(path));
+        Assert.Throws<RankedDatabaseException>(() => RankedDatabase.OpenForAdmin(path));
+    }
+
+    [Fact]
+    public void A_file_that_is_no_database_is_refused_and_left_alone()
+    {
+        using var folder = new TempFolder();
+        string path = folder.File("r.db");
+        byte[] text = Encoding.UTF8.GetBytes(new string('x', 5000));
+        File.WriteAllBytes(path, text);
+        Assert.Throws<RankedDatabaseException>(() => RankedDatabase.OpenForServer(path));
+        Assert.Equal(text, File.ReadAllBytes(path));
+    }
+
+    [Fact]
+    public void Admin_never_creates_a_database()
+    {
+        using var folder = new TempFolder();
+        string path = folder.File("missing.db");
+        Assert.Throws<RankedDatabaseException>(() => RankedDatabase.OpenForAdmin(path));
+        Assert.False(File.Exists(path));
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("relative.db")]
+    public void The_path_must_be_absolute(string path) =>
+        Assert.Throws<RankedDatabaseException>(() => RankedDatabase.OpenForServer(path));
+
+    [Fact]
+    public void On_Linux_only_the_owner_can_read_the_database()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        using var folder = new TempFolder();
+        string path = folder.File("r.db");
+        var db = RankedDatabase.OpenForServer(path);
+        using var open = db.Connect();
+        using var cmd = open.CreateCommand();
+        cmd.CommandText = "INSERT INTO players(steam_id) VALUES(5)";
+        cmd.ExecuteNonQuery();
+        Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite, File.GetUnixFileMode(path));
+        Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite, File.GetUnixFileMode(path + "-wal"));
+    }
+}
