@@ -233,6 +233,30 @@ public class ConnectionRegistryTests
         Assert.Null(registry.SignIn(Player, new Connection()));
     }
 
+    [Fact]
+    public void SignedIn_lists_each_players_current_connection()
+    {
+        var registry = new ConnectionRegistry<Connection>(64, 4, 32);
+        var a = new Connection();
+        var b = new Connection();
+        var other = new Connection();
+        registry.SignIn(Player, a);
+        registry.SignIn(Player + 1, other);
+        var before = registry.SignedIn();
+
+        registry.SignIn(Player, b);
+
+        var after = registry.SignedIn();
+        Assert.Equal(2, after.Count);
+        Assert.Contains(b, after);
+        Assert.Contains(other, after);
+        Assert.Contains(a, before); // a copy: later sign-ins don't change it
+
+        registry.SignOut(Player, b);
+
+        Assert.Same(other, Assert.Single(registry.SignedIn()));
+    }
+
     [Theory]
     [InlineData(0, 4, 32)]
     [InlineData(64, 0, 32)]
