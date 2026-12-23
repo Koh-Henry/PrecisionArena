@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Runtime.Versioning;
 using Microsoft.Data.Sqlite;
 
 namespace PrecisionArena.Server;
@@ -100,20 +101,34 @@ public sealed class RankedDatabase
         db.Guarded(() =>
         {
             using SqliteConnection c = db.Connect();
-            if (ReadIdentity(c) is { IsEmpty: false } existing)
+            Identity first = ReadIdentity(c);
+            if (!first.IsEmpty)
             {
-                RequireOurs(path, existing);
+                RequireOurs(path, first);
+            }
+            else if (!OperatingSystem.IsWindows())
+            {
+                MakePrivate(path); // before anything is written: SQLite copies this mode to the files it adds
             }
 
-            // Only now: this writes to the file, so a foreign one is turned away first. It persists.
+            using (SqliteTransaction t = c.BeginTransaction(deferred: false))
+            {
+                // Another process may have written the file since the first look.
+                Identity locked = ReadIdentity(c);
+                if (locked.IsEmpty)
+                {
+                    Execute(c, SchemaV1 + $"PRAGMA application_id={ApplicationId};PRAGMA user_version={SchemaVersion};");
+                }
+                else
+                {
+                    RequireOurs(path, locked);
+                }
+
+                t.Commit();
+            }
+
+            // Only now: this writes to the file and persists, so a foreign one is turned away first.
             Execute(c, "PRAGMA journal_mode=WAL");
-            using SqliteTransaction t = c.BeginTransaction(deferred: false);
-            if (ReadIdentity(c).IsEmpty)
-            {
-                Execute(c, SchemaV1 + $"PRAGMA application_id={ApplicationId};PRAGMA user_version={SchemaVersion};");
-            }
-
-            t.Commit();
         });
         return db;
     }
@@ -163,6 +178,19 @@ public sealed class RankedDatabase
         }
 
         new FileStream(path, options).Dispose();
+    }
+
+    [UnsupportedOSPlatform("windows")]
+    private static void MakePrivate(string path)
+    {
+        try
+        {
+            File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            throw new RankedDatabaseException($"{path} could not be made private: {e.Message}", e);
+        }
     }
 
     private static Identity ReadIdentity(SqliteConnection c) => new(

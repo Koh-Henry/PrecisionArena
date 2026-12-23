@@ -1,6 +1,7 @@
 using System;
 using System.IO;
 using System.Text;
+using Microsoft.Data.Sqlite;
 using PrecisionArena.Ranked.TestSupport;
 using Xunit;
 
@@ -64,6 +65,57 @@ public class RankedDatabaseTests
     }
 
     [Fact]
+    public void A_foreign_database_is_refused_and_left_alone()
+    {
+        using var folder = new TempFolder();
+        string path = folder.File("r.db");
+        using (var c = new SqliteConnection($"Data Source={path};Pooling=False"))
+        {
+            c.Open();
+            using SqliteCommand command = c.CreateCommand();
+            command.CommandText = "CREATE TABLE theirs(x)";
+            command.ExecuteNonQuery();
+        }
+
+        byte[] before = File.ReadAllBytes(path);
+        Assert.Throws<RankedDatabaseException>(() => RankedDatabase.OpenForServer(path));
+        Assert.Equal(before, File.ReadAllBytes(path));
+    }
+
+    [Fact]
+    public void An_empty_file_is_adopted_and_made_private()
+    {
+        using var folder = new TempFolder();
+        string path = folder.File("r.db");
+        File.WriteAllBytes(path, []); // what a crash between creation and the schema leaves
+        if (!OperatingSystem.IsWindows())
+        {
+            File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.GroupRead | UnixFileMode.OtherRead);
+        }
+
+        var db = RankedDatabase.OpenForServer(path);
+
+        using var open = db.Connect();
+        using var cmd = open.CreateCommand();
+        cmd.CommandText = "INSERT INTO players(steam_id) VALUES(5)";
+        cmd.ExecuteNonQuery();
+        if (!OperatingSystem.IsWindows())
+        {
+            UnixFileMode owner = UnixFileMode.UserRead | UnixFileMode.UserWrite;
+            Assert.Equal(owner, File.GetUnixFileMode(path));
+            Assert.Equal(owner, File.GetUnixFileMode(path + "-wal"));
+            Assert.Equal(owner, File.GetUnixFileMode(path + "-shm"));
+        }
+    }
+
+    [Fact]
+    public void A_missing_folder_is_refused()
+    {
+        using var folder = new TempFolder();
+        Assert.Throws<RankedDatabaseException>(() => RankedDatabase.OpenForServer(folder.File("missing/r.db")));
+    }
+
+    [Fact]
     public void Admin_never_creates_a_database()
     {
         using var folder = new TempFolder();
@@ -95,5 +147,6 @@ public class RankedDatabaseTests
         cmd.ExecuteNonQuery();
         Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite, File.GetUnixFileMode(path));
         Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite, File.GetUnixFileMode(path + "-wal"));
+        Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite, File.GetUnixFileMode(path + "-shm"));
     }
 }
