@@ -60,6 +60,7 @@ public sealed class SqliteRoundStore : IDisposable
         }
 
         using SqliteConnection c = _database.Connect();
+        using SqliteTransaction t = c.BeginTransaction(deferred: true); // so the best and its rank agree
         LeaderboardEntryDto? own = ReadOwn(c, RankedBoard.CurrentId, player.Id);
         return new PlayerSignIn(
             player.Id, false, own is null ? null : new BestEntryDto { Score = own.Score, Misses = own.Misses, Rank = own.Rank });

@@ -96,7 +96,16 @@ public sealed class SqliteRoundStoreTests : IDisposable
         long viewer = _store.SignIn(expected[30].Player).PlayerId;
         var pages = new[] { 0, 25, 50 }.SelectMany(o => _store.Top(Board, viewer, o, 25).Entries).Select(Key).ToList();
         Assert.Equal(expected, pages);
-        Assert.Equal(expected[30], Key(_store.Top(Board, viewer, 0, 25).YourEntry!));
+        foreach (var entry in expected)
+        {
+            Assert.Equal(entry, Key(_store.Top(Board, _store.SignIn(entry.Player).PlayerId, 0, 25).YourEntry!));
+        }
+
+        foreach (ulong id in blocked)
+        {
+            Assert.Null(_store.Top(Board, _store.SignIn(id).PlayerId, 0, 25).YourEntry);
+        }
+
 
         ulong[] friends = [expected[40].Player, expected[2].Player, 3, 9999];
         BoardPage page = _store.Friends(Board, viewer, friends);
@@ -142,6 +151,17 @@ public sealed class SqliteRoundStoreTests : IDisposable
         Assert.Throws<SqliteException>(() => _store.Save(id, record)); // the same round id
         Assert.Equal((1L, 1L), (Count("rounds"), Count("replays")));
         Assert.True(Play(1, 200, 0).NewBest);
+    }
+
+    [Fact]
+    public void A_save_that_fails_at_the_board_leaves_no_round_behind()
+    {
+        long id = _store.SignIn(1).PlayerId;
+        Run("CREATE TRIGGER fail BEFORE INSERT ON boards BEGIN SELECT RAISE(ABORT, 'x'); END");
+        Assert.Throws<SqliteException>(() => _store.Save(id, StoreRecords.Completed(1, 100, 0)));
+        Assert.Equal((0L, 0L, 0L), (Count("rounds"), Count("replays"), Count("boards")));
+        Run("DROP TRIGGER fail");
+        Assert.True(_store.Save(id, StoreRecords.Completed(1, 100, 0)).NewBest);
     }
 
     [Fact]
