@@ -219,6 +219,15 @@ public sealed class ConnectionRegistry<TConnection> where TConnection : class
         }
     }
 
+    /// <summary>Each signed-in Steam ID's own connection: a copy, so the caller may call into them outside the lock.</summary>
+    public IReadOnlyList<TConnection> SignedIn()
+    {
+        lock (_gate)
+        {
+            return [.. _bySteamId.Values];
+        }
+    }
+
     private void Release(IPAddress key)
     {
         lock (_gate)
