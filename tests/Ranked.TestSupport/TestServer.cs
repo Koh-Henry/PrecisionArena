@@ -36,6 +36,8 @@ public sealed class TestServer : IAsyncDisposable
 
     public int Port { get; }
 
+    public string DatabasePath { get; private init; } = "";
+
     /// <summary>The round channel's listener, or null when the channel is disabled.</summary>
     public ChannelListener? ChannelListener { get; }
 
@@ -105,7 +107,7 @@ public sealed class TestServer : IAsyncDisposable
 
         // Port 0 binds a free port; the bound address is known only once the host has started.
         int port = new Uri(app.Urls.Single()).Port;
-        return new TestServer(app, port, app.Services.GetService<ChannelListener>(), certificate, verifier, store, folder);
+        return new TestServer(app, port, app.Services.GetService<ChannelListener>(), certificate, verifier, store, folder) { DatabasePath = options.DatabasePath };
     }
 
     private static void TraceTo(ILoggingBuilder logging, ILoggerProvider logs)

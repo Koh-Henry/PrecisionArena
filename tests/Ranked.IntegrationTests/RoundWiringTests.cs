@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.IO;
 using System.Linq;
 using System.Net.WebSockets;
 using System.Threading.Tasks;
@@ -165,6 +166,12 @@ public class RoundWiringTests
         var record = Assert.Single(server.Store.Snapshot());
         Assert.Equal((round.Id, "restart"), (record.Envelope.RoundId, record.Envelope.End.AbortReason));
         Assert.Empty(StoredRounds.AuditFailures(server.Store));
+
+        await server.StopAsync();
+        using var output = new StringWriter();
+        using var error = new StringWriter();
+        Assert.Equal(AdminCli.Done, AdminCli.Run(["verify", "--all"], server.DatabasePath, output, error));
+        Assert.EndsWith("1 ok, 0 failed, 0 from an older board", output.ToString().TrimEnd(), StringComparison.Ordinal);
     }
 
     [Fact]

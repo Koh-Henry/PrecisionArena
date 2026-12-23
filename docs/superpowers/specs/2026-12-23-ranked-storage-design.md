@@ -234,7 +234,7 @@ What it proves is consistency. Someone who can write to the database can forge a
 - **Chain for `leaderboard`:** Steam-verified connection → codec and `RankedPayloadLimits` → general rate limit → path → its own limit → lobby-only check → parameterized read for the connection's own player id.
 - **Chain for `startRound`:** the same connection, codec and general limit → path → blocked, forgotten and disk flags → start limit → round place.
 - **Database path:** `Ranked:DatabasePath` is required and must be absolute. The server won't start without it. On Linux a new database is created 0600; its WAL files inherit that. `.gitignore` gains `*.db`, `*.db-wal`, `*.db-shm` and `*.db.partial`.
-- **What `forget` can't reach:** earlier backups, and logs, which hold Steam IDs. Restoring a backup also undoes later blocks and invalidations. Plan 4's runbook must say so.
+- **What `forget` can't reach:** earlier backups, and logs, which hold Steam IDs. Restoring a backup also undoes later blocks and invalidations. To restore, stop the server and every admin command, delete any leftover `-wal` and `-shm` beside the database, and only then put the backup in its place: a stale `-wal` can bring back data newer than the backup. Plan 4's runbook must say so.
 - `security-reviewer` on Opus reviews the store, the admin commands and the connection changes before merge.
 
 ## Testing

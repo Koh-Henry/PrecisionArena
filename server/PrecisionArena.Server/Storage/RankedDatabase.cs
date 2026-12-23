@@ -118,17 +118,8 @@ public sealed class RankedDatabase
 
                 if (!OperatingSystem.IsWindows())
                 {
-                    // Only now that the file is ours or empty, and before anything is written: SQLite copies this mode
-                    // to the files it adds. A restored backup can be loose, and connecting may already have copied that
-                    // to -wal and -shm. Taking the lock on an empty file has already added the journal.
-                    MakePrivate(path);
-                    foreach (string suffix in (string[])["-journal", "-wal", "-shm"])
-                    {
-                        if (File.Exists(path + suffix))
-                        {
-                            MakePrivate(path + suffix);
-                        }
-                    }
+                    // Only now that the file is ours or empty, and before anything is written.
+                    MakePrivate(path, looseOnly: false);
                 }
 
                 if (locked.IsEmpty)
@@ -163,6 +154,11 @@ public sealed class RankedDatabase
         {
             using SqliteConnection c = db.Connect();
             RequireOurs(path, LookAtIdentity(c));
+            if (!OperatingSystem.IsWindows())
+            {
+                // While c is open, so that the -wal and -shm it may have added stay.
+                MakePrivate(path, looseOnly: true);
+            }
         });
         return db;
     }
@@ -196,16 +192,37 @@ public sealed class RankedDatabase
         new FileStream(path, options).Dispose();
     }
 
+    /// <summary>
+    /// Makes the database and the files SQLite keeps beside it readable by their owner only; SQLite copies the mode to
+    /// the files it adds later. A restored backup can be loose, and connecting may already have copied that to -wal and
+    /// -shm. Taking the lock on an empty file has already added the journal.
+    /// </summary>
+    /// <param name="looseOnly">Leaves a file that group and others can't reach as it is, so that a private read-only file stays read-only.</param>
     [UnsupportedOSPlatform("windows")]
-    private static void MakePrivate(string path)
+    private static void MakePrivate(string path, bool looseOnly)
     {
-        try
+        const UnixFileMode Owner = UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute;
+        foreach (string suffix in (string[])["", "-journal", "-wal", "-shm"])
         {
-            File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite);
-        }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
-        {
-            throw new RankedDatabaseException($"{path} could not be made private: {e.Message}", e);
+            string file = path + suffix;
+            if (suffix.Length > 0 && !File.Exists(file))
+            {
+                continue;
+            }
+
+            try
+            {
+                if (looseOnly && (File.GetUnixFileMode(file) & ~Owner) == 0)
+                {
+                    continue;
+                }
+
+                File.SetUnixFileMode(file, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                throw new RankedDatabaseException($"{file} could not be made private: {e.Message}", e);
+            }
         }
     }
 
