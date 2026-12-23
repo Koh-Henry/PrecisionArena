@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using PrecisionArena.Protocol;
 
 namespace PrecisionArena.Server;
@@ -10,6 +11,9 @@ public sealed record PlayerSignIn(long PlayerId, bool Blocked, BestEntryDto? Bes
 
 /// <summary>A stored round: whether it became the player's best, and their rank, which is null for an aborted round or a blocked player.</summary>
 public sealed record SavedRound(bool NewBest, int? Rank);
+
+/// <summary>A page of a board and the asking player's own entry, which is null without one or when they are blocked.</summary>
+public sealed record BoardPage(IReadOnlyList<LeaderboardEntryDto> Entries, LeaderboardEntryDto? YourEntry);
 
 /// <summary>Whether a signed-in player may start another round.</summary>
 public enum PlayerAccess

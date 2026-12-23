@@ -25,7 +25,10 @@ public static class StoredReplay
         return new PackedReplay(packed.ToArray(), SHA256.HashData(json));
     }
 
-    /// <summary>Throws InvalidDataException on bad gzip or past RankedRecordSerializer.MaxBytes, without unpacking further.</summary>
+    /// <summary>
+    /// Throws InvalidDataException on bytes .NET can't decompress, or past RankedRecordSerializer.MaxBytes without
+    /// unpacking further. A cut stream or trailing bytes don't throw: StoredRoundAudit's hash check catches lost data.
+    /// </summary>
     public static byte[] Unpack(byte[] gzip)
     {
         ArgumentNullException.ThrowIfNull(gzip);

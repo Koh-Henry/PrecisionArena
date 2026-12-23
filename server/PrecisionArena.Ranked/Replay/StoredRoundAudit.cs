@@ -66,7 +66,7 @@ public static class StoredRoundAudit
         // Stored data may be corrupt in ways no list of exception types covers, and one bad round must not stop a run.
         catch (Exception ex)
         {
-            mismatches.Add("replay: unreadable: " + ex.Message);
+            mismatches.Add($"replay: unreadable: {ex.GetType().Name}: {ex.Message}");
         }
 
         if (mismatches.Count > RankedAudit.MaxMismatches)
@@ -137,5 +137,6 @@ public static class StoredRoundAudit
         }
     }
 
-    private static string Format<T>(T value) => Convert.ToString(value, CultureInfo.InvariantCulture) ?? "null";
+    // Convert.ToString gives an empty string for null.
+    private static string Format<T>(T value) => value is null ? "null" : Convert.ToString(value, CultureInfo.InvariantCulture)!;
 }
