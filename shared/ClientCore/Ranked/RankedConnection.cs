@@ -27,6 +27,7 @@ public sealed class RankedConnection : IDisposable
     private readonly IRankedTransport _transport;
     private readonly object _gate = new();
     private readonly ConcurrentQueue<(RankedServerMessage Message, long ReceiptUs)> _inbox = new();
+    private readonly ConcurrentQueue<LeaderboardPageMessage> _pages = new();
     private readonly Channel<RankedClientMessage> _outbox = Channel.CreateUnbounded<RankedClientMessage>(new UnboundedChannelOptions { SingleReader = true });
     private readonly CancellationTokenSource _lifetime = new();
     private TaskCompletionSource<WelcomeMessage>? _welcome;
@@ -190,6 +191,9 @@ public sealed class RankedConnection : IDisposable
         return false;
     }
 
+    /// <summary>The next board page. They're kept apart because the round session drains <see cref="TryDequeue"/> and drops what it doesn't know.</summary>
+    public bool TryDequeueLeaderboard(out LeaderboardPageMessage page) => _pages.TryDequeue(out page!);
+
     public void Dispose()
     {
         if (Interlocked.Exchange(ref _disposed, 1) != 0)
@@ -212,6 +216,9 @@ public sealed class RankedConnection : IDisposable
             case PingMessage ping:
                 Volatile.Write(ref _lastRttMs, ping.RttMs);
                 Post(new PongMessage { PingId = ping.PingId });
+                return;
+            case LeaderboardPageMessage page:
+                _pages.Enqueue(page);
                 return;
             case WelcomeMessage welcome when SetReady(welcome):
                 _welcome?.TrySetResult(welcome);

@@ -10,6 +10,11 @@
   <ItemGroup>
     <ProjectReference Include="../../server/PrecisionArena.Server/PrecisionArena.Server.csproj" />
   </ItemGroup>
+  <!-- The store records, without referencing Ranked.TestSupport and everything it brings. -->
+  <ItemGroup>
+    <Compile Include="../Ranked.TestSupport/StoreRecords.cs;../Ranked.TestSupport/TempFolder.cs" LinkBase="Support" />
+    <None Include="../fixtures/ranked_rounds/*.json" LinkBase="fixtures/ranked_rounds" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
   <ItemGroup>
     <PackageReference Include="coverlet.msbuild" Version="[10.1.1]">
       <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>

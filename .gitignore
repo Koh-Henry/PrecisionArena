@@ -9,3 +9,7 @@ export_credentials.cfg
 .DS_Store
 .vs/
 .idea/
+*.db
+*.db-wal
+*.db-shm
+*.db.partial

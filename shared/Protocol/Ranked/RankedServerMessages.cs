@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using System.Text.Json.Serialization;
 
 namespace PrecisionArena.Protocol;
@@ -14,6 +15,7 @@ namespace PrecisionArena.Protocol;
 [JsonDerivedType(typeof(ServerErrorMessage), "error")]
 [JsonDerivedType(typeof(ChannelOfferMessage), "channelOffer")]
 [JsonDerivedType(typeof(BoundMessage), "bound")]
+[JsonDerivedType(typeof(LeaderboardPageMessage), "leaderboardPage")]
 public abstract record RankedServerMessage;
 
 /// <summary>Chaos target state in Q8 subunits (as ChaosState without its timer).</summary>
@@ -129,3 +131,23 @@ public sealed record ChannelOfferMessage : RankedServerMessage
 
 /// <summary>Answers a successful <c>bind</c> on the channel.</summary>
 public sealed record BoundMessage : RankedServerMessage;
+
+public sealed record LeaderboardEntryDto
+{
+    public required int Rank { get; init; }
+    public required ulong SteamId { get; init; }
+    public required int Score { get; init; }
+    public required int Misses { get; init; }
+
+    /// <summary>When the round was stored, in Unix milliseconds (UTC).</summary>
+    public required long AchievedUtcMs { get; init; }
+}
+
+/// <summary>Answers one <c>leaderboard</c>. With <see cref="Refused"/> set there are no entries.</summary>
+public sealed record LeaderboardPageMessage : RankedServerMessage
+{
+    public required int RequestId { get; init; }
+    public required IReadOnlyList<LeaderboardEntryDto> Entries { get; init; }
+    public required LeaderboardEntryDto? YourEntry { get; init; }
+    public required string? Refused { get; init; }
+}
