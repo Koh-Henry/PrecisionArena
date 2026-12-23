@@ -1,3 +1,5 @@
+using System.Collections.Generic;
+
 namespace PrecisionArena.Protocol;
 
 /// <summary>
@@ -10,6 +12,7 @@ public static class RankedPayloadLimits
     public const int MaxRttMs = 60_000;
 
     private const string NullPayload = "null payload";
+    private const long MaxUtcMs = 253_402_300_799_999; // 9999-12-31T23:59:59.999Z
     private const long StateMinX = PayloadLimits.MinX * 256L;
     private const long StateMaxXExclusive = PayloadLimits.MaxXExclusive * 256L;
     private const long StateMinY = PayloadLimits.MinY * 256L;
@@ -36,6 +39,7 @@ public static class RankedPayloadLimits
             ?? (RankedStopReasons.IsKnown(m.Reason) ? null : "Reason unknown"),
         PongMessage m => Count("PingId", m.PingId),
         BindMessage m => ValidateToken(m.Token),
+        LeaderboardMessage m => ValidateLeaderboard(m),
         _ => null,
     };
 
@@ -74,6 +78,7 @@ public static class RankedPayloadLimits
             ?? ValidateToken(m.Token),
         ServerErrorMessage m => (RankedErrorCodes.IsKnown(m.Code) ? null : "Code unknown")
             ?? Text("Message", m.Message, PayloadLimits.MaxMessageLength),
+        LeaderboardPageMessage m => ValidateLeaderboardPage(m),
         _ => null,
     };
 
@@ -105,6 +110,72 @@ public static class RankedPayloadLimits
             ?? (m.MeanAcquisitionTicksX1000 is { } mean ? Count("MeanAcquisitionTicksX1000", mean) : null)
             ?? (m.Rank is { } rank ? Range("Rank", rank, 1, int.MaxValue) : null);
     }
+
+    private static string? ValidateLeaderboard(LeaderboardMessage m)
+    {
+        if (Count("RequestId", m.RequestId) is { } badId)
+            return badId;
+        if (m.Kind is not (RankedLeaderboardKinds.Top or RankedLeaderboardKinds.Friends))
+            return "Kind unknown";
+        if (m.FriendIds is null)
+            return "FriendIds is null";
+        bool top = m.Kind == RankedLeaderboardKinds.Top;
+        bool offsetOk = top
+            ? m.Offset >= 0 && m.Offset < RankedProtocol.LeaderboardTopCount && m.Offset % RankedProtocol.LeaderboardPageSize == 0
+            : m.Offset == 0;
+        if (!offsetOk)
+            return "Offset out of range";
+        if (top)
+            return m.FriendIds.Count == 0 ? null : "FriendIds must be empty for top";
+        if (m.FriendIds.Count > RankedProtocol.LeaderboardPageSize)
+            return "FriendIds too long";
+        var seen = new HashSet<ulong>();
+        foreach (ulong id in m.FriendIds)
+        {
+            if (id == 0)
+                return "FriendIds holds a zero";
+            if (!seen.Add(id))
+                return "FriendIds holds a repeat";
+        }
+        return null;
+    }
+
+    private static string? ValidateLeaderboardPage(LeaderboardPageMessage m)
+    {
+        if (Count("RequestId", m.RequestId) is { } badId)
+            return badId;
+        if (m.Entries is null)
+            return "Entries is null";
+        if (m.Refused is not null)
+        {
+            if (!RankedBoardRefusals.IsKnown(m.Refused))
+                return "Refused unknown";
+            return m.Entries.Count == 0 && m.YourEntry is null ? null : "a refusal carries no entries";
+        }
+        if (m.Entries.Count > RankedProtocol.LeaderboardPageSize)
+            return "Entries too long";
+        var seen = new HashSet<ulong>();
+        int lastRank = 0;
+        foreach (LeaderboardEntryDto entry in m.Entries)
+        {
+            if (ValidateEntry(entry) is { } badEntry)
+                return badEntry;
+            if (entry.Rank < lastRank)
+                return "Entries out of order";
+            if (!seen.Add(entry.SteamId))
+                return "Entries holds a repeat";
+            lastRank = entry.Rank;
+        }
+        return m.YourEntry is null ? null : ValidateEntry(m.YourEntry);
+    }
+
+    private static string? ValidateEntry(LeaderboardEntryDto? e) => e is null
+        ? "Entry is null"
+        : Range("Entry.Rank", e.Rank, 1, int.MaxValue)
+            ?? (e.SteamId == 0 ? "Entry.SteamId out of range" : null)
+            ?? Count("Entry.Score", e.Score)
+            ?? Count("Entry.Misses", e.Misses)
+            ?? (e.AchievedUtcMs is < 0 or > MaxUtcMs ? "Entry.AchievedUtcMs out of range" : null);
 
     private static string? ValidateTiming(TimingRulesDto? t) => t is null
         ? "Timing is null"

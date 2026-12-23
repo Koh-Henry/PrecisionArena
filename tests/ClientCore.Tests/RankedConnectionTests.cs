@@ -270,4 +270,19 @@ public class RankedConnectionTests
 
         Assert.Equal(code, failure.Code);
     }
+
+    [Fact]
+    public async Task A_leaderboard_page_is_queued_apart_from_round_messages()
+    {
+        var (transport, connection, _) = await ReadyAsync();
+        using (connection)
+        {
+            transport.Deliver(new LeaderboardPageMessage { RequestId = 7, Entries = [], YourEntry = null, Refused = null });
+
+            Assert.False(connection.TryDequeue(out _, out _));
+            Assert.True(connection.TryDequeueLeaderboard(out var page));
+            Assert.Equal(7, page.RequestId);
+            Assert.False(connection.TryDequeueLeaderboard(out _));
+        }
+    }
 }
