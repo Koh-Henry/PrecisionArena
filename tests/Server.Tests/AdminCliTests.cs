@@ -262,6 +262,148 @@ public class AdminCliTests
     }
 
     [Fact]
+    public void Forget_that_could_not_empty_the_log_is_finished_by_running_it_again()
+    {
+        using var store = new Store();
+        using SqliteConnection server = RankedDatabase.OpenForServer(store.Path).Connect();
+        RankedRoundRecord record = StoreRecords.Genuine();
+        store.Add(record);
+        PackedReplay replay = StoredReplay.Pack(record);
+        byte[] steam = BitConverter.GetBytes(record.Envelope.SteamId);
+        Array.Reverse(steam);
+        byte[][] traces = [steam, replay.Gzip[16..48], replay.Sha256];
+        string[] args = ["forget", Text(record.Envelope.SteamId), "--yes"];
+        var error = new StringWriter();
+
+        using (SqliteTransaction reading = server.BeginTransaction(deferred: true))
+        {
+            using SqliteCommand read = server.CreateCommand();
+            read.CommandText = "SELECT COUNT(*) FROM rounds";
+            read.ExecuteScalar();
+
+            Assert.Equal(AdminCli.Failed, AdminCli.Run(args, store.Path, new StringWriter(), error, TimeSpan.Zero));
+        }
+
+        Assert.Contains("run the same command again", error.ToString(), StringComparison.Ordinal);
+        Assert.Contains("stopping the server first", error.ToString(), StringComparison.Ordinal);
+        Assert.Contains(traces, store.FilesHold);
+
+        Assert.Equal(AdminCli.UnknownId, store.Run(args).Code);
+
+        Assert.All(traces, trace => Assert.False(store.FilesHold(trace)));
+    }
+
+    [Fact]
+    public void Forgetting_an_unknown_player_says_when_the_log_cannot_be_emptied()
+    {
+        using var store = new Store();
+        using SqliteConnection server = RankedDatabase.OpenForServer(store.Path).Connect();
+        using SqliteTransaction reading = server.BeginTransaction(deferred: true);
+        using SqliteCommand read = server.CreateCommand();
+        read.CommandText = "SELECT COUNT(*) FROM rounds";
+        read.ExecuteScalar();
+        store.Add(StoreRecords.Completed(6, 900, 0)); // the log now holds more than the reader has seen
+        var error = new StringWriter();
+
+        int code = AdminCli.Run(["forget", "5", "--yes"], store.Path, new StringWriter(), error, TimeSpan.Zero);
+
+        Assert.Equal(AdminCli.UnknownId, code);
+        Assert.Contains("run the same command again", error.ToString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Verify_all_prints_board_mismatches_with_no_read_open()
+    {
+        using var store = new Store();
+        store.AddGenuine();
+        store.Sql("UPDATE boards SET score=score+1");
+        var busy = new List<long>();
+        var output = new WatchedWriter(line =>
+        {
+            if (line.StartsWith("board entry", StringComparison.Ordinal))
+            {
+                // A pager may stop here for minutes: the log must still be free to be emptied.
+                store.Sql("INSERT INTO players(steam_id) VALUES(9)");
+                busy.Add((long)store.Scalar("PRAGMA wal_checkpoint(TRUNCATE)")!);
+            }
+        });
+
+        AdminCli.Run(["verify", "--all"], store.Path, output, new StringWriter());
+
+        Assert.Equal([0L], busy);
+    }
+
+    [Fact]
+    public void Rounds_saved_by_the_servers_store_verify_clean()
+    {
+        using var folder = new TempFolder();
+        string path = folder.File("r.db");
+        using var server = new SqliteRoundStore(RankedDatabase.OpenForServer(path));
+        RankedRoundRecord record = StoreRecords.Genuine();
+        server.Save(server.SignIn(record.Envelope.SteamId).PlayerId, record);
+
+        var (code, output, _) = Run(path, "verify", "--all");
+
+        Assert.Equal(AdminCli.Done, code);
+        Assert.Contains("1 ok, 0 failed", output, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Unblock_keeps_a_player_who_has_signed_in()
+    {
+        using var folder = new TempFolder();
+        string path = folder.File("r.db");
+        using var server = new SqliteRoundStore(RankedDatabase.OpenForServer(path));
+        long id = server.SignIn(5).PlayerId;
+
+        Assert.Equal(AdminCli.Done, Run(path, "block", "5").Code);
+        Assert.Equal(AdminCli.Done, Run(path, "unblock", "5").Code);
+
+        PlayerSignIn again = server.SignIn(5);
+        Assert.Equal((id, false), (again.PlayerId, again.Blocked));
+    }
+
+    [Fact]
+    public void A_forgotten_blocked_player_still_cannot_sign_in_and_has_a_new_id()
+    {
+        using var folder = new TempFolder();
+        string path = folder.File("r.db");
+        using var server = new SqliteRoundStore(RankedDatabase.OpenForServer(path));
+        long id = server.SignIn(5).PlayerId;
+        server.Save(id, StoreRecords.Completed(5, 900, 0));
+        Run(path, "block", "5");
+
+        Assert.Equal(AdminCli.Done, Run(path, "forget", "5", "--yes").Code);
+
+        PlayerSignIn again = server.SignIn(5);
+        Assert.True(again.Blocked);
+        Assert.NotEqual(id, again.PlayerId);
+    }
+
+    [Fact]
+    public void Verify_all_reports_a_board_entry_left_behind_by_an_invalidated_round()
+    {
+        using var folder = new TempFolder();
+        string path = folder.File("r.db");
+        RankedDatabase database = RankedDatabase.OpenForServer(path);
+        using var server = new SqliteRoundStore(database);
+        RankedRoundRecord record = StoreRecords.Genuine();
+        server.Save(server.SignIn(record.Envelope.SteamId).PlayerId, record);
+        using (SqliteConnection c = database.Connect())
+        {
+            // By hand, because invalidate would take the entry with it.
+            using SqliteCommand flag = c.CreateCommand();
+            flag.CommandText = "UPDATE rounds SET invalidated=1";
+            flag.ExecuteNonQuery();
+        }
+
+        var (code, output, _) = Run(path, "verify", "--all");
+
+        Assert.Equal(AdminCli.Failed, code);
+        Assert.Contains("board entry of 76561198000000001", output, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void Forgetting_a_blocked_player_keeps_only_the_block()
     {
         using var store = new Store();
@@ -418,6 +560,15 @@ public class AdminCliTests
         var error = new StringWriter();
         int code = AdminCli.Run(args, path, output, error);
         return (code, output.ToString(), error.ToString());
+    }
+
+    private sealed class WatchedWriter(Action<string> written) : StringWriter
+    {
+        public override void WriteLine(string? value)
+        {
+            written(value ?? string.Empty);
+            base.WriteLine(value);
+        }
     }
 
     /// <summary>A database in its own folder, filled the way the server's store fills it.</summary>

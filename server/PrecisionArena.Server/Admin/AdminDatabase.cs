@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
 using System.IO;
@@ -15,7 +16,6 @@ namespace PrecisionArena.Server;
 /// </summary>
 internal sealed class AdminDatabase
 {
-    private static readonly TimeSpan CheckpointPatience = TimeSpan.FromSeconds(30);
     private static readonly TimeSpan CheckpointPause = TimeSpan.FromMilliseconds(500);
 
     // LEFT JOINs, so that a round without its player or replay is reported and not passed over.
@@ -43,12 +43,14 @@ internal sealed class AdminDatabase
     private readonly RankedDatabase _db;
     private readonly TextWriter _output;
     private readonly TextWriter _error;
+    private readonly TimeSpan _checkpointPatience;
 
-    public AdminDatabase(RankedDatabase db, TextWriter output, TextWriter error)
+    public AdminDatabase(RankedDatabase db, TextWriter output, TextWriter error, TimeSpan checkpointPatience)
     {
         _db = db;
         _output = output;
         _error = error;
+        _checkpointPatience = checkpointPatience;
     }
 
     public int Verify(long roundId)
@@ -91,18 +93,23 @@ internal sealed class AdminDatabase
             after = seq;
         }
 
-        int wrong = 0;
+        // Read to the end before printing: a paused pager must not leave a read open, which would hold back the log.
+        var wrong = new List<(ulong SteamId, string Board)>();
         using (SqliteCommand command = Command(c, WrongEntries))
         using (SqliteDataReader r = command.ExecuteReader())
         {
             while (r.Read())
             {
-                wrong++;
-                Say($"board entry of {Text(unchecked((ulong)r.GetInt64(0)))} on {r.GetString(1)}: not their best round");
+                wrong.Add((unchecked((ulong)r.GetInt64(0)), r.GetString(1)));
             }
         }
 
-        return Report(totals, wrong);
+        foreach ((ulong steamId, string board) in wrong)
+        {
+            Say($"board entry of {Text(steamId)} on {board}: not their best round");
+        }
+
+        return Report(totals, wrong.Count);
     }
 
     /// <summary>Flags the round, or clears the flag when <paramref name="reason"/> is null, and works out the entry again.</summary>
@@ -186,17 +193,28 @@ internal sealed class AdminDatabase
         using SqliteConnection c = _db.Connect();
         using (SqliteTransaction t = c.BeginTransaction(deferred: !yes))
         {
-            long id;
-            bool blocked;
+            long id = 0;
+            bool found, blocked = false;
             using (SqliteCommand find = Command(c, "SELECT id, blocked FROM players WHERE steam_id = $steam", ("$steam", steam)))
             using (SqliteDataReader r = find.ExecuteReader())
             {
-                if (!r.Read())
+                found = r.Read();
+                if (found)
                 {
-                    return Unknown("Steam ID");
+                    (id, blocked) = (r.GetInt64(0), r.GetInt64(1) != 0);
+                }
+            }
+
+            if (!found)
+            {
+                t.Rollback(); // no checkpoint can run inside a transaction
+                if (yes)
+                {
+                    // An earlier forget may have deleted the player and then failed to empty the log.
+                    EmptyTheLog(c);
                 }
 
-                (id, blocked) = (r.GetInt64(0), r.GetInt64(1) != 0);
+                return Unknown("Steam ID");
             }
 
             long rounds = Count(c, "SELECT COUNT(*) FROM rounds WHERE player_id = $id", id);
@@ -315,9 +333,10 @@ internal sealed class AdminDatabase
         var waited = Stopwatch.StartNew();
         while ((long)Scalar(c, "PRAGMA wal_checkpoint(TRUNCATE)")! != 0)
         {
-            if (waited.Elapsed >= CheckpointPatience)
+            if (waited.Elapsed >= _checkpointPatience)
             {
-                AdminCli.Line(_error, "deleted data may still be in the log file until the next checkpoint");
+                AdminCli.Line(_error, 
+                    "deleted data may still be in the log file: run the same command again; stopping the server first makes it certain");
                 return AdminCli.Failed;
             }
 

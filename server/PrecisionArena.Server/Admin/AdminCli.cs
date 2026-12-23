@@ -31,7 +31,12 @@ public static class AdminCli
         "A reason is 1 to 200 characters without control characters.",
     ];
 
-    public static int Run(IReadOnlyList<string> args, string databasePath, TextWriter output, TextWriter error)
+    public static int Run(IReadOnlyList<string> args, string databasePath, TextWriter output, TextWriter error) =>
+        Run(args, databasePath, output, error, TimeSpan.FromSeconds(30));
+
+    /// <param name="checkpointPatience">How long <c>forget</c> keeps trying to empty the log; tests shorten it.</param>
+    internal static int Run(
+        IReadOnlyList<string> args, string databasePath, TextWriter output, TextWriter error, TimeSpan checkpointPatience)
     {
         ArgumentNullException.ThrowIfNull(args);
         ArgumentNullException.ThrowIfNull(output);
@@ -50,7 +55,7 @@ public static class AdminCli
         Line(error, "database: " + databasePath);
         try
         {
-            return command(new AdminDatabase(RankedDatabase.OpenForAdmin(databasePath), output, error));
+            return command(new AdminDatabase(RankedDatabase.OpenForAdmin(databasePath), output, error, checkpointPatience));
         }
         catch (RankedDatabaseException e)
         {
