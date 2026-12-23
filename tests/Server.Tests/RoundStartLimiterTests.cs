@@ -57,6 +57,44 @@ public class RoundStartLimiterTests
     }
 
     [Fact]
+    public void A_clock_that_steps_back_counts_as_the_latest_time_seen()
+    {
+        const long Later = 100_000_000;
+        var limiter = new RoundStartLimiter(10, 3000);
+        Assert.True(limiter.TryStart(Player + 1, Later));
+
+        for (int i = 0; i < 10; i++)
+        {
+            Assert.True(limiter.TryStart(Player, 0));
+        }
+
+        Assert.False(limiter.TryStart(Player, Later));
+    }
+
+    [Fact]
+    public void A_long_idle_player_gets_the_burst_and_no_more()
+    {
+        var limiter = Drained(0);
+
+        for (int i = 0; i < 10; i++)
+        {
+            Assert.True(limiter.TryStart(Player, 3_600_000_000));
+        }
+
+        Assert.False(limiter.TryStart(Player, 3_600_000_000));
+    }
+
+    [Fact]
+    public void Part_of_an_interval_is_kept_towards_the_next_start()
+    {
+        var limiter = Drained(0);
+
+        Assert.True(limiter.TryStart(Player, IntervalUs));
+        Assert.False(limiter.TryStart(Player, IntervalUs * 3 / 2));
+        Assert.True(limiter.TryStart(Player, IntervalUs * 2));
+    }
+
+    [Fact]
     public void Full_buckets_are_dropped()
     {
         var limiter = new RoundStartLimiter(10, 3000);
