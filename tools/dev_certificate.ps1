@@ -33,3 +33,5 @@ finally {
 }
 
 Write-Output "Set the server's certificate with: `$env:Ranked__CertificatePath = '$pfxPath'"
+$dbPath = [System.IO.Path]::GetFullPath((Join-Path $root 'artifacts/dev-ranked.db'))
+Write-Output "Set the server's database with: `$env:Ranked__DatabasePath = '$dbPath'"
