@@ -75,7 +75,7 @@ public class ShutdownTests
         await StopRoundAsync(other, roundIds[1]);
         await stopping.WaitAsync(Timeout);
         Assert.True(watch.Elapsed < TimeSpan.FromMilliseconds(LongDrainMs), $"stopping took {watch.Elapsed}, though the last round had ended");
-        Assert.Empty(StoredRounds.AuditFailures(server.Store));
+        Assert.Empty(StoredRounds.AuditFailures(server.Store, 2));
     }
 
     [Fact]
@@ -309,8 +309,11 @@ public class ShutdownTests
     public async Task The_hosts_shutdown_timeout_is_the_drain_and_fifteen_seconds()
     {
         using var certificate = TestCertificates.CreateServer();
+        using var folder = new TempFolder();
+        using var store = new TestStore(folder.File("ranked.db"));
         await using var app = RankedServerHost.Build(
-            new RankedServerOptions { ListenAddress = "127.0.0.1", Port = 0 }, certificate, new FakeIdentityVerifier(), new InMemoryRoundStore());
+            new RankedServerOptions { ListenAddress = "127.0.0.1", Port = 0, DatabasePath = folder.File("ranked.db") },
+            certificate, new FakeIdentityVerifier(), store);
 
         Assert.Equal(TimeSpan.FromSeconds(70 + 15), app.Services.GetRequiredService<IOptions<HostOptions>>().Value.ShutdownTimeout);
     }

@@ -10,6 +10,7 @@
   </PropertyGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="PrecisionArena.Server.Tests" />
+    <InternalsVisibleTo Include="PrecisionArena.Ranked.TestSupport" />
   </ItemGroup>
   <!-- The ranked host. It must never reference ClientCore or a test assembly; Server.Tests pins that. -->
   <ItemGroup>

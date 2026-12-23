@@ -1,4 +1,5 @@
 using System;
+using System.IO;
 using System.Net;
 using System.Net.WebSockets;
 using System.Security.Authentication;
@@ -29,14 +30,18 @@ public static class RankedServerHost
     /// <summary>What the host's shutdown timeout leaves, after the drain, for closing the last connections and services.</summary>
     private static readonly TimeSpan ShutdownMargin = TimeSpan.FromSeconds(15);
 
-    /// <summary><paramref name="blockList"/> defaults to <see cref="EmptyBlockList.Instance"/>; <paramref name="logging"/> adjusts the host's logging.</summary>
+    /// <summary>
+    /// <paramref name="logging"/> adjusts the host's logging; <paramref name="freeBytes"/> defaults to the free space on the
+    /// disk that holds <see cref="RankedServerOptions.DatabasePath"/>. The store stays the caller's: it may only be
+    /// disposed once the host's <see cref="RoundWriter"/> has finished.
+    /// </summary>
     public static WebApplication Build(
         RankedServerOptions options,
         X509Certificate2 certificate,
         IIdentityVerifier verifier,
         IRoundStore store,
-        IBlockList? blockList = null,
-        Action<ILoggingBuilder>? logging = null)
+        Action<ILoggingBuilder>? logging = null,
+        Func<long>? freeBytes = null)
     {
         ArgumentNullException.ThrowIfNull(options);
         ArgumentNullException.ThrowIfNull(certificate);
@@ -77,6 +82,39 @@ public static class RankedServerHost
             throw new ArgumentOutOfRangeException(nameof(options), options.ChannelMaxUnverifiedPerAddressPerSecond, "Ranked:ChannelMaxUnverifiedPerAddressPerSecond must be at least 1.");
         }
 
+        if (options.MinFreeDiskMb < 0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(options), options.MinFreeDiskMb, "Ranked:MinFreeDiskMb must not be negative.");
+        }
+
+        if (options.RoundStartBurst < 1)
+        {
+            throw new ArgumentOutOfRangeException(nameof(options), options.RoundStartBurst, "Ranked:RoundStartBurst must be at least 1.");
+        }
+
+        if (options.RoundStartIntervalMs < 1)
+        {
+            throw new ArgumentOutOfRangeException(nameof(options), options.RoundStartIntervalMs, "Ranked:RoundStartIntervalMs must be at least 1.");
+        }
+
+        if (options.StoreWatchIntervalMs < 1)
+        {
+            throw new ArgumentOutOfRangeException(nameof(options), options.StoreWatchIntervalMs, "Ranked:StoreWatchIntervalMs must be at least 1.");
+        }
+
+        if (!Path.IsPathFullyQualified(options.DatabasePath))
+        {
+            throw new ArgumentException("Ranked:DatabasePath must be an absolute path.", nameof(options));
+        }
+
+        if (freeBytes is null)
+        {
+            // DriveInfo wants a drive on Windows and takes any path elsewhere.
+            string folder = Path.GetDirectoryName(options.DatabasePath)!;
+            var drive = new DriveInfo(OperatingSystem.IsWindows() ? Path.GetPathRoot(folder)! : folder);
+            freeBytes = () => drive.AvailableFreeSpace;
+        }
+
         // Built now, so a cap below one fails the build rather than the first connection.
         var registry = new ConnectionRegistry<PlayerConnection>(maxConnections: options.MaxConnections, maxConnectionsPerAddress: options.MaxConnectionsPerAddress, maxRounds: options.MaxRounds);
         var address = IPAddress.Parse(options.ListenAddress);
@@ -89,8 +127,17 @@ public static class RankedServerHost
         builder.Services.AddSingleton(options);
         builder.Services.AddSingleton(verifier);
         builder.Services.AddSingleton(store);
-        builder.Services.AddSingleton(blockList ?? EmptyBlockList.Instance);
         builder.Services.AddSingleton(registry);
+
+        // First of the hosted services: they stop in reverse order, so it stops last, after Kestrel and the scheduler,
+        // and whatever they ended on the way down is still saved.
+        builder.Services.AddSingleton(services => new RoundWriter(store.Save, services.GetRequiredService<ILogger<RoundWriter>>()));
+        builder.Services.AddHostedService(services => services.GetRequiredService<RoundWriter>());
+        builder.Services.AddSingleton(new RoundStartLimiter(options.RoundStartBurst, options.RoundStartIntervalMs));
+        builder.Services.AddSingleton(services => new StoreWatch(
+            () => registry.SignedIn(), store.BlockedById, freeBytes, options.MinFreeDiskMb * 1024L * 1024L,
+            TimeSpan.FromMilliseconds(options.StoreWatchIntervalMs), services.GetRequiredService<ILogger<StoreWatch>>()));
+        builder.Services.AddHostedService(services => services.GetRequiredService<StoreWatch>());
         builder.Services.AddSingleton<ServerStats>();
         builder.Services.AddHostedService<ServerStatsLog>();
         logging?.Invoke(builder.Logging);
@@ -182,7 +229,9 @@ public static class RankedServerHost
                 services.GetRequiredService<RoundScheduler>(),
                 registry,
                 services.GetRequiredService<ServerStats>(),
-                services.GetRequiredService<IBlockList>(),
+                services.GetRequiredService<RoundWriter>(),
+                services.GetRequiredService<RoundStartLimiter>(),
+                services.GetRequiredService<StoreWatch>(),
                 services.GetService<ChannelTokens<PlayerConnection>>(),
                 listener is null ? 0 : options.ChannelAdvertisedPort ?? listener.Port,
                 services.GetRequiredService<ILogger<PlayerConnection>>());

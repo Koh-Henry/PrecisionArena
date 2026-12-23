@@ -56,8 +56,8 @@ public sealed class ConnectionRegistry<TConnection> where TConnection : class
     }
 
     /// <summary>
-    /// Places taken by rounds: those running and, while draining, those that have ended but whose game doesn't have the
-    /// result yet.
+    /// Places taken by rounds: those running, those completed and waiting to be saved and, while draining, those that
+    /// have ended but whose game doesn't have the result yet.
     /// </summary>
     public int RunningRounds
     {

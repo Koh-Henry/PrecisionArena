@@ -26,8 +26,10 @@ namespace PrecisionArena.Server;
 /// <see cref="OnChannelReceipt"/>. The same goes for the <see cref="ConnectionRegistry{TConnection}"/>, whose lock calls
 /// nothing: its drain tokens call in here with that lock released. No thread ever holds two connections'
 /// <see cref="_gate"/>: a connection a sign-in displaces is told only once the new connection's lock is released.
+/// <see cref="_gate"/> may be held while the <see cref="RoundWriter"/> takes a round, whose thread calls back holding no
+/// lock. No store call is ever made under it.
 /// </remarks>
-internal sealed class PlayerConnection : ITickable, IFrameSink
+internal sealed class PlayerConnection : ITickable, IFrameSink, IWatchedPlayer
 {
     private const string ChannelDetachedReason = "detached";
     private const string ConnectionClosedReason = "the connection closed";
@@ -49,7 +51,10 @@ internal sealed class PlayerConnection : ITickable, IFrameSink
     private readonly RoundScheduler _scheduler;
     private readonly ConnectionRegistry<PlayerConnection> _registry;
     private readonly ServerStats _stats;
-    private readonly IBlockList _blockList;
+    private readonly RoundWriter _writer;
+    private readonly RoundStartLimiter _startLimiter;
+    private readonly StoreWatch _watch;
+    private volatile PlayerAccess _access;
     private readonly ChannelTokens<PlayerConnection>? _channelTokens;
     private readonly int _channelPort;
     private readonly ILogger<PlayerConnection> _logger;
@@ -62,6 +67,7 @@ internal sealed class PlayerConnection : ITickable, IFrameSink
     // Guarded by _gate.
     private ConnectionState _state = ConnectionState.AwaitingHello;
     private ulong? _steamId;
+    private long? _playerId;
     private ClientClaims? _claims;
     private IDisposable? _identitySession;
     private string? _withdrawnWhileVerifying;
@@ -76,6 +82,9 @@ internal sealed class PlayerConnection : ITickable, IFrameSink
     private bool _holdsRoundPlace;
     private int _shotsInRound;
     private bool _draining;
+
+    // A completed round's result while the writer stores it; its round place is held meanwhile.
+    private RoundEndedMessage? _unsaved;
 
     // Set once a round has ended on the channel during the drain: its roundEnded's sequence there, and when to stop waiting
     // for the game to acknowledge it.
@@ -104,7 +113,9 @@ internal sealed class PlayerConnection : ITickable, IFrameSink
         RoundScheduler scheduler,
         ConnectionRegistry<PlayerConnection> registry,
         ServerStats stats,
-        IBlockList blockList,
+        RoundWriter writer,
+        RoundStartLimiter startLimiter,
+        StoreWatch watch,
         ChannelTokens<PlayerConnection>? channelTokens,
         int channelPort,
         ILogger<PlayerConnection> logger)
@@ -115,7 +126,9 @@ internal sealed class PlayerConnection : ITickable, IFrameSink
         _scheduler = scheduler;
         _registry = registry;
         _stats = stats;
-        _blockList = blockList;
+        _writer = writer;
+        _startLimiter = startLimiter;
+        _watch = watch;
         _channelTokens = channelTokens;
         _channelPort = channelPort;
         _logger = logger;
@@ -129,13 +142,30 @@ internal sealed class PlayerConnection : ITickable, IFrameSink
     /// <summary>Which way a message from the game came in.</summary>
     private enum MessagePath { Wss, Channel }
 
+    /// <summary>The store's id for the signed-in player, or null before that. Read by the <see cref="StoreWatch"/>'s thread.</summary>
+    public long? PlayerId
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return _playerId;
+            }
+        }
+    }
+
+    public void SetAccess(PlayerAccess access) => _access = access;
+
     /// <summary>The path rounds and pings use: the channel once switched, otherwise WSS. Read it under <see cref="_gate"/>.</summary>
     private MessagePath PathInUse => _switched ? MessagePath.Channel : MessagePath.Wss;
+
+    /// <summary>A round runs, or one has completed and its result waits to be stored: everything that waits for a round waits for both.</summary>
+    private bool RoundOrResultPendingLocked => _round is not null || _unsaved is not null;
 
     /// <summary>
     /// Runs the connection until it has closed. The registry's drain closes it with serverShutdown: as the drain starts
     /// when no round is running, otherwise once its round has ended and the game has had its result, and at the latest as
-    /// the drain ends.
+    /// the drain ends. A completed round's result waits for its save, which outlives the connection if it has to.
     /// </summary>
     public async Task RunAsync(CancellationToken aborted)
     {
@@ -179,7 +209,8 @@ internal sealed class PlayerConnection : ITickable, IFrameSink
     {
         lock (_gate)
         {
-            if (_round is null)
+            // A result still waiting for the game's acknowledgement was stored just before the drain got here.
+            if (!RoundOrResultPendingLocked && _resultSequence is null)
             {
                 FailStoppingLocked();
             }
@@ -299,7 +330,7 @@ internal sealed class PlayerConnection : ITickable, IFrameSink
     {
         lock (_gate)
         {
-            if (_state != ConnectionState.Ready || _round is not null || _channel is not null)
+            if (_state != ConnectionState.Ready || RoundOrResultPendingLocked || _channel is not null)
             {
                 return false;
             }
@@ -413,7 +444,7 @@ internal sealed class PlayerConnection : ITickable, IFrameSink
     /// <summary>The game has acknowledged <c>bound</c>. A round already running over WSS keeps it there, and the channel is let go.</summary>
     private bool TrySwitchLocked()
     {
-        if (_round is not null)
+        if (RoundOrResultPendingLocked)
         {
             DetachChannelLocked("a round started over WSS before the switch");
             return false;
@@ -572,7 +603,7 @@ internal sealed class PlayerConnection : ITickable, IFrameSink
 
     private void OnStartRoundLocked(long arrivalUs)
     {
-        if (_round is not null)
+        if (RoundOrResultPendingLocked)
         {
             PostLocked(new ServerErrorMessage { Code = RankedErrorCodes.Busy, Message = "a round is already running" });
             return;
@@ -624,9 +655,10 @@ internal sealed class PlayerConnection : ITickable, IFrameSink
     {
         if (_round is not { } round)
         {
-            // No round, so nothing records it: the decision names the shot's own round.
-            PostLocked(RoundMessages.ToMessage(
-                shot.RoundId, new ShotDecidedEvent(shot.Sequence, ShotStatus.Rejected, RankedRejectReasons.NotRunning, shot.TargetId, 0, 0)));
+            // No round, so nothing records it: the decision names the shot's own round, and carries the counts of a round
+            // that has completed and whose result the game hasn't had yet.
+            PostLocked(RoundMessages.ToMessage(shot.RoundId, new ShotDecidedEvent(
+                shot.Sequence, ShotStatus.Rejected, RankedRejectReasons.NotRunning, shot.TargetId, _unsaved?.Hits ?? 0, _unsaved?.Misses ?? 0)));
             return;
         }
 
@@ -667,21 +699,40 @@ internal sealed class PlayerConnection : ITickable, IFrameSink
 
     /// <summary>
     /// Takes what one <see cref="RankedRound"/> call returned, once it has returned: a round that has just ended is
-    /// cleared and saved, exactly once, and then the call's events go out in order. While the server drains, the connection
-    /// closes behind them: at once over WSS, where the closing error follows them in order, but on the channel only once the
-    /// game has acknowledged roundEnded (see <see cref="TickReadyLocked"/>), because that error goes over WSS and could
-    /// overtake it. Until then the round keeps its place, so the drain waits too.
+    /// cleared and queued for the <see cref="RoundWriter"/>, exactly once, and then the call's events go out in order, all
+    /// but a completed round's <c>roundEnded</c>, which <see cref="OnSaved"/> posts once it is stored. While the server
+    /// drains, the connection closes behind an aborted round's events: at once over WSS, where the closing error follows
+    /// them in order, but on the channel only once the game has acknowledged roundEnded (see
+    /// <see cref="TickReadyLocked"/>), because that error goes over WSS and could overtake it. Until then the round keeps
+    /// its place, so the drain waits too.
     /// </summary>
     private void AfterRoundCallLocked(RankedRound round, IReadOnlyList<RankedEvent> events)
     {
-        bool ended = round.Phase is RankedPhase.Completed or RankedPhase.Aborted;
+        bool completed = round.Phase is RankedPhase.Completed;
+        bool aborted = round.Phase is RankedPhase.Aborted;
 
         // Not when it was a close that aborted the round: the connection has left Ready then, and waits for nothing.
-        bool awaitsResult = ended && _draining && _switched && _state == ConnectionState.Ready;
-        if (ended)
+        bool awaitsResult = aborted && _draining && _switched && _state == ConnectionState.Ready;
+        bool refused = false;
+        if (completed || aborted)
         {
-            ClearRoundLocked(completed: round.Phase is RankedPhase.Completed, keepPlace: awaitsResult);
-            _store.Save(round.Record);
+            // A completed round keeps its place until it's saved, so at most MaxRounds of them ever wait for the writer.
+            ClearRoundLocked(completed, keepPlace: completed || awaitsResult);
+
+            // Queued before anything is posted, so whatever the game hears of is on its way to the store. The writer
+            // calls back under _gate, so not before this method is done.
+            refused = !_writer.TryEnqueue(_playerId!.Value, round.Record, completed ? OnSaved : null);
+            if (completed && !refused)
+            {
+                // Only once it's queued: a result that nothing would ever save would hold the round's place for good.
+                foreach (RankedEvent e in events)
+                {
+                    if (e is RoundEndedEvent)
+                    {
+                        _unsaved = (RoundEndedMessage)RoundMessages.ToMessage(round.RoundId, e);
+                    }
+                }
+            }
         }
 
         uint? resultSequence = null;
@@ -692,10 +743,27 @@ internal sealed class PlayerConnection : ITickable, IFrameSink
                 _stats.LateRejection();
             }
 
+            // An official result is shown only once it's stored.
+            if (completed && e is RoundEndedEvent)
+            {
+                continue;
+            }
+
             uint? sequence = PostLocked(RoundMessages.ToMessage(round.RoundId, e));
             if (e is RoundEndedEvent)
             {
                 resultSequence = sequence;
+            }
+        }
+
+        if (refused)
+        {
+            _logger.LogError("Round {RoundId} of player {SteamId} was not saved: the writer refused it", round.RoundId, _steamId);
+            if (completed)
+            {
+                // Does nothing to a connection already closing; either way the close releases the round's place.
+                FailLocked(RankedErrorCodes.InternalError, "the round could not be saved");
+                return;
             }
         }
 
@@ -704,9 +772,68 @@ internal sealed class PlayerConnection : ITickable, IFrameSink
             _resultSequence = resultSequence;
             _resultDeadlineUs = ServerClock.NowUs + ResultGraceUs;
         }
-        else if (ended && _draining)
+        else if (aborted && _draining)
         {
             // Nothing happens when it was a close that aborted the round: the connection is closed already.
+            FailStoppingLocked();
+        }
+    }
+
+    /// <summary>On the writer's thread, with no lock held. It never throws: the round's place must not be left behind.</summary>
+    private void OnSaved(SavedRound? saved)
+    {
+        lock (_gate)
+        {
+            try
+            {
+                OnSavedLocked(saved);
+            }
+            catch (Exception e)
+            {
+                _logger.LogError(e, "Reporting a saved round failed for player {SteamId}", _steamId);
+                FailLocked(RankedErrorCodes.InternalError, "internal error");
+            }
+
+            CloseIfOverflowedLocked();
+        }
+    }
+
+    /// <summary>
+    /// The completed round is stored, or, with null, could not be. The round's place ends here, unless the server drains
+    /// and the result went out on the channel: then it's kept until the game acknowledges it (see
+    /// <see cref="TickReadyLocked"/>).
+    /// </summary>
+    private void OnSavedLocked(SavedRound? saved)
+    {
+        RoundEndedMessage result = _unsaved!;
+        _unsaved = null;
+        if (_state != ConnectionState.Ready)
+        {
+            ReleaseRoundPlaceLocked();
+            return;
+        }
+
+        if (saved is null)
+        {
+            // The close releases the place.
+            FailLocked(RankedErrorCodes.InternalError, "the round could not be saved");
+            return;
+        }
+
+        // Asked of the registry too: it starts draining a moment before it tells each connection, and a place released in
+        // between would let the drain close the channel ahead of this result.
+        _draining |= _registry.IsDraining;
+        uint? sequence = PostLocked(result with { NewBest = saved.NewBest, Rank = saved.Rank });
+        if (_draining && _switched && sequence is not null)
+        {
+            _resultSequence = sequence;
+            _resultDeadlineUs = ServerClock.NowUs + ResultGraceUs;
+            return;
+        }
+
+        ReleaseRoundPlaceLocked();
+        if (_draining)
+        {
             FailStoppingLocked();
         }
     }
@@ -820,8 +947,8 @@ internal sealed class PlayerConnection : ITickable, IFrameSink
             failure = "the login service failed";
         }
 
-        // Asked outside the lock: a list backed by a store may take a moment. Null when the check itself failed.
-        bool? blocked = failure is null ? IsBlocked(steamId) : false;
+        // Asked outside the lock: the store may take a moment. Null without a failure when the store failed.
+        PlayerSignIn? signIn = failure is null ? SignInToStore(steamId) : null;
         bool accepted = false;
         PlayerConnection? displaced = null;
         lock (_gate)
@@ -842,17 +969,17 @@ internal sealed class PlayerConnection : ITickable, IFrameSink
                     _stats.SignInFailed();
                     FailLocked(RankedErrorCodes.AuthFailed, $"Steam withdrew the sign-in: {withdrawnReason}");
                 }
-                else if (blocked is null)
+                else if (signIn is null)
                 {
                     FailLocked(RankedErrorCodes.InternalError, "internal error");
                 }
-                else if (blocked.Value)
+                else if (signIn.Blocked)
                 {
                     FailLocked(RankedErrorCodes.Blocked, "this player is blocked");
                 }
                 else
                 {
-                    AcceptLocked(steamId, session!);
+                    AcceptLocked(steamId, session!, signIn);
                     displaced = _registry.SignIn(steamId, this);
                     accepted = true;
                 }
@@ -875,15 +1002,15 @@ internal sealed class PlayerConnection : ITickable, IFrameSink
         }
     }
 
-    private bool? IsBlocked(ulong steamId)
+    private PlayerSignIn? SignInToStore(ulong steamId)
     {
         try
         {
-            return _blockList.IsBlocked(steamId);
+            return _store.SignIn(steamId);
         }
         catch (Exception e)
         {
-            _logger.LogError(e, "Checking the block list for player {SteamId} failed", steamId);
+            _logger.LogError(e, "Looking up player {SteamId} in the store failed", steamId);
             return null;
         }
     }
@@ -935,9 +1062,10 @@ internal sealed class PlayerConnection : ITickable, IFrameSink
         }
     }
 
-    private void AcceptLocked(ulong steamId, IDisposable session)
+    private void AcceptLocked(ulong steamId, IDisposable session, PlayerSignIn signIn)
     {
         _state = ConnectionState.Ready;
+        _playerId = signIn.PlayerId;
         _identitySession = session;
         long nowUs = ServerClock.NowUs;
         PostLocked(new WelcomeMessage
@@ -955,7 +1083,7 @@ internal sealed class PlayerConnection : ITickable, IFrameSink
                 PingIntervalMs = Timing.PingIntervalMs,
                 PingWindow = Timing.PingWindow,
             },
-            Best = null,
+            Best = signIn.Best,
         });
         if (_channelTokens is not null)
         {
@@ -1066,8 +1194,12 @@ internal sealed class PlayerConnection : ITickable, IFrameSink
         _closeReason = errorCode is null ? $"connection lost: {detail}" : $"{errorCode}: {detail}";
         AbortRoundLocked(CloseReason(errorCode));
 
-        // Still held only by a round whose result the game hasn't acknowledged; however that wait ends, it ends here.
-        ReleaseRoundPlaceLocked();
+        // Still held only by a round whose result the game hasn't acknowledged, and however that wait ends, it ends here;
+        // or by one the writer is still saving, which gives it back when it has finished (see OnSavedLocked).
+        if (_unsaved is null)
+        {
+            ReleaseRoundPlaceLocked();
+        }
         if (errorCode is not null)
         {
             string message = detail.Length > PayloadLimits.MaxMessageLength ? detail[..PayloadLimits.MaxMessageLength] : detail;
