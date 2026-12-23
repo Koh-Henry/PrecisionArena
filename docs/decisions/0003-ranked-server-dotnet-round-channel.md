@@ -26,6 +26,7 @@
   - If the channel can't be bound, rounds fall back to WSS. A pin mismatch never falls back.
 - **Messages:** JSON, as before, with an engine-free round core.
 - **Storage and Steam:** SQLite in plan 3 and Steamworks.NET in plan 2, as the foundation spec says.
+  - The database package is `Microsoft.Data.Sqlite` `[10.0.16]`, the .NET 10 LTS line. It runs in WAL mode with `synchronous=FULL`, because with `NORMAL` a power cut can lose rounds whose results were already shown. The ranked storage spec, `docs/superpowers/specs/2026-12-23-ranked-storage-design.md`, has the design.
   - The package pinned is `Steamworks.NET.AnyCPU` `[2026.165.3]` (Steamworks SDK 1.65), a contributor's fork: upstream publishes no NuGet package. The owner accepted it on 2026-12-11.
   - Its bundled Valve natives are excluded (`ExcludeAssets="native"`). `steam_api64.dll` and `libsteam_api.so` come from the SDK's `<redistributable_bin>`, and Linux's `steamclient.so` from SteamCMD app 1007 into `~/.steam/sdk64`.
   - Hashes and versions are in `docs/toolchain-manifest.md`; the checks that settled this are in `research/steam_check.md`.
@@ -41,7 +42,7 @@
 - **Steam can't be reached:** nobody new signs in (`authFailed`), and players already signed in carry on. The server keeps retrying.
 - **The game:** BouncyCastle's DLL joins the game's export and inventory from plan 4. NativeAOT compatibility needs checking if the game ever moves to it.
 - **Rounds over WSS still count for the board.** Each round's record names its transport, `channel` or `wss`. The owner can reverse this.
-- **Protocol:** the version goes from 1 to 2, because a game must understand `channelOffer`.
+- **Protocol:** the version goes from 1 to 2, because a game must understand `channelOffer`. Plan 3 takes it to 3, because a version 2 server would close the connection on `leaderboard`.
 - **Cost:** a second transport to test and keep, and a dependency on a library whose DTLS has had handshake bugs with other implementations. The gate's handshake runs found and fixed two in how we use it.
 - **Not yet shown:** behaviour under bursty loss on a real network. The manual check over the internet covers that.
 

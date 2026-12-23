@@ -9,6 +9,8 @@ This design builds on the roadmap (`Precision_Arena_Development_Plan_v0.1.md` §
 
 Where this design differs from the roadmap, it wins for P2. It changes one roadmap default. §5.1 says to start with a headless Godot server, but this design uses a plain .NET server: WSS for sign-in and the lobby, and a UDP round channel (DTLS) for rounds (see Approaches). ADR-0003 records the change.
 
+The ranked storage spec (`2026-12-23-ranked-storage-design.md`, "the storage spec") settles storage, the board and the admin commands. Where the two differ, the storage spec wins.
+
 Items marked **(my call)** were decided while writing this up, not by the owner. Everything else was decided in the design conversation. "The game" means the Godot client.
 
 ## Why
@@ -64,7 +66,7 @@ Any of these would make the work a failure even if ranked technically works:
 - **Fairness (option 3):** the clock stops between hit confirmation and the next target reaching the screen. That stop is capped by the ping the server measures, and recorded. Shots are judged against where the target was on the player's screen, within a limit.
 - **Leaderboard:**
   - There's one board for ranked Chaos v1, with no seasons. A rules change starts a new board.
-  - A player's entry is their best completed round. Attempts are unlimited, and every round is stored.
+  - A player's entry is their best completed round. Attempts are unlimited apart from a limit on how fast rounds start, and every round is stored unless its save fails.
   - The game shows the top 100, the player's own rank and their Steam friends' entries.
   - An aborted round gets no score but is still recorded.
   - Replays stay on the server for audits. Players can't view them in P2.
@@ -209,7 +211,7 @@ The owner can lower the Cap: the gain shrinks, and players above it lose a littl
 Round time reaches 7200 when the active target's clock reads 7200 − B_k.
 1. The server waits min(RTT_est + M + J, MaxAge) longer for shots still in flight. That's W without the Cap, so a player above the Cap doesn't lose their last shots.
 2. It advances the simulation to 7200, which completes the round.
-3. It sends `roundEnded`.
+3. It stores the round, then sends `roundEnded` with `newBest` and `rank`. If the save fails, it sends `internalError` instead and closes the connection.
 
 Meanwhile the game shows "Waiting for the official result".
 
@@ -275,7 +277,7 @@ Practice targets come from SplitMix64, which the code labels "Not for security u
 | game → server | `shot` | roundId, sequence, targetId, targetTick, x, y | during a round |
 | game → server | `stopRound` | roundId, reason (restart, menu, focusLoss, displayChange) | ends the round as aborted |
 | game → server | `pong` | pingId | answer to each `ping` |
-| game → server | `leaderboard` | kind (top or friends), friendIds (≤ 250) | lobby only |
+| game → server | `leaderboard` | requestId, kind (top or friends), offset (0, 25, 50 or 75), friendIds (≤ 25) | lobby only, on WSS |
 | server → game | `welcome` | steamId, serverVersion, boardId, timing rules, best (score, misses, rank) or none | after the Steam check |
 | server → game | `roundStarting` | roundId, countdownMs (3000), rulesHash | after `startRound` |
 | server → game | `targetSpawned` | roundId, targetId, roundTick (B_k), startTick, state | at each spawn |
@@ -283,15 +285,15 @@ Practice targets come from SplitMix64, which the code labels "Not for security u
 | server → game | `shotDecided` | roundId, sequence, status (hit, miss, rejected), reason, targetId, hits, misses | for every shot |
 | server → game | `roundEnded` | roundId, terminal (completed or aborted), abortReason, score, hits, misses, accuracy, acquisition stats, newBest, rank | once per round |
 | server → game | `ping` | pingId, rttMs (the server's current estimate, so the game can show the ping) | 4 times a second |
-| server → game | `leaderboardPage` | entries (rank, steamId, score, misses, achievedUtc), yourEntry | answer to `leaderboard` |
+| server → game | `leaderboardPage` | requestId, entries (≤ 25: rank, steamId, score, misses, achievedUtcMs), yourEntry, refused (none, busy, rateLimited or unavailable) | answer to `leaderboard` |
 | server → game | `error` | code, message | before closing, or for refused requests |
 | server → game | `channelOffer` | port, token (64 lowercase hex) | WSS, right after `welcome` |
 | game → server | `bind` | token | the channel, first message |
 | server → game | `bound` | none | the channel |
 
-The protocol version goes from 1 to 2, because a game must understand `channelOffer`. The round channel spec says which messages travel on WSS and which on the channel.
+The protocol version goes from 1 to 2, because a game must understand `channelOffer`, and then to 3, because a version 2 server would close the connection on `leaderboard`. The round channel spec says which messages travel on WSS and which on the channel.
 
-Error codes form a fixed list: `authFailed`, `versionMismatch`, `blocked`, `busy`, `replaced`, `protocolViolation`, `rateLimited`, `serverShutdown`, `internalError`.
+Error codes form a fixed list: `authFailed`, `versionMismatch`, `blocked`, `busy`, `replaced`, `protocolViolation`, `rateLimited`, `serverShutdown`, `internalError`. A refused `leaderboard` is answered in `leaderboardPage`'s `refused`, never with `error`.
 
 The game never sends a score, hit flag or elapsed time, and no message has a field for one.
 
@@ -304,9 +306,12 @@ The game still raises `SessionResultDto` through `ISessionClient.Completed`. Its
 | Connections | at most 64 open; at most 4 per IP address; both count connections still signing in | `busy`, close |
 | One per player | a new login replaces the old connection | old round aborted (`replaced`) |
 | Rounds | one active round per connection; at most 32 at once on the server | `busy` |
+| Round starts | per Steam ID: 10 quick starts, then one every 3 s | `busy`, no round |
+| Free disk | at least 1 GB free on the database's disk (`MinFreeDiskMb`) | `startRound` gets `busy` |
+| Leaderboard | lobby only and WSS only; one request at a time; at most 15 a second | refused `busy` or `rateLimited`, the connection stays; on the channel, `protocolViolation` |
 | Rate | at most 40 messages/s per connection, of which at most 20 are shots | `rateLimited`, close, round aborted |
 | Shots per round | at most 1,500 | `rateLimited`, close, round aborted |
-| Size | frame ≤ 4 KB; ticket ≤ 1024 bytes; friend list ≤ 250 | `protocolViolation`, close |
+| Size | frame ≤ 4 KB; ticket ≤ 1024 bytes; at most 25 friend IDs a request | `protocolViolation`, close |
 | Liveness | a `pong` at least every 3 s | connection lost, round aborted |
 | Shape | every field range-checked; unknown `type` or member, null where not allowed | `protocolViolation`, close, round aborted |
 | Shots | the order in "Shots" above, then `RoundSimulation`'s own rules | decision `rejected` with a reason; score and accuracy unchanged |
@@ -331,7 +336,7 @@ A round is aborted when any of these happens:
 - the server shuts down
 - Steam reports that the player's session is no longer valid
 
-An aborted round has no score but is stored with its replay, including one aborted during the countdown.
+An aborted round has no score but is stored with its replay, including one aborted during the countdown. If that save fails, it is only logged.
 
 On shutdown, the server takes no new rounds and lets running rounds finish, for up to 70 s, before it exits. Rounds still running then are aborted with `serverShutdown`.
 
@@ -340,18 +345,18 @@ On shutdown, the server takes no new rounds and lets running rounds finish, for 
 
 **Board (my calls):**
 - There's one board, keyed by the `chaos_click_v1` rules hash, the ranked generator version and the timing rules version. Changing any of them starts a new board. Old boards stay stored but aren't shown.
-- A player's entry is their best completed round that hasn't been invalidated: highest score, then fewest misses, with the earlier round winning a full tie. This is the same order as a personal best.
+- A player's entry is their best completed round that hasn't been invalidated: highest score, then fewest misses, with the round stored first winning a full tie. This is the same order as a personal best.
 - A player's rank is 1 + the number of players whose entry beats theirs. Blocked players and invalidated rounds don't appear.
 - There are three queries:
-  - the top 100
+  - the top 100, read in pages of 25
   - the player's own entry and rank
-  - friends: the game sends up to 250 friend Steam IDs from its own Steam client, and the server returns the entries those players have
+  - friends: the game sends friend Steam IDs from its own Steam client, at most 25 a request (up to ten requests for 250 friends), and the server returns the entries those players have
 - The server stores no names. The game shows Steam persona names from its Steam client, so the server holds less personal data and never trusts a name sent by the game (my call).
 
 **Storage (my calls):**
 - Everything lives in one SQLite file (`Microsoft.Data.Sqlite`, WAL mode).
 - The tables are `players` (Steam ID, first seen, blocked flag and reason), `rounds` (one row per round: status, result fields, claims, replay hash, invalidated flag and reason), `replays` and `boards`. The builder finalises columns and indexes.
-- A round's row and replay are written in one transaction when the round ends. They are never rewritten. The only later change is the invalidated flag, which the owner sets.
+- A round's row and replay are written in one transaction when the round ends. They are never rewritten. The only later changes are the invalidated flag and reason, which the owner sets and can undo, and `forget`, which deletes a player's rounds.
 - The database stores no IP addresses. Logs may contain them, kept as long as the host's journal keeps logs.
 
 ## Replay and audit
@@ -438,13 +443,13 @@ tests/
 - Config comes from `appsettings.json` plus environment variables:
   - listen address and port (default 7443, my call)
   - certificate path, outside the repo
-  - database path
+  - database path (required, and absolute)
   - the limits
 - **Admin commands (my call):** they're in the same binary and run on the server machine against the database. There's no remote admin API.
   - `verify` (one round or all)
-  - `invalidate <round> <reason>`
-  - `block` / `unblock <steamId>`
-  - `forget <steamId>`
+  - `invalidate <round> <reason>`, or `invalidate <round> --undo`
+  - `block <steamId> [reason]` / `unblock <steamId>`
+  - `forget <steamId> --yes`
   - `backup <path>` (SQLite online backup)
   - `stats`
 - **Logs** are structured, to stdout. They never contain tickets, keys or round keys. Once a minute the server logs connections, sign-in failures, rounds started, completed and aborted, late rejections, and RTT p50 and p95.

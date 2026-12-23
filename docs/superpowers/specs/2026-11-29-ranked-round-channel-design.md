@@ -91,6 +91,7 @@ sequenceDiagram
   - `ping` and `pong`;
   - an `error` that answers a round request, such as `busy`.
 - **No channel:** everything goes over WSS, as today.
+- **`leaderboard` on the channel** is a `protocolViolation`. The ranked storage spec (`2026-12-23-ranked-storage-design.md`) has the leaderboard messages.
 
 **Rules (my calls):**
 - **One path at a time.** A connection uses WSS for rounds until it switches to the channel (see Binding), and the channel from then on.
@@ -172,7 +173,7 @@ sequenceDiagram
 | game → server | `bind` | token | the channel, first message |
 | server → game | `bound` | none | the channel |
 
-**(my call)** The protocol version goes from 1 to 2, because a game must understand `channelOffer`.
+**(my call)** The protocol version goes from 1 to 2, because a game must understand `channelOffer`. The ranked storage spec later raised it to 3, for `leaderboard`.
 
 ## Records and the board (my calls)
 - **The record:** each round's envelope records which transport it ran on, `channel` or `wss`. The builder decides whether that raises the envelope's `FormatVersion`. The ranked golden fixtures follow.
