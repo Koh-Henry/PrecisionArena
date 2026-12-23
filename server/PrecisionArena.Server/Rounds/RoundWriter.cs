@@ -43,7 +43,10 @@ public sealed class RoundWriter : IHostedService
         _stopLimit = stopLimit ?? TimeSpan.FromSeconds(10);
     }
 
-    /// <summary>True once its thread has ended. False after StopAsync means a save outlived the limit and still uses the store.</summary>
+    /// <summary>
+    /// True once its thread has ended. False after StopAsync means a save or a callback outlived the limit; a save
+    /// still uses the store.
+    /// </summary>
     public bool HasFinished => _finished.Task.IsCompleted;
 
     /// <summary>Never blocks. False when refused: the caller treats it as a failed save, and `saved` is never called.</summary>
@@ -141,21 +144,29 @@ public sealed class RoundWriter : IHostedService
                 _finished.TrySetResult();
             }
 
-            if (_exited && _jobs.Count == 0)
+            if (_abandoned || (_exited && _jobs.Count == 0))
             {
-                return; // the thread got there just in time, or never had anything to do
+                return; // already given up and logged, or the thread got there just in time
             }
 
-            _abandoned = _saving is not null || _jobs.Count > 0;
             if (_saving is { } saving)
             {
                 unsaved.Add(saving);
             }
 
             unsaved.AddRange(_jobs.Where(j => j.Record is not null).Select(j => j.Record!.Envelope.RoundId));
+            _abandoned = unsaved.Count > 0;
             foreach (Job marker in _jobs.Where(j => j.Reached is not null))
             {
-                marker.Reached!.TrySetCanceled(); // or its waiter would wait for ever
+                // Answered either way, or its waiter would wait for ever. With no thread and nothing dropped, it is idle.
+                if (_exited && !_abandoned)
+                {
+                    marker.Reached!.TrySetResult();
+                }
+                else
+                {
+                    marker.Reached!.TrySetCanceled();
+                }
             }
 
             _jobs.Clear();

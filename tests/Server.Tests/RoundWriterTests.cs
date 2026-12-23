@@ -63,7 +63,7 @@ public class RoundWriterTests
             {
                 Assert.True(writer.TryEnqueue(1, record, null));
             }
-        }).WaitAsync(TimeSpan.FromSeconds(1));
+        }).WaitAsync(Patience);
 
         held.Release();
         await writer.StopAsync(default);
@@ -82,6 +82,7 @@ public class RoundWriterTests
         await writer.WhenIdleAsync().WaitAsync(Patience);
 
         Assert.Equal(new SavedRound?[] { null, Stored }, results);
+        Assert.Contains("round 1 failed", Assert.Single(_log.Errors));
         await writer.StopAsync(default);
     }
 
@@ -199,6 +200,58 @@ public class RoundWriterTests
         held.Release();
         Assert.True(SpinWait.SpinUntil(() => writer.HasFinished, Patience));
         Assert.Equal(new long[] { 7001 }, _saved);
+    }
+
+    [Fact]
+    public async Task Stopping_twice_keeps_the_writer_abandoned_and_logs_once()
+    {
+        using var save = new HeldSave();
+        using var callback = new HeldSave();
+        var writer = Writer((_, record) => save.Run(() => Save(record)), ShortLimit);
+        await writer.StartAsync(default);
+        writer.TryEnqueue(1, Record(7001), _ => callback.Run(() => Stored));
+        save.WaitUntilEntered();
+        writer.TryEnqueue(1, Record(7002), null);
+
+        await writer.StopAsync(default).WaitAsync(Patience);
+        await writer.StopAsync(default).WaitAsync(Patience); // the save is still held
+        save.Release();
+        callback.WaitUntilEntered();
+        await writer.StopAsync(default).WaitAsync(Patience); // saved now, only its callback is left
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => writer.WhenIdleAsync().WaitAsync(Patience));
+        Assert.Contains("7001, 7002", Assert.Single(_log.Errors));
+    }
+
+    [Fact]
+    public async Task A_stop_that_times_out_in_a_callback_reports_no_unsaved_round()
+    {
+        using var held = new HeldSave();
+        var writer = Writer((_, record) => Save(record), ShortLimit);
+        await writer.StartAsync(default);
+        writer.TryEnqueue(1, Record(1), _ => held.Run(() => Stored));
+        held.WaitUntilEntered();
+        Task waiter = writer.WhenIdleAsync();
+
+        await writer.StopAsync(default).WaitAsync(Patience);
+
+        // Its callback has not returned, so the waiter is not told that it has.
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => waiter.WaitAsync(Patience));
+        Assert.Empty(_log.Errors);
+        Assert.False(writer.HasFinished);
+    }
+
+    [Fact]
+    public async Task Stopping_a_writer_that_never_started_with_only_waiters_abandons_nothing()
+    {
+        var writer = Writer((_, record) => Save(record));
+        Task waiter = writer.WhenIdleAsync();
+
+        await writer.StopAsync(default).WaitAsync(Patience);
+
+        await waiter.WaitAsync(Patience);
+        await writer.WhenIdleAsync().WaitAsync(Patience);
+        Assert.Empty(_log.Errors);
     }
 
     [Fact]
