@@ -32,6 +32,7 @@ public sealed class RoundWriter : IHostedService
     private bool _started;
     private bool _stopping;
     private bool _abandoned;
+    private bool _gaveUp; // a stop ran out of time and left the thread running
     private bool _exited;
 
     public RoundWriter(Func<long, RankedRoundRecord, SavedRound> save, ILogger<RoundWriter> logger, TimeSpan? stopLimit = null)
@@ -70,13 +71,13 @@ public sealed class RoundWriter : IHostedService
 
     /// <summary>
     /// Completes once everything queued before the call has been saved and called back. Cancelled if the writer gave
-    /// up on any of it.
+    /// up on any of it, or a stop gave up and its thread is still running.
     /// </summary>
     public Task WhenIdleAsync()
     {
         lock (_gate)
         {
-            if (_abandoned)
+            if (_abandoned || (_gaveUp && !_exited))
             {
                 return Task.FromCanceled(new CancellationToken(canceled: true));
             }
@@ -148,6 +149,8 @@ public sealed class RoundWriter : IHostedService
             {
                 return; // already given up and logged, or the thread got there just in time
             }
+
+            _gaveUp = !_exited;
 
             if (_saving is { } saving)
             {
