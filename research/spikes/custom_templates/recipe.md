@@ -28,7 +28,7 @@ Run these from `artifacts/spikes/godot-src` inside a `vcvars64.bat` shell. The c
 
 ```text
 scons platform=windows module_mono_enabled=yes d3d12=no accesskit=no target=editor
-bin\godot.windows.editor.x86_64.mono.exe --headless --generate-mono-glue modules/mono/glue
+bin\godot.windows.editor.x86_64.mono.console.exe --headless --generate-mono-glue modules/mono/glue
 python modules/mono/build_scripts/build_assemblies.py --godot-output-dir=bin --godot-platform=windows
 ```
 

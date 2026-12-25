@@ -57,7 +57,8 @@ if (-not $ExportOnly) {
     # 3. .NET editor, glue, managed assemblies, then debug and release templates with the key compiled in.
     $key = New-Key 'template'
     Invoke-Vc "$scons $options target=editor" $key.Hex
-    & (Join-Path $src 'bin/godot.windows.editor.x86_64.mono.exe') --headless --generate-mono-glue (Join-Path $src 'modules/mono/glue')
+    # The console build, because PowerShell does not wait for the windowed one.
+    & (Join-Path $src 'bin/godot.windows.editor.x86_64.mono.console.exe') --headless --generate-mono-glue (Join-Path $src 'modules/mono/glue')
     if ($LASTEXITCODE -ne 0) { throw "glue generation failed ($LASTEXITCODE)" }
     python (Join-Path $src 'modules/mono/build_scripts/build_assemblies.py') --godot-output-dir=(Join-Path $src 'bin') --godot-platform=windows
     if ($LASTEXITCODE -ne 0) { throw "managed assemblies failed ($LASTEXITCODE)" }
@@ -78,8 +79,11 @@ else {
 # The client references ../shared/*, so the copy mirrors client/, shared/ and the root build files side by side.
 $mirror = Join-Path $run 'src'
 New-Item -ItemType Directory -Force -Path $mirror | Out-Null
-foreach ($item in 'client', 'shared', 'Directory.Build.props', 'global.json', '.editorconfig') { Copy-Item (Join-Path $root $item) $mirror -Recurse }
-@(Get-ChildItem -LiteralPath $mirror -Directory -Recurse -Force | Where-Object Name -in 'bin', 'obj', '.godot') | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
+foreach ($item in 'client', 'shared') {
+    robocopy (Join-Path $root $item) (Join-Path $mirror $item) /E /XD bin obj .godot /NFL /NDL /NJH /NJS /NP | Out-Null
+    if ($LASTEXITCODE -ge 8) { throw "copying $item failed ($LASTEXITCODE)" }
+}
+foreach ($file in 'Directory.Build.props', 'global.json', '.editorconfig') { Copy-Item -LiteralPath (Join-Path $root $file) -Destination $mirror }
 $client = Join-Path $mirror 'client'
 $release = (Join-Path $templates 'godot.windows.template_release.x86_64.mono.exe').Replace('\', '/')
 $debug = (Join-Path $templates 'godot.windows.template_debug.x86_64.mono.exe').Replace('\', '/')
