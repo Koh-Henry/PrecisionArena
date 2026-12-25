@@ -15,7 +15,7 @@ pwsh tools/deploy_ranked.ps1 -BuildId $build -PublishOnly
 Get-FileHash "artifacts/ranked-server/$build/release.json" -Algorithm SHA256
 ~~~
 
-Both scripts use real local `linux-x64` self-contained publishes. The rehearsal changes copies in a disposable Git checkout and substitutes failing SSH and copy commands. Expect `DEPLOY TEST PASS` and `PUBLISH PASS`. The publish checks the preserved release report, zip SHA-256, full commit against clean HEAD, SDK and Valve natives. Its isolated restore leaves tracked lock files alone. A second publish must reproduce the same bytes. Preserve and investigate a conflict. Never replace a release under the same ID.
+Both scripts use real local `linux-x64` self-contained publishes. The rehearsal changes copies in a disposable Git checkout and simulates SSH and copy commands, including host-key and transfer failures. Expect `DEPLOY TEST PASS` and `PUBLISH PASS`. The publish checks the preserved release report, zip SHA-256, full commit against clean HEAD, SDK and Valve natives. Its isolated restore leaves tracked lock files alone. A second publish must reproduce the same bytes. Preserve and investigate a conflict. Never replace a release under the same ID.
 
 The release directory `artifacts/ranked-server/<buildId>/` contains only `release.json` and `payload/`. The JSON has `buildId`, full `commit` and `files`, an array of `{path, sha256}` pairs. Each path is one regular filename relative to `payload/`. Digests are lowercase SHA-256. Compare the manifest's own SHA-256 against the local value separately, then verify every entry and reject extra files or links. The payload includes `libsteam_api.so`, the .NET runtime, SQLite and the server. Keep `steam_api64.dll`, `steamclient.so`, operator configuration, credentials, databases and logs out of it.
 
@@ -23,7 +23,10 @@ On Ubuntu, set `build` to that ID in Bash, then run from the checkout. This take
 
 ~~~bash
 bash tools/ranked-host/test-service.sh "artifacts/ranked-server/$build"
+bash tools/ranked-host/test-release.sh
 ~~~
+
+The second command uses disposable uploads, a fake service and scripted operator answers. Expect `RELEASE TEST PASS`. It exercises failed activation and rollback without contacting a host or changing a service.
 
 ## Decide whether to provision
 
@@ -96,6 +99,36 @@ Ranked__ChannelPort=7443
 Ranked__ChannelAdvertisedPort=7443
 ~~~
 
+## Stage and approve a release
+
+After installation approval, prepare the operator-owned directories and install the [release helper](../tools/ranked-host/release.sh) from the checked checkout on Ubuntu. Use the operator account with administrative access, separate from `precisionarena`. The helper uses Bash, Python 3, GNU coreutils, `flock`, `ss`, `sudo` and systemd.
+
+~~~bash
+sudo install -d -o "$USER" -g precisionarena -m 0750 /opt/precisionarena /opt/precisionarena/releases
+sudo install -o root -g root -m 0755 tools/ranked-host/release.sh /opt/precisionarena/release.sh
+~~~
+
+After **deployment approval**, set `$target` to the operator's `user@host` or SSH configuration alias on Windows. Confirm the independently checked host key is in the OpenSSH known hosts file. Use a trusted SSH configuration and key. Repeat from the same clean checkout and preserved build used above.
+
+~~~powershell
+pwsh tools/deploy_ranked.ps1 -BuildId $build -Stage -SshTarget $target
+~~~
+
+Require exit zero and `STAGE PASS` with the matching ID and local manifest SHA-256. This rebuilds the checked payload, sends only the manifest and payload into a new private directory and verifies them before a rename. Staging never selects a release or touches systemd. Retry with the same ID only for identical bytes. Preserve conflicting releases for investigation. After a failed transfer, inspect the private `.upload.*` directory and remove only the abandoned upload after confirming the transfer finished.
+
+**Approval is separate from staging.** Check the full source commit and test results for explicit Steam `OK` only, the existing-store guard, schema 1 and the same board. A matching wire version alone is insufficient. Keep one line per reviewed release in the operator's `/opt/precisionarena/approved` file (mode `0600`). Use the exact lowercase digest of the trusted **local** `release.json`. Never source this record from an upload. Retain the last compatible release and remove approvals when compatibility or trust changes. Avoid concurrent edits during a switch.
+
+~~~text
+<buildId> <64-digit-lowercase-sha256> steam-ok schema-1
+~~~
+
+Set `build` on the host and require `VERIFY PASS` before using the binaries. Verification checks the approval, executable, full manifest and every file again. It does not start the service.
+
+~~~bash
+cd /opt/precisionarena
+./release.sh verify "$build"
+~~~
+
 ## Initialize the hosted board exactly once
 
 Only after deployment approval, use a **verified staged release** on a new host with the service stopped and ingress closed. Set `build` to its checked ID. Never run this procedure during an upgrade, reboot or recovery. If a database, lock, sidecar or previous installation exists, stop and investigate. Never remove them to pass this check.
@@ -123,6 +156,37 @@ Check that both listeners are on loopback only and that the journal or console r
 Install the checked `precisionarena.service` under `/etc/systemd/system/` as root, then run `systemctl daemon-reload`. Use the separate activation procedure to select the release. Once `current` is in place, require `systemd-analyze verify /etc/systemd/system/precisionarena.service` to pass. After successful operator checks, run `systemctl enable precisionarena.service` and confirm `systemctl is-enabled precisionarena.service`. Enable boot startup only for a verified working release.
 
 Keep one writer. `systemctl stop precisionarena.service` allows 120 seconds for the 70-second drain plus 15 seconds of shutdown margin. Confirm a clean exit before switching binaries. Leave at least 1 GiB free for active rounds. Below that reserve, new starts are refused. Monitor `journalctl -u precisionarena.service` privately. The unit restarts on failure with a ten-second delay and at most three starts per five minutes. A missing, empty or unrecognized store must stay offline. Investigate paths, disk, permissions, schema and backups before resetting a failed service. Never disable `Ranked__RequireExistingDatabase=true` or generate another key to fix startup.
+
+## Activate or roll back
+
+1. Install the checked service unit and reload systemd as above. On a fresh host complete the isolated initialization once. On upgrades first confirm the [backup service](#daily-backups) is installed, the protected off-host copy is current and no recovery or moderation is underway. Pause the backup timer and wait for running jobs to finish. Keep backups available for the manual pre-switch run.
+2. Prepare the matching Windows package with the approved host and the public pin. Run `pwsh tools/package_playtest.ps1 -BuildId $build -Ranked -Hosted -ServerHost $serverHost -ServerPort 7443 -ServerPin $pin`. Check its checksum and extract it locally. If the hosted key changes, recheck the pin on the host, rebuild the matching package for every release still in use and repeat sign-in. Preserve old archives privately before replacing a hosted package with `-Force`. Never bypass a pin failure.
+3. Restrict TCP and UDP 7443 at both firewalls to the operator. Ensure existing players have finished. In a stable operator session with working sudo credentials for the duration, run the commands below. Type `restricted` only after confirming the rules. The helper uses noninteractive sudo and never changes firewall rules.
+
+~~~bash
+cd /opt/precisionarena
+sudo -v
+./release.sh activate "$build"
+~~~
+
+The helper serializes changes and requires a successful backup when a release is selected. It waits for a clean stop, checks the process is gone and suspends boot startup before atomically switching `current`. It checks both IPv4 listeners belong to the service PID, the current invocation's latest Steam logon state is online and `admin stats` succeeds. Review the counts against the expected board.
+
+4. While access is restricted, use the checked Windows package and a real Steam account to open Ranked. Require the lobby, expected personal summary and standings over the pinned connection. Type `signed-in` followed by a space and the requested build ID **only after success**. Both prompts allow 120 seconds each. The helper repeats its checks against the same invocation before recording `last-good`. Require `ACTIVATION PASS`, verify the service unit, enable and check boot startup, then set up or resume the backup timer. Keep game access restricted until the owner authorizes wider testing and distribution.
+
+### Failed sign-in or interrupted activation
+
+Keep both ports restricted. Enter a blank line on failed sign-in. Failure, EOF or a timeout causes a nonzero exit. After a clean candidate stop, the helper rechecks the last successful release against current approvals and hashes before attempting recovery. A restored service still needs a real pinned sign-in before enabling boot or opening access. Without a healthy, compatible Steam OK release the service stays offline. A failed backup or unconfirmed stop prevents a switch. If service control fails, use the provider console to confirm the unit is stopped and boot startup disabled before continuing.
+
+For manual recovery after an interrupted switch, inspect `current`, `last-good` and `previous-good`. Use the last confirmed ID if the candidate was unconfirmed or the previous confirmed ID if a problem appeared after confirmation. Check its package and current pin, then repeat the same restrictions, backup and real sign-in checks.
+
+~~~bash
+cd /opt/precisionarena
+./release.sh verify "$known_good"
+sudo -v
+./release.sh rollback "$known_good"
+~~~
+
+If a previously used host has lost its link, approvals or release files, stay offline and investigate before restoring the verified release layout. Never invent a success record, select a pre-OK build, rerun initialization or replace the database or key as part of rollback.
 
 ## Daily backups
 

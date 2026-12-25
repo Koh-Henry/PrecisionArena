@@ -26,6 +26,18 @@ function Invoke-Publish([string]$ExpectFailure) {
     elseif ($status -ne 0 -or $output -notmatch "PUBLISH PASS $BuildId") { throw "Publish failed ($status) $output" }
 }
 
+function Invoke-Stage([string]$ExpectedCalls, [string]$Failure, [string]$FakeFailure, [string]$Target = 'operator@ranked.example') {
+    $calls = Join-Path $temp 'calls'
+    [IO.File]::WriteAllText($calls, '')
+    $output = & pwsh -NoProfile -File (Join-Path $temp 'offline.ps1') -BuildId $BuildId -Stage -SshTarget $Target -FakeFailure $FakeFailure 2>&1 | Out-String
+    $status = $LASTEXITCODE
+    if ([IO.File]::ReadAllText($calls) -cne $ExpectedCalls) { throw "Unexpected remote commands. $output" }
+    if ($Failure) {
+        if ($status -eq 0 -or $output -notmatch $Failure) { throw "Expected '$Failure', got $output" }
+    }
+    elseif ($status -ne 0 -or $output -notmatch "STAGE PASS $BuildId") { throw "Stage failed ($status) $output" }
+}
+
 function Assert-Release {
     $manifest = Get-Content -LiteralPath $manifestPath -Raw | ConvertFrom-Json
     if ($manifest.commit -cne $commit -or $manifest.buildId -cne $BuildId) { throw 'Mismatched release.' }
@@ -55,9 +67,11 @@ try {
     if ($LASTEXITCODE) { throw 'Cannot capture the local candidate.' }
     git -c advice.detachedHead=false clone --quiet -- $bundle $fixture
     if ($LASTEXITCODE) { throw 'Local fixture clone failed.' }
-    Copy-Item -LiteralPath $script -Destination (Join-Path $fixture 'tools')
+    # Run the command under test from an ignored sibling of tools, leaving tracked inputs pristine.
+    New-Item -ItemType Directory -Path $baseline | Out-Null
+    Copy-Item -LiteralPath $script -Destination (Join-Path $fixture 'artifacts')
     @'
-param([string]$BuildId, [switch]$PublishOnly)
+param([string]$BuildId, [switch]$PublishOnly, [switch]$Stage, [string]$SshTarget, [string]$FakeFailure)
 $ErrorActionPreference = 'Stop'
 function Stop-RemoteCall {
     [IO.File]::WriteAllText((Join-Path $PSScriptRoot 'remote-call'), 'unexpected')
@@ -66,11 +80,56 @@ function Stop-RemoteCall {
 foreach ($name in 'ssh', 'scp', 'sftp', 'ssh.exe', 'scp.exe', 'sftp.exe') {
     Set-Alias -Name $name -Value Stop-RemoteCall
 }
-& (Join-Path $PSScriptRoot 'repo/tools/deploy_ranked.ps1') @PSBoundParameters
+$upload = '/opt/precisionarena/releases/.upload.abcdefgh'
+function Invoke-FakeTransfer {
+    $op = $MyInvocation.InvocationName
+    $line = $args -join ' '
+    if ($line -notmatch '-o StrictHostKeyChecking=yes' -or $line -notmatch '-o BatchMode=yes') {
+        throw 'Host key checking or batch mode missing.'
+    }
+    $calls = Join-Path $PSScriptRoot 'calls'
+    $global:LASTEXITCODE = 0
+    if ($op -eq 'ssh' -and $line.EndsWith('operator@ranked.example umask 077 && mktemp -d /opt/precisionarena/releases/.upload.XXXXXXXX')) {
+        [IO.File]::AppendAllText($calls, 'prepare ')
+        if ($FakeFailure -eq 'host') { $global:LASTEXITCODE = 255 }
+        if ($FakeFailure -eq 'path') { return "$upload/../other" }
+        return $upload
+    }
+    if ($op -eq 'scp' -and $line.EndsWith("-r release.json payload operator@ranked.example:$upload/")) {
+        [IO.File]::AppendAllText($calls, 'copy ')
+        if ($FakeFailure -eq 'copy') { $global:LASTEXITCODE = 1; return }
+        $manifest = Get-Content -LiteralPath release.json -Raw | ConvertFrom-Json
+        if ($manifest.buildId -cne $BuildId -or $manifest.files.Count -ne @(Get-ChildItem -LiteralPath payload -Force).Count) {
+            throw 'Unexpected copy source.'
+        }
+        foreach ($file in $manifest.files) {
+            if ($file.sha256 -cne (Get-FileHash -LiteralPath "payload/$($file.path)").Hash.ToLowerInvariant()) {
+                throw 'Copy source differs from release.'
+            }
+        }
+        $global:expectedDigest = (Get-FileHash -LiteralPath release.json).Hash.ToLowerInvariant()
+        return
+    }
+    if ($op -eq 'ssh' -and $line.EndsWith("operator@ranked.example bash /opt/precisionarena/release.sh stage $BuildId $global:expectedDigest $upload")) {
+        [IO.File]::AppendAllText($calls, 'stage')
+        if ($FakeFailure -eq 'stage') { $global:LASTEXITCODE = 1; return }
+        return "STAGE PASS $BuildId $global:expectedDigest"
+    }
+    Stop-RemoteCall
+}
+if ($Stage) {
+    Set-Alias -Name ssh -Value Invoke-FakeTransfer
+    Set-Alias -Name scp -Value Invoke-FakeTransfer
+}
+$null = $PSBoundParameters.Remove('FakeFailure')
+& (Join-Path $PSScriptRoot 'repo/artifacts/deploy_ranked.ps1') @PSBoundParameters
 '@ | Set-Content -LiteralPath (Join-Path $temp 'offline.ps1')
 
+    Invoke-Stage '' 'SSH target' '' '-invalid'
+    Invoke-Stage '' 'SSH target' '' 'operator@ranked.example;echo'
+    Invoke-Stage '' 'SSH target' '' ''
     Invoke-Publish 'missing preserved'
-    New-Item -ItemType Directory -Path $baseline, (Split-Path -Parent $native) | Out-Null
+    New-Item -ItemType Directory -Path (Split-Path -Parent $native) | Out-Null
     $infoPath = Join-Path $baseline 'windows-x64-release.build-info.json'
     $reportPath = Join-Path $baseline 'windows-x64-release.check.json'
     $zip = "PrecisionArena-$BuildId-win-x64-release.zip"
@@ -117,10 +176,17 @@ foreach ($name in 'ssh', 'scp', 'sftp', 'ssh.exe', 'scp.exe', 'sftp.exe') {
     Invoke-Publish
     Assert-Release
     if ($before -ne (Get-FileHash -LiteralPath $manifestPath).Hash) { throw 'Repeated publish changed release.' }
+    Invoke-Stage 'prepare ' 'private upload' 'host'
+    Invoke-Stage 'prepare ' 'private upload' 'path'
+    Invoke-Stage 'prepare copy ' 'copy failed' 'copy'
+    Invoke-Stage 'prepare copy stage' 'stage failed' 'stage'
+    Invoke-Stage 'prepare copy stage'
+    Assert-Release
     $damaged = Join-Path $release 'payload/PrecisionArena.Server.dll'
     Add-Content -LiteralPath $damaged -Value 'changed'
     $hash = (Get-FileHash -LiteralPath $damaged).Hash
     Invoke-Publish 'conflicting release'
+    Invoke-Stage '' 'conflicting release'
     if ($hash -ne (Get-FileHash -LiteralPath $damaged).Hash) { throw 'Damaged release was overwritten.' }
     # Editing the manifest to agree with different bytes under the same ID is still a conflict.
     $manifest = Get-Content -LiteralPath $manifestPath -Raw | ConvertFrom-Json
@@ -129,7 +195,7 @@ foreach ($name in 'ssh', 'scp', 'sftp', 'ssh.exe', 'scp.exe', 'sftp.exe') {
     Invoke-Publish 'conflicting release'
     $status = git -C $fixture status --porcelain
     if ($LASTEXITCODE -or $status) { throw "Publish modified tracked inputs or lock files $status" }
-    Write-Host "DEPLOY TEST PASS $BuildId (offline, matching inventory, repeated publish, all refusals)"
+    Write-Host "DEPLOY TEST PASS $BuildId (offline, matching inventory, repeated publish, simulated SSH staging, all refusals)"
 }
 finally {
     $env:PRECISION_ARENA_STEAMWORKS = $sdk

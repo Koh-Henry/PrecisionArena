@@ -1,11 +1,19 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][ValidatePattern('\A[0-9]{8}T[0-9]{6}Z-[0-9a-f]{7}\z', Options = 'None')][string]$BuildId,
-    [switch]$PublishOnly
+    [switch]$PublishOnly,
+    [switch]$Stage,
+    [string]$SshTarget
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
-if (-not $PublishOnly) { throw 'Select -PublishOnly for a local publish.' }
+if ($PublishOnly.IsPresent -eq $Stage.IsPresent) { throw 'Select either -PublishOnly or -Stage.' }
+if ($Stage) {
+    if ($SshTarget -cnotmatch '\A(?:[A-Za-z_][A-Za-z0-9_.-]*@)?[A-Za-z0-9][A-Za-z0-9.-]*\z') {
+        throw 'Provide an explicit SSH target as host or user@host.'
+    }
+}
+elseif ($PSBoundParameters.ContainsKey('SshTarget')) { throw 'Use -SshTarget only with -Stage.' }
 $root = Split-Path -Parent $PSScriptRoot
 
 function Get-Sha256([string]$Path) {
@@ -39,6 +47,28 @@ function Get-ReleaseManifest([string]$Payload) {
         [ordered]@{ path = $file.Name; sha256 = Get-Sha256 $file.FullName }
     }
     return [ordered]@{ buildId = $BuildId; commit = $commit; files = @($files) } | ConvertTo-Json -Depth 4
+}
+
+function Send-Release([string]$Directory) {
+    $options = '-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=yes', '-o', 'UpdateHostKeys=no', '-o', 'ConnectTimeout=15'
+    $digest = Get-Sha256 (Join-Path $Directory 'release.json')
+    $upload = ssh @options $SshTarget 'umask 077 && mktemp -d /opt/precisionarena/releases/.upload.XXXXXXXX'
+    if ($LASTEXITCODE -ne 0 -or $upload -isnot [string] -or
+        $upload -cnotmatch '\A/opt/precisionarena/releases/\.upload\.[A-Za-z0-9]{8}\z') {
+        throw 'Could not obtain a private upload directory. Check the SSH host key and permissions.'
+    }
+    # Only send the new, checked publish. No ambient files from an existing release or the checkout.
+    Push-Location -LiteralPath $Directory
+    try {
+        scp @options -r release.json payload "$($SshTarget):$upload/"
+        if ($LASTEXITCODE -ne 0) { throw "Release copy failed. Inspect $upload on the host." }
+    }
+    finally { Pop-Location }
+    $result = ssh @options $SshTarget "bash /opt/precisionarena/release.sh stage $BuildId $digest $upload"
+    if ($LASTEXITCODE -ne 0 -or $result -isnot [string] -or $result -cne "STAGE PASS $BuildId $digest") {
+        throw "Remote stage failed. Inspect $upload and the existing release."
+    }
+    Write-Host $result
 }
 
 $commit = git -C $root rev-parse HEAD
@@ -116,7 +146,8 @@ try {
     }
     $manifest = Get-ReleaseManifest $payload
     [IO.File]::WriteAllText((Join-Path $pending 'release.json'), $manifest)
-    if (Test-Path -LiteralPath $release) {
+    $exists = Test-Path -LiteralPath $release
+    if ($exists) {
         # Compare against the new build even if someone changed both a file and the old inventory.
         Assert-LocalDirectory $release
         $existing = Get-Item -LiteralPath (Join-Path $release 'release.json') -Force
@@ -126,7 +157,8 @@ try {
             throw "Conflicting release for $BuildId. Preserve it and investigate."
         }
     }
-    else { [IO.Directory]::Move($pending, $release) }
+    if ($Stage) { Send-Release $pending }
+    if (-not $exists) { [IO.Directory]::Move($pending, $release) }
 }
 finally {
     if (Test-Path -LiteralPath $pending) { Remove-Item -LiteralPath $pending -Recurse -Force }
