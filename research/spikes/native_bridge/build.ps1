@@ -15,7 +15,7 @@ $variants = [ordered]@{ mt = '/MT'; md = '/MD'; v2 = '/MT /DPA_BRIDGE_ABI_VERSIO
 foreach ($name in $variants.Keys) {
     $dir = Join-Path $out $name
     New-Item -ItemType Directory -Force -Path $dir | Out-Null
-    $cl = "cl /nologo /O2 /W4 /WX /LD /EHsc $($variants[$name]) `"$source`" /Fo`"$dir\`" /Fe`"$dir\pa_bridge.dll`""
+    $cl = "cl /nologo /O2 /W4 /WX /LD /EHsc $($variants[$name]) `"$source`" /Fo`"$dir\\`" /Fe`"$dir\pa_bridge.dll`""
     cmd /c "call `"$vcvars`" >nul && $cl && dumpbin /nologo /dependents `"$dir\pa_bridge.dll`" > `"$dir\dependents.txt`""
     if ($LASTEXITCODE -ne 0) { throw "build $name failed ($LASTEXITCODE)" }
     Write-Output "$name -> $dir\pa_bridge.dll"
