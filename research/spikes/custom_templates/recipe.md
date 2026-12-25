@@ -4,7 +4,7 @@ The steps `build_templates.ps1` runs, in prose. Lab work for R1; nothing here sh
 
 ## Prerequisites
 
-Run `pwsh research/spikes/check_prereqs.ps1`. `custom_templates` must say `can run`: MSVC x64 tools with a Windows SDK, Python and SCons on `PATH`. `PRECISION_ARENA_GODOT` must point to the pinned 4.7.2 .NET editor.
+Run `pwsh research/spikes/check_prereqs.ps1`. `custom_templates` must say `can run`: MSVC x64 tools with a Windows SDK, Python and SCons. The check prints the SCons command it found, `scons` or `python -m SCons`, and the script runs that one. `PRECISION_ARENA_GODOT` must point to the pinned 4.7.2 .NET editor.
 
 ## Source
 
@@ -24,10 +24,10 @@ The script refuses a checkout at any other tag.
 
 ## Editor and glue
 
-Run these from `artifacts/spikes/godot-src` inside a `vcvars64.bat` shell:
+Run these from `artifacts/spikes/godot-src` inside a `vcvars64.bat` shell. The client renders with OpenGL (`gl_compatibility`), so the build leaves out Direct3D 12 and AccessKit, whose SDKs are separate downloads. A shipped template would need both decided, plus the ANGLE libraries for PCs without OpenGL 3.3.
 
 ```text
-scons platform=windows target=editor module_mono_enabled=yes
+scons platform=windows module_mono_enabled=yes d3d12=no accesskit=no target=editor
 bin\godot.windows.editor.x86_64.mono.exe --headless --generate-mono-glue modules/mono/glue
 python modules/mono/build_scripts/build_assemblies.py --godot-output-dir=bin --godot-platform=windows
 ```
@@ -37,8 +37,8 @@ python modules/mono/build_scripts/build_assemblies.py --godot-output-dir=bin --g
 With `SCRIPT_AES256_ENCRYPTION_KEY` set:
 
 ```text
-scons platform=windows target=template_debug module_mono_enabled=yes
-scons platform=windows target=template_release module_mono_enabled=yes
+scons platform=windows module_mono_enabled=yes d3d12=no accesskit=no target=template_debug
+scons platform=windows module_mono_enabled=yes d3d12=no accesskit=no target=template_release
 ```
 
 The script copies `bin/godot.windows.template_*.x86_64.mono.exe` to `artifacts/spikes/custom_templates/templates/`, together with the key fingerprint. `-ExportOnly` reuses those templates and the latest template key.

@@ -15,10 +15,15 @@ New-Item -ItemType Directory -Force -Path $run, (Join-Path $spikes 'keys') | Out
 $godot = $env:PRECISION_ARENA_GODOT
 if (-not $godot) { throw 'Set PRECISION_ARENA_GODOT to the pinned editor' }
 
+. (Join-Path $PSScriptRoot '../find_scons.ps1')
 $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
 $vs = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
 if (-not $vs) { throw 'MSVC x64 tools not found (see research/spikes/check_prereqs.ps1)' }
 $vcvars = Join-Path $vs 'VC\Auxiliary\Build\vcvars64.bat'
+$scons = Get-SconsCommand
+if (-not $scons) { throw 'SCons not found (see research/spikes/check_prereqs.ps1)' }
+# The client renders with OpenGL (gl_compatibility), so the build leaves out D3D12 and AccessKit, whose SDKs are separate downloads.
+$options = 'platform=windows module_mono_enabled=yes d3d12=no accesskit=no'
 
 function New-Key([string]$name) {
     $bytes = [byte[]]::new(32)
@@ -47,11 +52,11 @@ $wrong = New-Key 'wrong'
 $templates = Join-Path $spikes 'custom_templates/templates'
 if (-not $ExportOnly) {
     # 3. .NET editor, glue, managed assemblies, then debug and release templates with the key compiled in.
-    Invoke-Vc 'scons platform=windows target=editor module_mono_enabled=yes' $key.Hex
+    Invoke-Vc "$scons $options target=editor" $key.Hex
     & (Join-Path $src 'bin/godot.windows.editor.x86_64.mono.exe') --headless --generate-mono-glue (Join-Path $src 'modules/mono/glue')
     python (Join-Path $src 'modules/mono/build_scripts/build_assemblies.py') --godot-output-dir=(Join-Path $src 'bin') --godot-platform=windows
-    Invoke-Vc 'scons platform=windows target=template_debug module_mono_enabled=yes' $key.Hex
-    Invoke-Vc 'scons platform=windows target=template_release module_mono_enabled=yes' $key.Hex
+    Invoke-Vc "$scons $options target=template_debug" $key.Hex
+    Invoke-Vc "$scons $options target=template_release" $key.Hex
     New-Item -ItemType Directory -Force -Path $templates | Out-Null
     Copy-Item (Join-Path $src 'bin/godot.windows.template_*.x86_64.mono.exe') -Destination $templates -Force
     Set-Content -LiteralPath (Join-Path $templates 'key.fingerprint') -Value $key.Fingerprint -NoNewline
