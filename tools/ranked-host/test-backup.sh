@@ -110,28 +110,98 @@ copy_and_check() {
     actual=$(admin "$isolated/ranked.sqlite" stats)
     [[ "$actual" == "$expected" && "$actual" == "$(admin "$db" stats)" ]]
     admin "$isolated/ranked.sqlite" verify all | grep -Ex 'checked=[0-9]+ failed=0'
+    if [[ ${2:-} == erased ]]; then
+        if admin "$isolated/ranked.sqlite" forget 7 2> "$root/error"; then
+            echo 'Restored an erased player' >&2
+            exit 1
+        fi
+        grep -Fxq 'Ranked command target not found.' "$root/error"
+    fi
     rm -rf -- "$isolated"
 }
+
+# Exercise the operator's pause helper with only fake service controls on PATH.
+controls=$root/controls
+mkdir "$controls"
+cat > "$controls/systemctl" <<'SH'
+#!/bin/bash
+set -eu
+cd "${0%/*}"
+case "$*" in
+    'disable precisionarena.service') [[ -e stuck ]] || echo disabled > game-boot ;;
+    'disable --now precisionarena-backup.timer') echo disabled > timer-boot; echo inactive > timer ;;
+    'show precisionarena.service -p UnitFileState --value') echo "$(<game-boot)" ;;
+    'show precisionarena-backup.timer -p UnitFileState --value') echo "$(<timer-boot)" ;;
+    'show precisionarena-backup.timer -p ActiveState --value') echo "$(<timer)" ;;
+    'show precisionarena-backup.service -p ActiveState --value') echo "$(<backup)" ;;
+    'show precisionarena-backup.service -p MainPID --value') echo 0 ;;
+    'show precisionarena-backup.service -p Result --value') echo success ;;
+    *) echo "Unexpected control: $*" >&2; exit 1 ;;
+esac
+SH
+cat > "$controls/sudo" <<'SH'
+#!/bin/bash
+[[ $1 == -n && $2 == systemctl ]] || exit 1
+shift
+exec "$@"
+SH
+cat > "$controls/sleep" <<'SH'
+#!/bin/bash
+cd "${0%/*}" || exit 1
+[[ $(<timer) == inactive && $(<backup) == activating ]] || exit 1
+echo inactive > backup
+SH
+chmod 0700 "$controls"/{sudo,systemctl,sleep}
+pause_maintenance() { env -i PATH="$controls" /bin/bash "$tools/pause-maintenance.sh"; }
+simulate_reboot() {
+    local unit
+    for unit in game timer; do
+        [[ $(<"$controls/$unit-boot") == disabled ]] || { echo "$unit would restart" >&2; exit 1; }
+        echo inactive > "$controls/$unit"
+    done
+    [[ $(eligible_count) == 0 && $(<"$controls/backup") == inactive ]]
+}
+echo active > "$controls/game"
+echo active > "$controls/timer"
+echo enabled > "$controls/game-boot"
+echo enabled > "$controls/timer-boot"
+echo activating > "$controls/backup"
 
 # A fresh off-host copy is required after each decision, even before first sign-in.
 old=${path##*/}
 copy_and_check "$path"
 status "$old eligible"
+touch "$controls/stuck"
+expect_failure pause_maintenance
+grep -Fq "Expected precisionarena.service UnitFileState=disabled" "$root/error"
+[[ $(eligible_count) == 1 ]]
+rm -- "$controls/stuck"
+pause_maintenance
+[[ $(<"$controls/game") == active && $(<"$controls/timer") == inactive && $(<"$controls/backup") == inactive ]]
 status "$old suspended"
 [[ $(eligible_count) == 0 ]]
 admin "$db" block 7 | grep -Fx 'Decision saved.'
+simulate_reboot
 path=$(save)
 earlier+=("$path")
 blocked=${path##*/}
 copy_and_check "$path"
 status "$old retired" "$blocked eligible"
+[[ $(eligible_count) == 1 ]]
+echo active > "$controls/game"
+echo enabled > "$controls/game-boot"
+echo enabled > "$controls/timer-boot"
+echo active > "$controls/timer"
 
-# The disposable server is already stopped and drained. Repeat the preview before confirming.
+# Stop the game for erasure only. Repeat the preview after the simulated drain.
+pause_maintenance
 preview=$(admin "$db" forget 7)
+echo inactive > "$controls/game"
 [[ "$preview" == 'preview players=1 '* && "$(admin "$db" forget 7)" == "$preview" ]]
 status "$old retired" "$blocked suspended"
 [[ $(eligible_count) == 0 ]]
 admin "$db" forget 7 --confirm | grep -Fx "erased ${preview#preview }"
+simulate_reboot
 Ranked__DatabasePath=$root/bad.sqlite expect_failure save
 [[ $(eligible_count) == 0 ]]
 
@@ -141,17 +211,14 @@ Ranked__DatabasePath=$root/bad.sqlite expect_failure save
     head -c 10 "$path" > "$vault/${path##*/}.partial"
     if cmp -s -- "$path" "$vault/${path##*/}.partial"; then exit 1; fi
 )
+simulate_reboot
 [[ $(eligible_count) == 0 && -f "$vault/$blocked" ]]
+echo 'MAINTENANCE TEST PASS (live moderation, active backup drained, reboot after erasure and interrupted transfer)'
 path=$(save)
-copy_and_check "$path"
+copy_and_check "$path" erased
 [[ $(eligible_count) == 0 ]]
 rm -f -- "${earlier[@]}" "$vault/$old" "$vault/$blocked"
 for file in "${earlier[@]}" "$vault/$old" "$vault/$blocked"; do [[ ! -e "$file" ]]; done
 status "$old retired" "$blocked retired" "${path##*/} eligible"
 [[ $(eligible_count) == 1 && $(<"$unrelated") == keep ]]
-if admin "$vault/${path##*/}" forget 7 2> "$root/error"; then
-    echo 'Restored an erased player' >&2
-    exit 1
-fi
-grep -Fxq 'Ranked command target not found.' "$root/error"
 echo 'BACKUP TEST PASS (isolated restore, interrupted erasure recovery, no earlier eligible snapshot)'

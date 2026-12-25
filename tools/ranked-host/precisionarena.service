@@ -17,10 +17,23 @@ Environment=Ranked__RequireExistingDatabase=true
 Environment=Ranked__ShutdownDrainMs=70000
 Environment=Ranked__MinFreeDiskMb=1024
 EnvironmentFile=/etc/precisionarena/ranked.env
-# EnvironmentFile can override Environment. .NET compares setting names case-insensitively.
-ExecStartPre=/usr/bin/awk 'BEGIN { for (k in ENVIRON) if (tolower(k) == "ranked__requireexistingdatabase" && ENVIRON[k] != "true") exit 1 }'
-ExecStartPre=/usr/bin/test "${Ranked__DatabasePath}" = /var/lib/precisionarena/ranked.sqlite
-ExecStartPre=/usr/bin/test "${Ranked__CertificatePath}" = /etc/precisionarena/ranked.pfx
+# EnvironmentFile takes precedence. Check each fixed value and every .NET alias before startup.
+ExecStartPre=/usr/bin/awk 'BEGIN { \
+    fixed["home"] = "/var/lib/precisionarena"; \
+    fixed["ranked:databasepath"] = "/var/lib/precisionarena/ranked.sqlite"; \
+    fixed["ranked:certificatepath"] = "/etc/precisionarena/ranked.pfx"; \
+    fixed["ranked:requireexistingdatabase"] = "true"; \
+    fixed["ranked:shutdowndrainms"] = "70000"; \
+    fixed["ranked:minfreediskmb"] = "1024"; \
+    for (k in ENVIRON) { \
+        key = tolower(k); gsub(/__/, ":", key); \
+        if (key in fixed) { \
+            if (ENVIRON[k] != fixed[key]) exit 1; \
+            seen[key] = 1; \
+        } \
+    } \
+    for (key in fixed) if (!(key in seen)) exit 1; \
+}'
 ExecStartPre=/usr/bin/sha256sum --check --strict /etc/precisionarena/steamclient.sha256
 ExecStart=/opt/precisionarena/current/PrecisionArena.Server
 UMask=0077

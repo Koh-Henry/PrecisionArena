@@ -40,7 +40,7 @@ for directive in 'User=precisionarena' 'UMask=0077' 'TimeoutStopSec=120s' 'Resta
     'StartLimitIntervalSec=5min' 'StartLimitBurst=3' 'WantedBy=multi-user.target' \
     "ExecStart=$server" "EnvironmentFile=$etc/ranked.env" 'Environment=Ranked__MinFreeDiskMb=1024' \
     "ExecStartPre=/usr/bin/sha256sum --check --strict $etc/steamclient.sha256" 'Environment=Ranked__ShutdownDrainMs=70000' \
-    "Environment=Ranked__DatabasePath=$db" "Environment=Ranked__CertificatePath=$etc/ranked.pfx" \
+    "Environment=HOME=$home" "Environment=Ranked__DatabasePath=$db" "Environment=Ranked__CertificatePath=$etc/ranked.pfx" \
     'Environment=Ranked__RequireExistingDatabase=true'; do
     grep -Fxq "$directive" "$unit" || { echo "Missing $directive" >&2; exit 1; }
 done
@@ -48,15 +48,20 @@ done
 # Read the staged unit's literal assignments, with no inherited service or developer configuration.
 mapfile -t settings < <(sed -n 's/^Environment=//p' "$unit")
 run=(env -i PATH=/usr/bin:/bin "${settings[@]}" "$(<"$etc/ranked.env")" timeout -k 2 15)
-# Exercise the unit's guard with both Linux spelling variants of the same .NET setting.
-guard=$(sed -n "s|^ExecStartPre=/usr/bin/awk '\(.*\)'$|\1|p" "$unit")
+# Check the real pre-start guard with exact overrides and aliases that .NET folds together.
+guard=$(sed -z 's/\\\n[ \t]*/ /g' "$unit" | sed -n "s|^ExecStartPre=/usr/bin/awk '\(.*\)'$|\1|p")
 [[ -n "$guard" ]]
 "${run[@]}" awk "$guard"
-for override in Ranked__RequireExistingDatabase=false RANKED__REQUIREEXISTINGDATABASE=false; do
-    status=0
-    "${run[@]}" env "$override" awk "$guard" || status=$?
-    [[ $status == 1 ]] || { echo 'Conflicting storage guard accepted' >&2; exit 1; }
+for setting in "Ranked__DatabasePath=$scratch/other.sqlite" "Ranked__CertificatePath=$scratch/other.pfx" \
+    Ranked__RequireExistingDatabase=false Ranked__ShutdownDrainMs=0 Ranked__MinFreeDiskMb=0 "HOME=$scratch"; do
+    name=${setting%%=*}
+    for alias in "${name^^}" "$name" "${name,,}" "${name/__/:}"; do
+        status=0
+        "${run[@]}" env "$alias=${setting#*=}" awk "$guard" || status=$?
+        [[ $status == 1 ]] || { echo "Conflicting $alias accepted" >&2; exit 1; }
+    done
 done
+echo 'SERVICE GUARD PASS (fixed settings and aliases checked)'
 
 cd "$current"
 expect_failure() {
