@@ -6,6 +6,8 @@
     <!-- LibraryImport generates unsafe marshalling code. -->
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <IsAotCompatible>true</IsAotCompatible>
+    <!-- dotnet publish -p:SpikeAot=true. Passing PublishAot itself would reach shared/, whose AOT warnings are errors. -->
+    <PublishAot Condition="'$(SpikeAot)' == 'true'">true</PublishAot>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../../../../shared/ClientCore/PrecisionArena.ClientCore.csproj" />
