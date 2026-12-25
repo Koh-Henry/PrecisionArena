@@ -73,9 +73,12 @@ public class LogHygieneTests
         await using var server = await TestServer.StartAsync(configure: o => o.StatsIntervalMs = 200, logs: logs);
 
         // One round over WSS, one over the channel: the channel has log lines of its own.
+        // The first connection's token is never redeemed and the second's is, so both lifetimes are covered.
+        var tokens = new List<(ulong Player, string Token)>();
         await using (var wss = await RawRankedClient.ConnectAsync(server.Port))
         {
             await wss.SignInAsync(Player);
+            tokens.Add((Player, (await wss.OfferAsync(Timeout)).Token));
             await PlayWssRoundAsync(wss);
         }
 
@@ -83,6 +86,7 @@ public class LogHygieneTests
         {
             await wss.SignInAsync(OtherPlayer);
             var offer = await wss.OfferAsync(Timeout);
+            tokens.Add((OtherPlayer, offer.Token));
             await using var channel = await RawChannelClient.ConnectAsync("127.0.0.1", offer.Port, server.Pin);
             channel.AutoPong = false;
             await channel.SendAsync(new BindMessage { Token = offer.Token });
@@ -106,10 +110,20 @@ public class LogHygieneTests
         Assert.Contains(lines, l => l.Contains("bound a round channel", StringComparison.Ordinal));
         var records = server.Store.Snapshot();
         Assert.Equal(2, records.Count);
+        byte[] privateKey = server.Certificate.GetECDsaPrivateKey()!.ExportPkcs8PrivateKey();
         var secrets = new List<(string Name, string Text)>
         {
-            ("the private key", Convert.ToBase64String(server.Certificate.GetECDsaPrivateKey()!.ExportPkcs8PrivateKey())),
+            ("the private key in base64", Convert.ToBase64String(privateKey)),
+            ("the private key in hex", Convert.ToHexStringLower(privateKey)),
+            ("the private key in upper hex", Convert.ToHexString(privateKey)),
         };
+        foreach (var (player, token) in tokens)
+        {
+            secrets.Add(($"channel token {player} as sent", token));
+            secrets.Add(($"channel token {player} in upper hex", token.ToUpperInvariant()));
+            secrets.Add(($"channel token {player} in base64", Convert.ToBase64String(Convert.FromHexString(token))));
+        }
+
         foreach (ulong player in new[] { Player, OtherPlayer })
         {
             byte[] ticket = FakeIdentityVerifier.TicketFor(player);
