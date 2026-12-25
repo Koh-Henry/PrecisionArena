@@ -1,6 +1,8 @@
 # Live Steam rounds for Ranked Chaos
 
-**Draft for owner review** · 2026-12-24 · Phase 2, plan 4 hosting · Based on [PR #23](https://github.com/Koh-Henry/PrecisionArena/pull/23) at `e62f70e`
+**Approved** · 2026-12-24 · Phase 2, plan 4 hosting · Based on [PR #23](https://github.com/Koh-Henry/PrecisionArena/pull/23) at `e62f70e`
+
+[Implementation plan](../plans/2026-12-24-live-steam-rounds.md)
 
 ## The first session
 
