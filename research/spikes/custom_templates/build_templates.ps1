@@ -60,7 +60,7 @@ if (-not $ExportOnly) {
     # The console build, because PowerShell does not wait for the windowed one.
     & (Join-Path $src 'bin/godot.windows.editor.x86_64.mono.console.exe') --headless --generate-mono-glue (Join-Path $src 'modules/mono/glue')
     if ($LASTEXITCODE -ne 0) { throw "glue generation failed ($LASTEXITCODE)" }
-    python (Join-Path $src 'modules/mono/build_scripts/build_assemblies.py') --godot-output-dir=(Join-Path $src 'bin') --godot-platform=windows
+    python (Join-Path $src 'modules/mono/build_scripts/build_assemblies.py') "--godot-output-dir=$(Join-Path $src 'bin')" --godot-platform=windows
     if ($LASTEXITCODE -ne 0) { throw "managed assemblies failed ($LASTEXITCODE)" }
     Invoke-Vc "$scons $options target=template_debug" $key.Hex
     Invoke-Vc "$scons $options target=template_release" $key.Hex
