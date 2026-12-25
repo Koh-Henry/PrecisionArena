@@ -30,6 +30,10 @@ function New-Key([string]$name) {
     [Security.Cryptography.RandomNumberGenerator]::Fill($bytes)
     $hex = [Convert]::ToHexStringLower($bytes)
     Set-Content -LiteralPath (Join-Path $spikes "keys/$runId-$name.key") -Value $hex -NoNewline
+    return Get-Key $hex
+}
+
+function Get-Key([string]$hex) {
     return [pscustomobject]@{ Hex = $hex; Fingerprint = [Convert]::ToHexStringLower([Security.Cryptography.SHA256]::HashData([Text.Encoding]::ASCII.GetBytes($hex))) }
 }
 
@@ -46,15 +50,17 @@ if (-not (Test-Path -LiteralPath $src)) { git clone --depth 1 --branch 4.7.2-sta
 $tag = (git -c "safe.directory=$($src.Replace('\', '/'))" -C $src describe --tags --exact-match).Trim()
 if ($tag -ne '4.7.2-stable') { throw "godot-src is at $tag, not 4.7.2-stable" }
 
-# 2. A key generated for this run; only its SHA-256 fingerprint leaves artifacts/spikes/keys/.
-$key = New-Key 'template'
+# 2. Keys generated for this run; only their SHA-256 fingerprints leave artifacts/spikes/keys/.
 $wrong = New-Key 'wrong'
 $templates = Join-Path $spikes 'custom_templates/templates'
 if (-not $ExportOnly) {
     # 3. .NET editor, glue, managed assemblies, then debug and release templates with the key compiled in.
+    $key = New-Key 'template'
     Invoke-Vc "$scons $options target=editor" $key.Hex
     & (Join-Path $src 'bin/godot.windows.editor.x86_64.mono.exe') --headless --generate-mono-glue (Join-Path $src 'modules/mono/glue')
+    if ($LASTEXITCODE -ne 0) { throw "glue generation failed ($LASTEXITCODE)" }
     python (Join-Path $src 'modules/mono/build_scripts/build_assemblies.py') --godot-output-dir=(Join-Path $src 'bin') --godot-platform=windows
+    if ($LASTEXITCODE -ne 0) { throw "managed assemblies failed ($LASTEXITCODE)" }
     Invoke-Vc "$scons $options target=template_debug" $key.Hex
     Invoke-Vc "$scons $options target=template_release" $key.Hex
     New-Item -ItemType Directory -Force -Path $templates | Out-Null
@@ -62,7 +68,10 @@ if (-not $ExportOnly) {
     Set-Content -LiteralPath (Join-Path $templates 'key.fingerprint') -Value $key.Fingerprint -NoNewline
 }
 else {
-    $key = [pscustomobject]@{ Hex = (Get-Content (Get-ChildItem (Join-Path $spikes 'keys/*-template.key') | Sort-Object Name | Select-Object -Last 1).FullName -Raw); Fingerprint = (Get-Content (Join-Path $templates 'key.fingerprint') -Raw) }
+    # The key compiled into the saved templates, found by its fingerprint.
+    $built = Get-Content -LiteralPath (Join-Path $templates 'key.fingerprint') -Raw
+    $key = Get-ChildItem (Join-Path $spikes 'keys/*-template.key') | ForEach-Object { Get-Key (Get-Content -LiteralPath $_.FullName -Raw) } | Where-Object Fingerprint -eq $built | Select-Object -First 1
+    if (-not $key) { throw "no key in $spikes/keys matches the saved templates" }
 }
 
 # 4. Export matrix on a copy of the client: encrypt_directory off/on, each exported with the template's key and with a wrong key.

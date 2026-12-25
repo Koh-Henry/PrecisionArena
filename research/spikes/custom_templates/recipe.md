@@ -41,7 +41,7 @@ scons platform=windows module_mono_enabled=yes d3d12=no accesskit=no target=temp
 scons platform=windows module_mono_enabled=yes d3d12=no accesskit=no target=template_release
 ```
 
-The script copies `bin/godot.windows.template_*.x86_64.mono.exe` to `artifacts/spikes/custom_templates/templates/`, together with the key fingerprint. `-ExportOnly` reuses those templates and the latest template key.
+The script copies `bin/godot.windows.template_*.x86_64.mono.exe` to `artifacts/spikes/custom_templates/templates/`, together with the key fingerprint. `-ExportOnly` reuses those templates and finds their key by its fingerprint.
 
 ## Export matrix
 
