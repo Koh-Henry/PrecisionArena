@@ -105,11 +105,22 @@ read -r -t 120 reply && [[ $reply == restricted ]] || fail 'Access restriction u
 service() { sudo -n systemctl "$@" "$unit"; }
 state() { sudo -n systemctl show "$unit" -p ActiveState -p MainPID -p Result -p InvocationID; }
 stop() {
-    local status
+    local status prior_failure=''
+    # A failed start may leave its result behind after stop. Never excuse a new drain failure.
+    if [[ ${1:-} == recovery ]]; then
+        status=$(state) || return 1
+        if grep -Fxq MainPID=0 <<< "$status" && grep -Eq '^ActiveState=(inactive|activating|failed)$' <<< "$status"; then
+            prior_failure=$(sed -En '/^Result=(exit-code|start-limit-hit)$/p' <<< "$status")
+        fi
+    fi
     service stop || return 1
     status=$(state) || return 1
-    grep -Fxq ActiveState=inactive <<< "$status" && grep -Fxq MainPID=0 <<< "$status" &&
-        grep -Fxq Result=success <<< "$status"
+    grep -Fxq MainPID=0 <<< "$status" || return 1
+    if grep -Fxq ActiveState=inactive <<< "$status" && grep -Fxq Result=success <<< "$status"; then
+        return 0
+    fi
+    [[ -n $prior_failure ]] && grep -Eq '^ActiveState=(failed|inactive)$' <<< "$status" &&
+        grep -Fxq "$prior_failure" <<< "$status"
 }
 select_release() {
     ln -s -- "$releases/$1/payload" "$root/.next.$$" &&
@@ -122,11 +133,14 @@ stats() {
 }
 ready() {
     local status pid invocation listener transport latest
-    status=$(state) || return 1
-    grep -Fxq ActiveState=active <<< "$status" || return 1
+    # Retry warming listeners and Steam only while the same Type=exec process stays active.
+    status=$(state) || return 2
+    grep -Fxq ActiveState=active <<< "$status" && grep -Fxq Result=success <<< "$status" || return 2
     pid=$(sed -n 's/^MainPID=//p' <<< "$status")
     invocation=$(sed -n 's/^InvocationID=//p' <<< "$status")
-    [[ $pid =~ ^[1-9][0-9]*$ && $invocation =~ ^[0-9a-f]{32}$ ]] || return 1
+    [[ $pid =~ ^[1-9][0-9]*$ && $invocation =~ ^[0-9a-f]{32}$ ]] || return 2
+    [[ -z $started || $started == "$invocation" ]] || return 2
+    started=$invocation
     for transport in tcp udp; do
         listener=$(sudo -n ss -H -4 -lnp "--$transport" 'sport = :7443') || return 1
         grep -Eq " 0\.0\.0\.0:7443 .*pid=$pid," <<< "$listener" || return 1
@@ -134,13 +148,18 @@ ready() {
     latest=$(sudo -n journalctl -q --no-pager -o cat "_SYSTEMD_INVOCATION_ID=$invocation" |
         grep -E 'Steam game server logged (on|off)$' | tail -1) || return 1
     [[ $latest == *'Steam game server logged on' ]] || return 1
-    echo "$invocation"
 }
 start() {
     local attempt
+    started=''
     service start || return 1
     for ((attempt = 0; attempt < attempts; attempt++)); do
-        if started=$(ready); then stats || return 1; return 0; fi
+        if ready; then
+            stats || return 1
+            return 0
+        elif (( $? != 1 )); then
+            return 1
+        fi
         sleep 1
     done
     return 1
@@ -158,25 +177,36 @@ elif [[ -e $current || -n $last ]]; then
     fail 'Investigate the missing or invalid current link before switching.'
 fi
 verify "$id" || fail 'Candidate approval or bytes changed.'
-stop || fail 'Clean exit unconfirmed. No release switch attempted.'
+if [[ $action == rollback ]]; then
+    stop recovery || fail 'Cannot confirm exit before rollback.'
+else
+    stop || fail 'Clean exit unconfirmed. No release switch attempted.'
+fi
 # A power loss must never start an unconfirmed candidate on boot.
 service disable || fail 'Cannot suspend boot startup.'
 boot=$(service is-enabled) || :
 [[ $boot == disabled ]] || fail 'Could not confirm boot startup is disabled.'
 select_release "$id"
+if [[ $action == rollback ]]; then
+    verify "$id" && service reset-failed || fail 'Could not prepare the confirmed rollback release.'
+fi
 
 recover() {
     trap - EXIT
     trap '' INT TERM HUP
     echo 'Activation incomplete. Keep ingress restricted.' >&2
-    stop || fail 'Cannot confirm exit. Inspect the service before switching.'
-    if [[ -n $last && $last != "$id" ]] && verify "$last"; then
+    stop recovery || fail 'Cannot confirm exit. Inspect the service before switching.'
+    if [[ -n $last ]] && verify "$last"; then
+        [[ $last != "$id" ]] || fail 'Confirmed release offline. Investigate before retrying rollback.'
         select_release "$last" || fail 'Cannot restore the previous link.'
+        # Manual starts share the candidate's limit. Reset only this stopped unit for the verified fallback.
+        service reset-failed || fail 'Cannot clear the service start limit. Verified fallback remains offline.'
         if start; then
             echo "Restored $last. Repeat pinned sign-in before enabling boot or opening access." >&2
             exit 1
         fi
-        stop || fail 'Restored service did not stop cleanly.'
+        stop recovery || fail 'Restored service did not stop cleanly.'
+        fail 'Verified fallback remains selected and offline. Investigate before retrying rollback.'
     fi
     rm -- "$current"
     fail 'No healthy compatible fallback. Service offline.'
@@ -187,7 +217,7 @@ start || fail 'Startup checks failed.'
 echo "Sign in through the matching pinned Windows client. Type signed-in $id only after success." >&2
 read -r -t 120 reply && [[ $reply == "signed-in $id" ]] || fail 'Pinned sign-in unconfirmed.'
 [[ $(readlink "$current") == "$releases/$id/payload" ]] && verify "$id" || fail 'Release changed during sign-in.'
-confirmed=$(ready) && [[ $started == "$confirmed" ]] && stats || fail 'Service changed during sign-in.'
+ready && stats || fail 'Service changed during sign-in.'
 if [[ -n $last && $last != "$id" ]]; then
     echo "$last" > "$root/.previous-good.$$"
     mv -Tf -- "$root/.previous-good.$$" "$root/previous-good"

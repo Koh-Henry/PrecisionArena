@@ -161,11 +161,12 @@ Keep one writer. `systemctl stop precisionarena.service` allows 120 seconds for 
 
 1. Install the checked service unit and reload systemd as above. On a fresh host complete the isolated initialization once. On upgrades first confirm the [backup service](#daily-backups) is installed, the protected off-host copy is current and no recovery or moderation is underway. Pause the backup timer and wait for running jobs to finish. Keep backups available for the manual pre-switch run.
 2. Prepare the matching Windows package with the approved host and the public pin. Run `pwsh tools/package_playtest.ps1 -BuildId $build -Ranked -Hosted -ServerHost $serverHost -ServerPort 7443 -ServerPin $pin`. Check its checksum and extract it locally. If the hosted key changes, recheck the pin on the host, rebuild the matching package for every release still in use and repeat sign-in. Preserve old archives privately before replacing a hosted package with `-Force`. Never bypass a pin failure.
-3. Restrict TCP and UDP 7443 at both firewalls to the operator. Ensure existing players have finished. In a stable operator session with working sudo credentials for the duration, run the commands below. Type `restricted` only after confirming the rules. The helper uses noninteractive sudo and never changes firewall rules.
+3. Restrict TCP and UDP 7443 at both firewalls to the operator. Ensure existing players have finished. In a stable operator session with working sudo credentials for the duration, run the commands below. Type `restricted` only after confirming the rules. The helper uses noninteractive sudo and never changes firewall rules. After refreshing credentials, use the permission check below to confirm the operator can reset the start limit on the named unit for recovery. Stop if it fails.
 
 ~~~bash
 cd /opt/precisionarena
 sudo -v
+sudo -n -l systemctl reset-failed precisionarena.service
 ./release.sh activate "$build"
 ~~~
 
@@ -175,9 +176,9 @@ The helper serializes changes and requires a successful backup when a release is
 
 ### Failed sign-in or interrupted activation
 
-Keep both ports restricted. Enter a blank line on failed sign-in. Failure, EOF or a timeout causes a nonzero exit. After a clean candidate stop, the helper rechecks the last successful release against current approvals and hashes before attempting recovery. A restored service still needs a real pinned sign-in before enabling boot or opening access. Without a healthy, compatible Steam OK release the service stays offline. A failed backup or unconfirmed stop prevents a switch. If service control fails, use the provider console to confirm the unit is stopped and boot startup disabled before continuing.
+Keep both ports restricted. Enter a blank line on failed sign-in. Failure, EOF or a timeout causes a nonzero exit. The helper stops waiting for readiness if the candidate exits or changes invocation. It requires a successful stop and no remaining process. A pre-existing startup error can persist after exit, but a failed drain or stop timeout blocks recovery. The helper rechecks the last successful release against current approvals and hashes before attempting recovery. Only for this verified fallback or a confirmed manual rollback does it run `systemctl reset-failed precisionarena.service` to clear the shared three-start limit. A restored service still needs a real pinned sign-in before enabling boot or opening access. Without a healthy, compatible Steam OK release the service stays offline. A failed backup or unconfirmed stop prevents a switch. If service control fails, use the provider console to confirm the unit is stopped and boot startup disabled before continuing.
 
-For manual recovery after an interrupted switch, inspect `current`, `last-good` and `previous-good`. Use the last confirmed ID if the candidate was unconfirmed or the previous confirmed ID if a problem appeared after confirmation. Check its package and current pin, then repeat the same restrictions, backup and real sign-in checks.
+If the verified fallback also fails to start, the helper leaves its `current` link in place with boot disabled. Correct the cause before retrying. For manual recovery after a failed fallback or an interrupted switch, inspect `current`, `last-good` and `previous-good`. Use the last confirmed ID if the candidate was unconfirmed or the previous confirmed ID if a problem appeared after confirmation. Check its package and current pin, then repeat the same restrictions, backup and real sign-in checks.
 
 ~~~bash
 cd /opt/precisionarena

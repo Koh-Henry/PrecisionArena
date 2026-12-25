@@ -13,7 +13,7 @@ mkdir -p "$root/releases" "$fixture/var/lib/precisionarena" "$fixture/etc/precis
 printf 'board\n' > "$fixture/var/lib/precisionarena/ranked.sqlite"
 printf 'key\n' > "$fixture/etc/precisionarena/ranked.pfx"
 sed -e "s|/opt/precisionarena|$root|g" -e "s|/var/lib/precisionarena|$fixture/var/lib/precisionarena|g" \
-    -e "s|/etc/precisionarena|$fixture/etc/precisionarena|g" -e 's/^attempts=.*/attempts=1/' "$source" > "$switch"
+    -e "s|/etc/precisionarena|$fixture/etc/precisionarena|g" -e 's/^attempts=.*/attempts=3/' "$source" > "$switch"
 export PATH="$fixture/bin:/usr/bin:/bin"
 cat > "$fixture/bin/sudo" <<'FAKE'
 #!/usr/bin/env bash
@@ -30,18 +30,38 @@ case "$1" in
             'start precisionarena-backup.service') [[ ! -f fail-backup ]] ;;
             'stop precisionarena.service')
                 [[ ! -f fail-stop ]]
+                if [[ -f fail-drain-$build ]]; then touch timed-out; fi
+                if [[ -f running && -f crash-$build ]]; then touch crashed; fi
                 rm -f running ;;
             'disable precisionarena.service') if [[ ! -f fail-disable ]]; then rm -f enabled; fi ;;
             'is-enabled precisionarena.service')
                 if [[ -f enabled ]]; then echo enabled; else echo disabled; exit 1; fi ;;
+            'reset-failed precisionarena.service')
+                [[ ! -f running && ! -f enabled ]]
+                [[ $build == "$(<opt/precisionarena/last-good)" || $build == "$(<opt/precisionarena/previous-good)" ]]
+                rm -f limited crashed
+                if [[ -f budget ]]; then echo 0 > budget; fi ;;
             'start precisionarena.service')
                 [[ ! -f running && -x $current/PrecisionArena.Server ]]
+                if [[ -f budget ]]; then
+                    if (( $(<budget) >= 3 )); then touch limited; exit 1; fi
+                    echo $(( $(<budget) + 1 )) > budget
+                fi
                 printf '%s\n' "$build" >> starts
                 touch running
                 if [[ -f revoke ]]; then sed -i "/^$(<revoke) /s/schema-1/schema-2/" opt/precisionarena/approved; fi
                 [[ ! -f fail-start-$build ]] ;;
             'show precisionarena.service')
-                if [[ -f running ]]; then
+                if [[ -f limited ]]; then
+                    printf '%s\n' ActiveState=failed MainPID=0 Result=start-limit-hit
+                    exit 0
+                elif [[ -f crashed ]]; then
+                    printf '%s\n' ActiveState=failed MainPID=0 Result=exit-code
+                    exit 0
+                elif [[ -f running && -f crash-$build ]]; then
+                    printf '%s\n' ActiveState=activating MainPID=0 Result=exit-code
+                    exit 0
+                elif [[ -f running ]]; then
                     echo 'ActiveState=active'
                     echo 'MainPID=123'
                     if [[ -f restarted ]]; then echo 'InvocationID=12341234123412341234123412341234'
@@ -74,6 +94,8 @@ esac
 FAKE
 chmod +x "$fixture/bin/sudo"
 # Even a future accidental direct invocation must never reach the local services.
+printf '#!/usr/bin/env bash\necho wait >> "$fixture/events"\n' > "$fixture/bin/sleep"
+chmod +x "$fixture/bin/sleep"
 for tool in systemctl journalctl ss; do ln -s /bin/false "$fixture/bin/$tool"; done
 cd "$fixture"
 touch starts events
@@ -204,6 +226,43 @@ run rollback "$a" < <(signed "$a")
 active "$a"
 [[ $(<"$root/last-good") == "$a" ]]
 
+# A new drain timeout still blocks recovery, even if no process remains.
+: > events
+touch "fail-start-$b" "fail-drain-$b"
+reject activate "$b" < <(signed "$b")
+reject rollback "$a" < <(signed "$a")
+[[ ! -f running && $(readlink "$root/current") == "$root/releases/$b/payload" ]]
+if grep -q reset-failed events; then echo 'Start limit reset after drain failure' >&2; exit 1; fi
+rm "fail-start-$b" "fail-drain-$b" timed-out
+run rollback "$a" < <(signed "$a")
+active "$a"
+
+# Two starts are already in the five-minute window. A crash consumes the last one.
+: > events
+echo 2 > budget
+touch "crash-$b"
+reject activate "$b" < <(signed "$b")
+active "$a" || { echo 'No fallback after exhausted start budget' >&2; exit 1; }
+[[ $(<budget) == 1 && $(grep -c 'systemctl reset-failed precisionarena.service' events) == 1 ]]
+if grep -Fxq wait events; then echo 'Continued polling a crashing candidate' >&2; exit 1; fi
+rm "crash-$b"
+
+# A candidate rejected immediately by systemd must not strand the approved fallback.
+echo 3 > budget
+reject activate "$b" < <(signed "$b")
+active "$a"
+[[ $(<budget) == 1 && ! -f limited ]]
+rm budget
+
+# If the fallback cannot start, leave it selected and offline for a guarded manual retry.
+touch "fail-start-$a" "fail-start-$b"
+reject activate "$b" < <(signed "$b")
+[[ ! -f running && ! -f enabled && $(<"$root/last-good") == "$a" ]]
+[[ $(readlink "$root/current") == "$prior" ]] || { echo 'Failed fallback lost the verified link' >&2; exit 1; }
+rm "fail-start-$a" "fail-start-$b"
+run rollback "$a" < <(signed "$a")
+active "$a"
+
 # Never run backup with a revoked current release. Revoke during startup to exercise fallback.
 sed -i "/^$a /s/schema-1/schema-2/" "$root/approved"
 : > events
@@ -216,5 +275,6 @@ touch "fail-start-$b"
 reject activate "$b" < <(signed "$b")
 offline
 reject rollback "$a" < <(signed "$a")
+if grep -q reset-failed events; then echo 'Start limit reset for revoked fallback' >&2; exit 1; fi
 [[ $(<var/lib/precisionarena/ranked.sqlite) == board && $(<etc/precisionarena/ranked.pfx) == key ]]
-echo 'RELEASE TEST PASS (private staging, approvals, clean stop, health, sign-in, rollback, offline)'
+echo 'RELEASE TEST PASS (private staging, approvals, clean stop, health, sign-in, rollback, start limit, offline retry)'
