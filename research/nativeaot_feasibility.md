@@ -92,5 +92,5 @@ The standard export stays the default. NativeAOT is a realistic option for P3 an
 
 1. Move the four JSON readers and writers to source generation, as `RankedCodec` already does. This also suits the ordinary build.
 2. Prove a live Steam login and a complete ranked round in an AOT build.
-3. Give `check-export` a rule set for the AOT file list, with the PDB forbidden, and fail the export when Godot hides a publish error.
+3. Give `check-export` a rule set for the AOT file list, with the PDB forbidden. `export_windows.ps1` already stops on a publish error that Godot hides, but it also requires `PrecisionArena.Client.dll` in `data_*/`, which an AOT export does not have.
 4. Repeat the performance baseline on an AOT build.

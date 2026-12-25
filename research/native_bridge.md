@@ -52,6 +52,23 @@ dotnet run --project research/spikes/native_bridge/managed -- artifacts/spikes/n
 dotnet publish research/spikes/native_bridge/managed -c Release -r win-x64 --self-contained -o artifacts/spikes/native_bridge/harness
 ```
 
+The harness compiled with NativeAOT, which needs `vswhere.exe` on PATH:
+
+```powershell
+$env:PATH = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer;$env:PATH"
+dotnet publish research/spikes/native_bridge/managed -c Release -r win-x64 -p:SpikeAot=true -o artifacts/spikes/native_bridge/harness-aot
+```
+
+The Godot export, after `build.ps1`:
+
+```powershell
+$env:PRECISION_ARENA_GODOT = [Environment]::GetEnvironmentVariable('PRECISION_ARENA_GODOT', 'User')
+$out = (New-Item -ItemType Directory -Force artifacts/spikes/native_bridge/godot-export).FullName
+& $env:PRECISION_ARENA_GODOT --headless --path research/spikes/native_bridge/godot --import
+& $env:PRECISION_ARENA_GODOT --headless --path research/spikes/native_bridge/godot --export-release 'Windows Desktop' "$out/NativeBridgeGodot.exe"
+(Start-Process "$out/NativeBridgeGodot.exe" -ArgumentList '--headless' -Wait -PassThru).ExitCode   # 0; delete data_*/pa_bridge.dll and it is 3
+```
+
 To close the `/MD` row, copy `harness/`, `mt/` and `md/` from `artifacts/spikes/native_bridge/` to a PC without the VC++ runtime, or into Windows Sandbox. Run `NativeBridgeHarness.exe` on each DLL. `/MT` should pass and `/MD` should report `load failed`.
 
 ## Decision
