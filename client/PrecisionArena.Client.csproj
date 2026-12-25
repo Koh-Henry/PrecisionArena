@@ -9,6 +9,8 @@
     <ProjectReference Include="../shared/Simulation/PrecisionArena.Simulation.csproj" />
     <ProjectReference Include="../shared/Protocol/PrecisionArena.Protocol.csproj" />
     <ProjectReference Include="../shared/ClientCore/PrecisionArena.ClientCore.csproj" />
+    <ProjectReference Include="../shared/ClientCore.Channel/PrecisionArena.ClientCore.Channel.csproj" />
+    <ProjectReference Include="../shared/ClientCore.Steam/PrecisionArena.ClientCore.Steam.csproj" />
   </ItemGroup>
   <!-- The development smoke harness never ships: excluded from release compilation here and from the pack by export_presets.cfg. -->
   <ItemGroup Condition="'$(Configuration)' == 'ExportRelease'">

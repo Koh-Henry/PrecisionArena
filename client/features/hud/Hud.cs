@@ -14,6 +14,7 @@ public partial class Hud : Control
 {
     private const int BarHeight = 6;
     private readonly int[] _shown = { -1, -1, -1, -1 };
+    private Label _title = null!;
     private Label _mode = null!;
     private Label _score = null!;
     private Label _accuracy = null!;
@@ -22,6 +23,8 @@ public partial class Hud : Control
     private Label _countdownCaption = null!;
     private int _shownRemaining = -1;
     private int _shownCountdown = -1;
+    private bool _ranked;
+    private int? _shownPing;
 
     public PanelContainer Strip { get; private set; } = null!;
 
@@ -60,7 +63,8 @@ public partial class Hud : Control
         var left = new VBoxContainer { MouseFilter = MouseFilterEnum.Ignore, SizeFlagsHorizontal = Control.SizeFlags.ExpandFill, SizeFlagsStretchRatio = 1f, Alignment = BoxContainer.AlignmentMode.Center };
         row.AddChild(left);
         Left = left;
-        left.AddChild(Aligned(Ui.Text("PRACTICE", NeonTheme.StripTitle), HorizontalAlignment.Left));
+        _title = Aligned(Ui.Text("PRACTICE", NeonTheme.StripTitle), HorizontalAlignment.Left);
+        left.AddChild(_title);
         _mode = Aligned(Ui.Text(string.Empty, NeonTheme.MutedLabel), HorizontalAlignment.Left);
         left.AddChild(_mode);
 
@@ -109,9 +113,25 @@ public partial class Hud : Control
 
     public void SetMode(string text) => _mode.Text = text;
 
-    public void Apply(SessionSnapshot snapshot, PublicRulesetDto rules)
+    public void Apply(SessionSnapshot snapshot, PublicRulesetDto rules) =>
+        Render(snapshot, rules, HudStats.From(snapshot, rules));
+
+    public void ApplyRanked(SessionSnapshot snapshot, PublicRulesetDto rules, int? countdownSeconds, int? pingMs)
     {
-        HudStats stats = HudStats.From(snapshot, rules);
+        if (!_ranked || _shownPing != pingMs)
+        {
+            _ranked = true;
+            _shownPing = pingMs;
+            _title.Text = "RANKED";
+            _mode.Text = pingMs is int ping ? $"Chaos · {ping} ms" : "Chaos · —";
+        }
+
+        // Ranked countdown ticks stay at zero. Only the displayed digit comes from the receipt clock.
+        Render(snapshot, rules, HudStats.From(snapshot, rules) with { CountdownSeconds = countdownSeconds });
+    }
+
+    private void Render(SessionSnapshot snapshot, PublicRulesetDto rules, HudStats stats)
+    {
         if (stats.RemainingTicks != _shownRemaining)
         {
             _shownRemaining = stats.RemainingTicks;

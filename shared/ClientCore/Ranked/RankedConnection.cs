@@ -26,15 +26,19 @@ public sealed class RankedConnection : IDisposable
 
     private readonly IRankedTransport _transport;
     private readonly object _gate = new();
+    private readonly object _closeGate = new();
     private readonly ConcurrentQueue<(RankedServerMessage Message, long ReceiptUs)> _inbox = new();
+    private readonly ConcurrentQueue<RankedServerMessage> _lobbyInbox = new();
     private readonly Channel<RankedClientMessage> _outbox = Channel.CreateUnbounded<RankedClientMessage>(new UnboundedChannelOptions { SingleReader = true });
     private readonly CancellationTokenSource _lifetime = new();
+    private bool _lobbyClaimed;
     private TaskCompletionSource<WelcomeMessage>? _welcome;
     private ISteamIdentity? _identity;
     private RankedConnectionState _state;
     private WelcomeMessage? _welcomeMessage;
     private string? _closeReason;
     private int _lastRttMs;
+    private bool _hasRttSample;
     private int _disposed;
 
     public RankedConnection(IRankedTransport transport, ISessionClock clock)
@@ -69,6 +73,8 @@ public sealed class RankedConnection : IDisposable
 
     public int LastRttMs => Volatile.Read(ref _lastRttMs);
 
+    public bool HasRttSample => Volatile.Read(ref _hasRttSample);
+
     public string? CloseReason
     {
         get
@@ -99,20 +105,22 @@ public sealed class RankedConnection : IDisposable
         try
         {
             ticket = Convert.ToHexStringLower(await identity.GetTicketAsync(cancellationToken).ConfigureAwait(false));
+            cancellationToken.ThrowIfCancellationRequested();
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
             // The ticket request may still be pending with Steam, so cancel it as sign-in ends.
             Close("sign-in cancelled");
             identity.CancelTicket();
-            _transport.Dispose();
+            Dispose();
             throw;
         }
         catch (Exception e)
         {
-            Close("no ticket: " + e.Message);
-            _transport.Dispose();
-            throw new RankedSignInException(RankedSignInException.ConnectionFailed, "Could not get a Steam ticket: " + e.Message);
+            string code = e is SteamSignedOutException ? RankedSignInException.SignedOut : RankedSignInException.TicketFailed;
+            Close(code);
+            Dispose();
+            throw new RankedSignInException(code, "Could not get a Steam ticket.");
         }
 
         lock (_gate)
@@ -127,6 +135,7 @@ public sealed class RankedConnection : IDisposable
             try
             {
                 await _transport.ConnectAsync(endpoint, linked.Token).ConfigureAwait(false);
+                linked.Token.ThrowIfCancellationRequested();
             }
             catch (RankedPinMismatchException)
             {
@@ -176,6 +185,19 @@ public sealed class RankedConnection : IDisposable
     /// <summary>Never blocks: a background loop sends in order.</summary>
     public void Post(RankedClientMessage message) => _outbox.Writer.TryWrite(message);
 
+    // One reader and one request sequence for the lifetime of this sign-in.
+    internal void ClaimLobbyInbox()
+    {
+        lock (_gate)
+        {
+            if (_lobbyClaimed)
+                throw new InvalidOperationException("This connection already has a leaderboard client.");
+            _lobbyClaimed = true;
+        }
+    }
+
+    public bool TryDequeueLobby(out RankedServerMessage message) => _lobbyInbox.TryDequeue(out message!);
+
     public bool TryDequeue(out RankedServerMessage message, out long receiptUs)
     {
         if (_inbox.TryDequeue(out var item))
@@ -211,7 +233,11 @@ public sealed class RankedConnection : IDisposable
         {
             case PingMessage ping:
                 Volatile.Write(ref _lastRttMs, ping.RttMs);
+                Volatile.Write(ref _hasRttSample, true);
                 Post(new PongMessage { PingId = ping.PingId });
+                return;
+            case LeaderboardPageMessage or LeaderboardBusyMessage:
+                _lobbyInbox.Enqueue(message);
                 return;
             case WelcomeMessage welcome when SetReady(welcome):
                 _welcome?.TrySetResult(welcome);
@@ -248,21 +274,26 @@ public sealed class RankedConnection : IDisposable
 
     private void Close(string reason)
     {
-        ISteamIdentity? identity;
-        lock (_gate)
+        // A transport close can race disposal. Wait for its ticket cancellation before
+        // returning to the identity owner, without blocking frame-loop state reads.
+        lock (_closeGate)
         {
-            if (_state == RankedConnectionState.Closed)
+            ISteamIdentity? identity;
+            lock (_gate)
             {
-                return;
+                if (_state == RankedConnectionState.Closed)
+                {
+                    return;
+                }
+
+                _state = RankedConnectionState.Closed;
+                _closeReason = reason;
+                identity = _identity;
             }
 
-            _state = RankedConnectionState.Closed;
-            _closeReason = reason;
-            identity = _identity;
+            _outbox.Writer.TryComplete();
+            identity?.CancelTicket();
         }
-
-        _outbox.Writer.TryComplete();
-        identity?.CancelTicket();
     }
 
     private async Task SendLoopAsync()

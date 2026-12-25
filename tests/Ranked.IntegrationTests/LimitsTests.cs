@@ -199,7 +199,12 @@ public class LimitsTests
     [Fact]
     public async Task A_start_over_the_round_cap_gets_busy_and_the_connection_stays()
     {
-        await using var server = await TestServer.StartAsync(configure: o => o.MaxRounds = 1);
+        await using var server = await TestServer.StartAsync(configure: o =>
+        {
+            o.MaxRounds = 1;
+            o.RoundStartBurst = 1;
+            o.RoundStartIntervalMs = 60_000;
+        });
         await using var a = await RawRankedClient.ConnectAsync(server.Port);
         await a.SignInAsync(Player);
         await a.SendAsync(new StartRoundMessage());

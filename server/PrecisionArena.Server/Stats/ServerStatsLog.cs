@@ -35,8 +35,8 @@ internal sealed class ServerStatsLog : BackgroundService
             {
                 ServerStatsSnapshot s = _stats.TakeSnapshot(_registry.OpenConnections);
                 _logger.LogInformation(
-                    "Stats: {Connections} connections, {ConnectionsRefused} refused, {SignInFailures} sign-in failures, {RoundsStarted} rounds started, {RoundsCompleted} completed, {RoundsAborted} aborted, {LateRejections} late rejections, RTT p50 {RttP50Ms} ms, p95 {RttP95Ms} ms",
-                    s.Connections, s.ConnectionsRefused, s.SignInFailures, s.RoundsStarted, s.RoundsCompleted, s.RoundsAborted, s.LateRejections, s.RttP50Ms, s.RttP95Ms);
+                    "Stats: {Connections} connections, {ConnectionsRefused} refused, {SignInFailures} sign-in failures, {RoundsStarted} rounds started, {RoundsCompleted} completed, {RoundsAborted} aborted, {LateRejections} late rejections, RTT p50 {RttP50Ms} ms, p95 {RttP95Ms} ms, {SaveFailures} save failures",
+                    s.Connections, s.ConnectionsRefused, s.SignInFailures, s.RoundsStarted, s.RoundsCompleted, s.RoundsAborted, s.LateRejections, s.RttP50Ms, s.RttP95Ms, s.SaveFailures);
             }
         }
         catch (OperationCanceledException)

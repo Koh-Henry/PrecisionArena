@@ -4,7 +4,7 @@ using System.Linq;
 
 namespace PrecisionArena.DevTools.Tests;
 
-/// <summary>A minimal export folder: executable, PCK, and the real ClientCore/Simulation/Protocol assemblies plus the fixture client.</summary>
+/// <summary>Executable, PCK, fixture client, shared assemblies and the two managed dependencies.</summary>
 internal static class FakeExport
 {
     public const string Data = "data_PrecisionArena.Client_windows_x86_64";
@@ -18,12 +18,17 @@ internal static class FakeExport
     {
         dir.File("PrecisionArena.exe", "exe");
         dir.File("PrecisionArena.pck", bytes: (pck ?? DefaultPck()).Build());
-        foreach (string name in new[] { "PrecisionArena.Client", "PrecisionArena.ClientCore", "PrecisionArena.Simulation", "PrecisionArena.Protocol" })
+        string[] names =
+        [
+            "PrecisionArena.Client", "PrecisionArena.ClientCore", "PrecisionArena.Simulation", "PrecisionArena.Protocol",
+            "PrecisionArena.ClientCore.Channel", "PrecisionArena.ClientCore.Steam", "BouncyCastle.Cryptography", "Steamworks.NET",
+        ];
+        foreach (string name in names)
         {
             string target = System.IO.Path.Combine(dir.Path, Data, name + ".dll");
             Directory.CreateDirectory(System.IO.Path.GetDirectoryName(target)!);
             File.Copy(System.IO.Path.Combine(AppContext.BaseDirectory, name + ".dll"), target, overwrite: true);
-            if (withPdb)
+            if (withPdb && name.StartsWith("PrecisionArena.", StringComparison.Ordinal))
             {
                 dir.File($"{Data}/{name}.pdb", "pdb");
             }

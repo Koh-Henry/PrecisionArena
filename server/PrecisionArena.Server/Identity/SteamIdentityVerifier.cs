@@ -95,6 +95,7 @@ public sealed class SteamIdentityVerifier : IIdentityVerifier, IDisposable
 
         foreach ((ulong steamId, Entry entry) in _entries)
         {
+            entry.Accepted?.Lease.Invalidate();
             entry.Pending?.TrySetResult(IdentityResult.Unavailable);
             EndSession(steamId);
         }
@@ -146,12 +147,12 @@ public sealed class SteamIdentityVerifier : IIdentityVerifier, IDisposable
         try
         {
             begin = _api.BeginAuthSession(ticket, steamId);
-            if (begin == SteamBeginAuthResult.DuplicateRequest && existing?.Session != null)
+            if (begin == SteamBeginAuthResult.DuplicateRequest && existing?.Accepted != null)
             {
                 // A second sign-in for an ID that has a session: the old one is superseded and must not end the new one.
-                existing.Session = null;
-                _api.EndAuthSession(steamId);
+                existing.Accepted.Lease.Invalidate();
                 _entries.Remove(steamId);
+                _api.EndAuthSession(steamId);
                 existing = null;
                 begin = _api.BeginAuthSession(ticket, steamId);
             }
@@ -170,11 +171,7 @@ public sealed class SteamIdentityVerifier : IIdentityVerifier, IDisposable
             return;
         }
 
-        if (existing?.Session != null)
-        {
-            existing.Session = null;
-        }
-
+        existing?.Accepted?.Lease.Invalidate();
         var entry = new Entry { Pending = tcs, Withdrawn = withdrawn };
         _entries[steamId] = entry;
         if (ct.CanBeCanceled)
@@ -206,10 +203,9 @@ public sealed class SteamIdentityVerifier : IIdentityVerifier, IDisposable
         {
             if (ok)
             {
-                var session = new Session(this, steamId);
                 entry.Pending = null;
-                entry.Session = session;
-                pending.TrySetResult(IdentityResult.Accepted(session));
+                entry.Accepted = IdentityResult.Accepted(new Session(this, steamId));
+                pending.TrySetResult(entry.Accepted);
             }
             else
             {
@@ -224,6 +220,7 @@ public sealed class SteamIdentityVerifier : IIdentityVerifier, IDisposable
 
         if (!ok)
         {
+            entry.Accepted?.Lease.Invalidate();
             _logger.LogInformation("Steam withdrew the ticket of {SteamId}: {Response}", steamId, response);
             _entries.Remove(steamId);
             EndSession(steamId);
@@ -282,8 +279,9 @@ public sealed class SteamIdentityVerifier : IIdentityVerifier, IDisposable
 
     private void ReleaseSession(ulong steamId, Session session)
     {
-        if (_entries.TryGetValue(steamId, out Entry? entry) && ReferenceEquals(entry.Session, session))
+        if (_entries.TryGetValue(steamId, out Entry? entry) && ReferenceEquals(entry.Accepted?.Session, session))
         {
+            entry.Accepted.Lease.Invalidate();
             _entries.Remove(steamId);
             EndSession(steamId);
         }
@@ -293,7 +291,7 @@ public sealed class SteamIdentityVerifier : IIdentityVerifier, IDisposable
     {
         public TaskCompletionSource<IdentityResult>? Pending { get; set; }
 
-        public Session? Session { get; set; }
+        public IdentityResult? Accepted { get; set; }
 
         public Action<string>? Withdrawn { get; set; }
     }

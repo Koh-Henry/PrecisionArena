@@ -10,6 +10,7 @@ namespace PrecisionArena.Protocol;
 [JsonDerivedType(typeof(StopRoundMessage), "stopRound")]
 [JsonDerivedType(typeof(PongMessage), "pong")]
 [JsonDerivedType(typeof(BindMessage), "bind")]
+[JsonDerivedType(typeof(LeaderboardMessage), "leaderboard")]
 public abstract record RankedClientMessage;
 
 public sealed record HelloMessage : RankedClientMessage
@@ -51,4 +52,14 @@ public sealed record BindMessage : RankedClientMessage
 {
     /// <summary>64 lowercase hex characters.</summary>
     public required string Token { get; init; }
+}
+
+/// <summary>One part of a lobby query sent over WSS.</summary>
+public sealed record LeaderboardMessage : RankedClientMessage
+{
+    public required int RequestId { get; init; }
+    public required string Kind { get; init; }
+    public required int Part { get; init; }
+    public required bool Last { get; init; }
+    public required ulong[] FriendIds { get; init; }
 }

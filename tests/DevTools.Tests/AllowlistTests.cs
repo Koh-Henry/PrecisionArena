@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Linq;
 using Xunit;
 
 namespace PrecisionArena.DevTools.Tests;
@@ -15,8 +16,26 @@ public class AllowlistTests
         Assert.Contains("**/*.pdb", allowlist.DeniedFor("release"));
         Assert.DoesNotContain("**/*.pdb", allowlist.DeniedFor("debug"));
         Assert.Contains("**/*.cs", allowlist.DeniedFor("debug"));
-        Assert.Equal(new[] { "SmokeTest", "ManualSessionClock", "FixedSessionEntropy" }, allowlist.Assemblies.ReleaseDeniedTypes);
+        Assert.Equal(new[] { "SmokeTest", "ManualSessionClock", "FixedSessionEntropy", "SmokeRankedEnvironment" }, allowlist.Assemblies.ReleaseDeniedTypes);
         Assert.Contains("res://diagnostics/**", allowlist.Pck.Denied);
+    }
+
+    [Theory]
+    [InlineData("debug")]
+    [InlineData("release")]
+    public void Ranked_exports_require_both_adapters_and_managed_dependencies(string config)
+    {
+        ExportAllowlist allowlist = FakeExport.DefaultAllowlist();
+        var files = allowlist.FilesFor(config);
+        Assert.Contains($"{FakeExport.Data}/Steamworks.NET.dll", files);
+        Assert.Contains($"{FakeExport.Data}/BouncyCastle.Cryptography.dll", files);
+        foreach (string adapter in new[] { "PrecisionArena.ClientCore.Channel", "PrecisionArena.ClientCore.Steam" })
+        {
+            Assert.Contains(adapter, allowlist.Assemblies.Expected);
+            Assert.Contains(adapter, allowlist.Assemblies.EngineFree);
+            Assert.Contains($"{FakeExport.Data}/{adapter}.dll", files);
+            Assert.Equal(config == "debug", files.Contains($"{FakeExport.Data}/{adapter}.pdb"));
+        }
     }
 
     [Fact]

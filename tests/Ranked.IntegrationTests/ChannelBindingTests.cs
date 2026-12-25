@@ -4,6 +4,7 @@ using System.Net.WebSockets;
 using System.Threading.Tasks;
 using PrecisionArena.Protocol;
 using PrecisionArena.Ranked.TestSupport;
+using PrecisionArena.Server;
 using Xunit;
 
 namespace PrecisionArena.Ranked.IntegrationTests;
@@ -60,6 +61,42 @@ public class ChannelBindingTests
         // Every WSS ping was sent before the switch, at least a ping interval before this one, so none is still on its way.
         wss.AutoPong = false;
         await Assert.ThrowsAsync<TimeoutException>(() => wss.ReceiveAsync<PingMessage>(OneSecond));
+    }
+
+    [Fact]
+    public async Task A_query_is_refused_over_WSS_while_reading_and_forbidden_on_the_bound_channel()
+    {
+        var store = new GatedRoundStore(new InMemoryRoundStore(), GatedOperation.ReadBoard);
+        await using var server = await TestServer.StartAsync(roundStore: store);
+        await using var wss = await RawRankedClient.ConnectAsync(server.Port);
+        var offer = await SignInAsync(wss);
+        await using var channel = await ConnectChannelAsync(server, offer);
+        channel.AutoPong = false;
+        await channel.SendAsync(new BindMessage { Token = offer.Token });
+        await channel.ReceiveAsync<BoundMessage>(Timeout);
+        var top = new LeaderboardMessage
+        {
+            RequestId = 1, Kind = RankedLeaderboardKinds.Top, Part = 0, Last = true, FriendIds = [],
+        };
+        try
+        {
+            await wss.SendAsync(top);
+            await store.Entered.WaitAsync(Timeout);
+            var ping = await channel.ReceiveAsync<PingMessage>(Timeout);
+            channel.AutoPong = true;
+            await channel.SendAsync(new PongMessage { PingId = ping.PingId });
+            await wss.SendAsync(top with { RequestId = 2 });
+            Assert.Equal(2, (await wss.ReceiveAsync<LeaderboardBusyMessage>(Timeout)).RequestId);
+
+            await channel.SendAsync(top with { RequestId = 3 });
+            Assert.Equal(RankedErrorCodes.ProtocolViolation, (await wss.ReceiveAsync<ServerErrorMessage>(Timeout)).Code);
+            Assert.Equal(WebSocketCloseStatus.PolicyViolation, await wss.WaitForCloseAsync(Timeout));
+            Assert.Equal(1, store.Reads);
+        }
+        finally
+        {
+            store.Release();
+        }
     }
 
     [Fact]

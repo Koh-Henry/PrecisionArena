@@ -1,5 +1,6 @@
 using System;
 using Godot;
+using PrecisionArena.ClientCore;
 using PrecisionArena.Protocol;
 
 namespace PrecisionArena.Client;
@@ -9,20 +10,89 @@ public sealed class SceneRouter
 {
     private readonly Node _root;
     private readonly AppServices _services;
+    private readonly RankedCoordinator _ranked;
+    private readonly Action _quit;
 
-    public SceneRouter(Node root, AppServices services)
+    public SceneRouter(Node root, AppServices services, RankedCoordinator ranked, Action quit)
     {
         _root = root;
         _services = services;
+        _ranked = ranked;
+        _quit = quit;
     }
 
     public Node? Current { get; private set; }
 
-    public void ShowMenu(string? message = null)
+    public void Quit() => _quit();
+
+    public void ShowMenu(string? message = null) => Show(Menu(message));
+
+    private MainMenu Menu(string? message)
     {
         var menu = new MainMenu();
         menu.Init(this, _services, message);
-        Show(menu);
+        return menu;
+    }
+
+    public void OpenRanked()
+    {
+        if (Current is MainMenu && _ranked.View == RankedView.Closed) _ranked.Open();
+    }
+
+    public void ShowRankedLobby(RankedCoordinator app)
+    {
+        if (Current is RankedLobbyScreen || !RankedLobbyScreen.Displays(app)) return;
+
+        ShowRanked(app, () =>
+        {
+            var lobby = new RankedLobbyScreen();
+            lobby.Init(this, app);
+            return lobby;
+        });
+    }
+
+    public void ShowRankedRound(RankedCoordinator app)
+    {
+        if (app.View != RankedView.Round) return;
+
+        ShowRanked(app, () =>
+        {
+            var round = new RankedRoundScreen();
+            round.Init(this, _services, app);
+            return round;
+        });
+    }
+
+    public void ShowRankedResult(RankedCoordinator app)
+    {
+        if (!RankedResultScreen.Displays(app)) return;
+
+        ShowRanked(app, () =>
+        {
+            var result = new RankedResultScreen();
+            result.Init(this, app);
+            return result;
+        });
+    }
+
+    internal void LeaveRanked(RankedCoordinator app)
+    {
+        app.Leave();
+        ShowRanked(app, () => Menu(null));
+    }
+
+    // Leaving or retrying invalidates queued switches before they can replace another screen.
+    private void ShowRanked(RankedCoordinator app, Func<Node> create)
+    {
+        long attempt = app.AttemptId;
+        RankedView destination = app.View;
+        Callable.From(() =>
+        {
+            if (app.AttemptId == attempt && app.View == destination && GodotObject.IsInstanceValid(_root) && _root.IsInsideTree())
+            {
+                Replace(create());
+            }
+        }).CallDeferred();
     }
 
     public void ShowPractice(SessionStartRequest request)
@@ -53,11 +123,16 @@ public sealed class SceneRouter
         Show(settings);
     }
 
-    private void Show(Node screen, Action? init = null) => Callable.From(() =>
+    private void Show(Node screen, Action? init = null)
     {
-        init?.Invoke();
-        Replace(screen);
-    }).CallDeferred();
+        // A local action can win while sign-in is still queued on the visible menu.
+        _ranked.Leave();
+        Callable.From(() =>
+        {
+            init?.Invoke();
+            Replace(screen);
+        }).CallDeferred();
+    }
 
     private void Replace(Node screen)
     {

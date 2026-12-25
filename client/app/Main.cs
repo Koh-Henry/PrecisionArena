@@ -1,4 +1,5 @@
 using System;
+using System.Threading.Tasks;
 using Godot;
 using PrecisionArena.ClientCore;
 using PrecisionArena.Simulation;
@@ -12,6 +13,16 @@ public partial class Main : Node
     public const string PinnedStaticHash = "ec6769eac7e4aca42f568d5ad8965ac6052bc356fa66706e7fd792cbe1e4056c";
 
     private bool _startupPending;
+    private bool _autoAcceptQuit;
+    private bool _quitRequested;
+    private Task? _rankedShutdown;
+    private (long Attempt, RankedView View) _rankedRoute;
+#if DEBUG
+    private ulong _rankedFrame;
+    private int _rankedPumps;
+
+    public int MaxRankedPumpsPerFrame { get; private set; }
+#endif
 
     [Signal]
     public delegate void ProbeCompletedEventHandler(string hash);
@@ -33,6 +44,11 @@ public partial class Main : Node
 
     /// <summary>Set by the smoke harness before the node enters the tree; otherwise <see cref="UnprotectedSession"/>.</summary>
     public IProtectionSession? ProtectionOverride { get; set; }
+
+    /// <summary>Set by the offline smoke harness before the node enters the tree.</summary>
+    public IRankedEnvironment? RankedEnvironmentOverride { get; set; }
+
+    public RankedCoordinator Ranked { get; private set; } = null!;
 
     public AppServices Services { get; private set; } = null!;
 
@@ -73,31 +89,105 @@ public partial class Main : Node
             DataDirectoryOverride ?? UserPaths.DataDirectory(),
             options,
             ProtectionOverride ?? new UnprotectedSession());
-        GD.Print(Services.Protection.Status.ToLogLine());
+        ProtectionStatus protection = Services.Protection.Status;
+        GD.Print(protection.ToLogLine());
+        Ranked = new RankedCoordinator(RankedEnvironmentOverride ?? new GameRankedEnvironment(), Services.Clock, protection.Provider);
         _startupPending = options.Diagnostics != DiagnosticsLevel.Off;
         AppServices.Apply(Services.Settings);
         Pointer = new MenuPointer(Services.CustomCursor) { Name = "MenuPointer" };
         AddChild(Pointer);
         Services.SettingsChanged += Pointer.Apply;
+        _autoAcceptQuit = GetTree().AutoAcceptQuit;
+        GetTree().AutoAcceptQuit = false;
         GetTree().Root.SizeChanged += OnWindowResized;
         Pointer.Apply(Services.Settings);
-        Router = new SceneRouter(GetNode<Node>("ScreenRoot"), Services);
+        Router = new SceneRouter(GetNode<Node>("ScreenRoot"), Services, Ranked, RequestQuit);
+        Ranked.Changed += OnRankedChanged;
         Router.ShowMenu(Services.StartupMessage);
     }
 
-    private void OnWindowResized() => Pointer.Apply(Services.Settings);
-
-    public override void _ExitTree()
+    private void OnRankedChanged()
     {
-        if (Pointer is not null)
+        // A sign-in can fail before its first deferred route runs. Queue the new destination
+        // even if the current screen is still the menu, but leave data-only changes to the view.
+        var next = (Ranked.AttemptId, Ranked.View);
+        if (_rankedRoute == next) return;
+        _rankedRoute = next;
+
+        if (Ranked.View == RankedView.Round)
+            Router.ShowRankedRound(Ranked);
+        else if (RankedResultScreen.Displays(Ranked))
+            Router.ShowRankedResult(Ranked);
+        else if (RankedLobbyScreen.Displays(Ranked))
+            Router.ShowRankedLobby(Ranked);
+    }
+
+    private void OnWindowResized()
+    {
+        InterruptRanked(StopReason.DisplayChange);
+        Pointer.Apply(Services.Settings);
+    }
+
+    // The coordinator starts preparing before the deferred arena node can receive events.
+    private void InterruptRanked(StopReason reason)
+    {
+        if (Ranked?.View != RankedView.Round) return;
+        if (Router.Current is RankedRoundScreen arena) arena.Interrupt(reason);
+        else Ranked.Interrupt(reason);
+    }
+
+    /// <summary>Stop accepting attempts and wait for the worker to release the connection and Steam identity.</summary>
+    public Task BeginRankedShutdown() => _rankedShutdown ??= Ranked?.DisposeAsync().AsTask() ?? Task.CompletedTask;
+
+    private async void RequestQuit()
+    {
+        if (_quitRequested)
         {
-            GetTree().Root.SizeChanged -= OnWindowResized;
+            return;
+        }
+
+        _quitRequested = true;
+        Input.MouseMode = Input.MouseModeEnum.Visible;
+        try
+        {
+            await BeginRankedShutdown();
+        }
+        catch (Exception)
+        {
+            GD.PushWarning("Ranked cleanup failed during shutdown.");
+        }
+
+        if (IsInstanceValid(this) && IsInsideTree())
+        {
+            GetTree().Quit();
         }
     }
 
-    /// <summary>With diagnostics on: startup time from process start to the first frame that shows the menu.</summary>
+    public override void _ExitTree()
+    {
+        _ = BeginRankedShutdown();
+        if (Pointer is not null)
+        {
+            GetTree().AutoAcceptQuit = _autoAcceptQuit;
+            GetTree().Root.SizeChanged -= OnWindowResized;
+            Services.SettingsChanged -= Pointer.Apply;
+        }
+    }
+
     public override void _Process(double delta)
     {
+        if (Ranked is not null && _rankedShutdown is null)
+        {
+#if DEBUG
+            ulong frame = Engine.GetProcessFrames();
+            _rankedPumps = _rankedFrame == frame ? _rankedPumps + 1 : 1;
+            _rankedFrame = frame;
+            MaxRankedPumpsPerFrame = Math.Max(MaxRankedPumpsPerFrame, _rankedPumps);
+#endif
+            Ranked.Pump();
+        }
+
+        // Diagnostics measure startup up to the first frame that shows the menu.
         if (!_startupPending || Router?.Current is not MainMenu)
         {
             return;
@@ -113,10 +203,11 @@ public partial class Main : Node
         if (what == NotificationApplicationFocusOut || what == NotificationWMWindowFocusOut)
         {
             (Router?.Current as PracticeScreen)?.OnFocusLost();
+            InterruptRanked(StopReason.FocusLoss);
         }
         else if (what == NotificationWMCloseRequest)
         {
-            Input.MouseMode = Input.MouseModeEnum.Visible;
+            RequestQuit();
         }
         else if (what == NotificationPredelete)
         {
@@ -128,13 +219,29 @@ public partial class Main : Node
     /// <summary>F11 toggles fullscreen between rounds and is ignored during a countdown or round.</summary>
     public override void _UnhandledInput(InputEvent @event)
     {
+        // Escape belongs to the coordinator's current state, even between Play again and the deferred arena.
+        if (Ranked is { View: not RankedView.Closed } && @event.IsActionPressed(InputActions.Menu))
+        {
+            GetViewport().SetInputAsHandled();
+            if (Ranked.View == RankedView.Round) InterruptRanked(StopReason.Menu);
+            else Router.LeaveRanked(Ranked);
+            return;
+        }
+
+        if (Ranked?.View == RankedView.Round && @event.IsActionPressed(InputActions.Restart))
+        {
+            GetViewport().SetInputAsHandled();
+            InterruptRanked(StopReason.Restart);
+            return;
+        }
+
         if (Services is null || !@event.IsActionPressed(InputActions.ToggleFullscreen))
         {
             return;
         }
 
         GetViewport().SetInputAsHandled();
-        if (Router.Current is PracticeScreen { IsRoundActive: true })
+        if (Router.Current is PracticeScreen { IsRoundActive: true } || Ranked?.View == RankedView.Round)
         {
             return;
         }

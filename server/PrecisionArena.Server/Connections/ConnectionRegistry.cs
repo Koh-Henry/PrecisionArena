@@ -8,13 +8,19 @@ using PrecisionArena.Protocol;
 
 namespace PrecisionArena.Server;
 
+/// <summary>Round reservations, including pending saves and shutdown delivery acknowledgements.</summary>
+public interface IRoundCount
+{
+    int RunningRounds { get; }
+}
+
 /// <summary>
 /// The server-wide connection state: how many connections are open, in all and per IP address, how many rounds run,
 /// which connection each signed-in Steam ID belongs to, and whether the server is draining to stop. Thread-safe. Its lock
 /// is the innermost one: nothing is called while it's held, the drain tokens' callbacks included, so a connection may call
 /// in under its own lock.
 /// </summary>
-public sealed class ConnectionRegistry<TConnection> where TConnection : class
+public sealed class ConnectionRegistry<TConnection> : IRoundCount where TConnection : class
 {
     private readonly Lock _gate = new();
     private readonly int _maxConnections;
@@ -43,6 +49,17 @@ public sealed class ConnectionRegistry<TConnection> where TConnection : class
         _maxRounds = maxRounds;
     }
 
+    // Bound synchronous board reads on the thread pool shared with the socket pumps.
+    internal SemaphoreSlim BoardReads { get; } = new(2, 2);
+
+    internal KeyValuePair<ulong, TConnection>[] SignedIn()
+    {
+        lock (_gate)
+        {
+            return [.. _bySteamId];
+        }
+    }
+
     /// <summary>Connections admitted and not yet ended, signed in or not.</summary>
     public int OpenConnections
     {
@@ -56,8 +73,7 @@ public sealed class ConnectionRegistry<TConnection> where TConnection : class
     }
 
     /// <summary>
-    /// Places taken by rounds: those running and, while draining, those that have ended but whose game doesn't have the
-    /// result yet.
+    /// Places taken by rounds running or saving, and during the drain by results awaiting acknowledgement.
     /// </summary>
     public int RunningRounds
     {
@@ -197,12 +213,33 @@ public sealed class ConnectionRegistry<TConnection> where TConnection : class
     /// <summary>Makes the connection the Steam ID's own and returns the one it displaces, or null.</summary>
     public TConnection? SignIn(ulong steamId, TConnection connection)
     {
+        TrySignIn(steamId, connection, null, out var displaced);
+        return displaced;
+    }
+
+    /// <summary>
+    /// Check the verifier's lease inside the same lock that assigns the ID. A newer sign-in cannot
+    /// slip between the check and the assignment, even if it has already signed out again.
+    /// </summary>
+    internal bool TrySignIn(ulong steamId, TConnection connection, SignInLease? lease, out TConnection? displaced)
+    {
         ArgumentNullException.ThrowIfNull(connection);
         lock (_gate)
         {
-            _bySteamId.TryGetValue(steamId, out TConnection? displaced);
+            if (lease is { IsCurrent: false })
+            {
+                displaced = null;
+                return false;
+            }
+
+            _bySteamId.TryGetValue(steamId, out displaced);
             _bySteamId[steamId] = connection;
-            return ReferenceEquals(displaced, connection) ? null : displaced;
+            if (ReferenceEquals(displaced, connection))
+            {
+                displaced = null;
+            }
+
+            return true;
         }
     }
 

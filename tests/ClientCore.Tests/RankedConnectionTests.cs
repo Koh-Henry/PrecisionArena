@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
 using PrecisionArena.Protocol;
@@ -39,13 +40,13 @@ public class RankedConnectionTests
         }
     }
 
-    private sealed class ThrowingTicketIdentity : ISteamIdentity
+    private sealed class ThrowingTicketIdentity(Exception failure) : ISteamIdentity
     {
         public int Cancels { get; private set; }
 
         public ulong SteamId => 76561198000000001;
 
-        public Task<byte[]> GetTicketAsync(CancellationToken cancellationToken) => Task.FromException<byte[]>(new InvalidOperationException("steam unavailable"));
+        public Task<byte[]> GetTicketAsync(CancellationToken cancellationToken) => Task.FromException<byte[]>(failure);
 
         public void CancelTicket() => Cancels++;
     }
@@ -89,6 +90,35 @@ public class RankedConnectionTests
     }
 
     [Fact]
+    public async Task Old_wire_cannot_award_memory_only_results()
+    {
+        var clock = new FakeClock();
+        var transport = new FakeRankedTransport();
+        using var connection = new RankedConnection(transport, clock);
+        using var session = new RankedSessionClient(connection, clock);
+        var ends = new List<SessionResultDto>();
+        session.Completed += ends.Add;
+        SessionError? refused = null;
+        session.Failed += error => refused = error;
+        var identity = Identity();
+        var signIn = connection.SignInAsync(Fakes.Endpoint, identity, "b1", "none", default);
+        var hello = Assert.IsType<HelloMessage>(await transport.NextSentAsync());
+        Assert.Equal(3, hello.ProtocolVersion);
+        transport.Deliver(new ServerErrorMessage { Code = "versionMismatch", Message = "protocol version 3 is not 2" });
+
+        var failure = await Assert.ThrowsAsync<RankedSignInException>(() => signIn);
+        session.Start(new SessionStartRequest { SchemaVersion = 1, RulesetId = "chaos_click_v1", InputCategory = "bot", CustomRules = null });
+        session.Pump();
+        Assert.Equal("versionMismatch", failure.Code);
+        Assert.Equal(SessionErrorCodes.NotSignedIn, refused?.Code);
+        Assert.Equal(RankedConnectionState.Closed, connection.State);
+        Assert.Null(connection.Welcome);
+        Assert.Single(transport.Sent);
+        Assert.Equal(1, identity.Cancels);
+        Assert.Empty(ends);
+    }
+
+    [Fact]
     public async Task SignIn_fails_with_the_server_error_code()
     {
         var (transport, connection) = Fakes.Connection();
@@ -127,13 +157,17 @@ public class RankedConnectionTests
         Assert.Equal(1, identity.Cancels);
     }
 
-    [Fact]
-    public async Task SignIn_fails_and_releases_the_transport_when_the_ticket_cannot_be_obtained()
+    [Theory]
+    [InlineData(true, "signedOut")]
+    [InlineData(false, "ticketFailed")]
+    public async Task SignIn_fails_and_releases_the_transport_when_the_ticket_cannot_be_obtained(bool signedOut, string code)
     {
         var (transport, connection) = Fakes.Connection();
-        var identity = new ThrowingTicketIdentity();
+        var identity = new ThrowingTicketIdentity(signedOut
+            ? new SteamSignedOutException()
+            : new InvalidOperationException("Steam is signed out. Sign in to Steam, then try again."));
         var failure = await Assert.ThrowsAsync<RankedSignInException>(() => connection.SignInAsync(Fakes.Endpoint, identity, "b1", "none", default));
-        Assert.Equal(RankedSignInException.ConnectionFailed, failure.Code);
+        Assert.Equal(code, failure.Code);
         Assert.Equal(RankedConnectionState.Closed, connection.State);
         Assert.True(transport.Disposed);
         Assert.Empty(transport.Sent);
@@ -204,6 +238,12 @@ public class RankedConnectionTests
     public async Task Pings_are_answered_on_the_network_task_without_a_pump()
     {
         var (transport, connection, _) = await ReadyAsync();
+        Assert.False(connection.HasRttSample);
+        await Task.Run(() => transport.Deliver(new PingMessage { PingId = 6, RttMs = 0 }, 8));
+        Assert.Equal(6, Assert.IsType<PongMessage>(await transport.NextSentAsync()).PingId);
+        Assert.True(connection.HasRttSample);
+        Assert.Equal(0, connection.LastRttMs);
+
         await Task.Run(() => transport.Deliver(new PingMessage { PingId = 7, RttMs = 42 }, 9));
         var pong = Assert.IsType<PongMessage>(await transport.NextSentAsync());
         Assert.Equal(7, pong.PingId);

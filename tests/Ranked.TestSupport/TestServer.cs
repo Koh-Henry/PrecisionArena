@@ -15,18 +15,22 @@ namespace PrecisionArena.Ranked.TestSupport;
 public sealed class TestServer : IAsyncDisposable
 {
     private readonly WebApplication _app;
+    private readonly IRoundCount _rounds;
+    private readonly InMemoryRoundStore? _memory;
     private Task? _stopping;
 
     private TestServer(
-        WebApplication app, int port, ChannelListener? channelListener, X509Certificate2 certificate, FakeIdentityVerifier verifier, InMemoryRoundStore store)
+        WebApplication app, int port, ChannelListener? channelListener, X509Certificate2 certificate, FakeIdentityVerifier verifier, IRoundStore store)
     {
         Stats = app.Services.GetRequiredService<ServerStats>();
+        Shutdown = app.Services.GetRequiredService<ShutdownStatus>();
         _app = app;
         Port = port;
         ChannelListener = channelListener;
         Certificate = certificate;
         Verifier = verifier;
-        Store = store;
+        _rounds = app.Services.GetRequiredService<IRoundCount>();
+        _memory = store as InMemoryRoundStore;
     }
 
     public int Port { get; }
@@ -46,7 +50,11 @@ public sealed class TestServer : IAsyncDisposable
 
     public FakeIdentityVerifier Verifier { get; }
 
-    public InMemoryRoundStore Store { get; }
+    public InMemoryRoundStore Store => _memory ?? throw new InvalidOperationException("This server uses a custom round store.");
+
+    public int RunningRounds => _rounds.RunningRounds;
+
+    public ShutdownStatus Shutdown { get; }
 
     /// <summary>The counts behind the stats log; taking a snapshot resets them, so a test that does needs a long StatsIntervalMs.</summary>
     public ServerStats Stats { get; }
@@ -57,12 +65,13 @@ public sealed class TestServer : IAsyncDisposable
     /// With <paramref name="logs"/> the host logs every category at Trace to it, whatever its configuration says.
     /// </summary>
     public static async Task<TestServer> StartAsync(
-        FakeIdentityVerifier? verifier = null, Action<RankedServerOptions>? configure = null, IBlockList? blockList = null, ILoggerProvider? logs = null)
+        FakeIdentityVerifier? verifier = null, Action<RankedServerOptions>? configure = null, IBlockList? blockList = null, ILoggerProvider? logs = null,
+        IRoundStore? roundStore = null)
     {
         var options = new RankedServerOptions { ListenAddress = "127.0.0.1", Port = 0, ShutdownDrainMs = 0 };
         configure?.Invoke(options);
         verifier ??= new FakeIdentityVerifier();
-        var store = new InMemoryRoundStore();
+        var store = roundStore ?? new InMemoryRoundStore();
         var certificate = TestCertificates.CreateServer();
         var app = RankedServerHost.Build(options, certificate, verifier, store, blockList, logs is null ? null : logging => TraceTo(logging, logs));
         await app.StartAsync();

@@ -1,10 +1,12 @@
-# Phase 2 manual test checklist (ranked Steam login)
+# Phase 2 manual test checklist (ranked Steam login and storage)
 
 Manual checks from `docs/superpowers/specs/2026-12-11-ranked-steam-login-and-hardening-design.md` that the automated suites can't cover. The Steam ID of the owner's account is written `<owner>`.
 
-Setup for S1 to S4 and S7: `pwsh tools/dev_certificate.ps1`, set `Ranked__CertificatePath` as it prints, start the server with `dotnet run --project server/PrecisionArena.Server` and wait for "Steam game server logged on". Then run `dotnet run --project tools/RankedDevClient -- [--pin <hex>]`.
+For S1 to S4, S7 and S10 to S12 use the loopback setup below with a separate disposable database. Keep automated scores and block checks out of the owner’s playtest standings. Wait for "Steam game server logged on" and run `dotnet run --project tools/RankedDevClient -- [--pin <hex>]`. Reuse the existing certificate so the package pin stays valid.
 
-Setup for S6 and S9 on Linux: publish the server for `linux-x64` (self-contained) to `artifacts/server-linux` without touching the lock file, as `tools/network_gate.ps1` does. Run it in WSL Ubuntu as the normal user, with SteamCMD's `steamclient.so` in `~/.steam/sdk64/` and the same dev certificate. Run the dev client on Windows with `--host <WSL address>`.
+Setup for S6 and S9 on Linux: publish the server for `linux-x64` (self-contained) to `artifacts/server-linux` without touching the lock file, as `tools/network_gate.ps1` does. Run it in WSL Ubuntu as the normal user, with SteamCMD's `steamclient.so` in `~/.steam/sdk64/` and the same dev certificate. Run the dev client on Windows with `--host <WSL address>`. Select a separate absolute Linux path for `Ranked__DatabasePath`.
+
+For S10 to S12, use a second shell with the same disposable `Ranked__DatabasePath` and run `dotnet run --no-build --project server/PrecisionArena.Server -- admin <command>`. See [ranked administration](ranked-admin.md) for details.
 
 | Row | Check | Expected | Result |
 |---|---|---|---|
@@ -17,3 +19,34 @@ Setup for S6 and S9 on Linux: publish the server for `linux-x64` (self-contained
 | S7 | The dev client with a wrong pin | Refused before sign-in, with a pin-mismatch message | pass (2026-12-11). `--pin 00`: `Steam: signed in as <owner>`, then `Error: pin: the server's key does not match the pin`, exit 3. The server logged no sign-in for it. |
 | S8 | The owner's account on its first Spacewar run (done during the Steam check) | Steam checks the ticket, and the account signs in as S1 | pass for the owner's account (2026-12-11; `research/steam_check.md`, item 9). On the first ticket check, the genuine ticket answered `k_EAuthSessionResponseOK` and a corrupted copy was refused with `InvalidTicket`. The same account then signed in as S1. **Not checked: an account without the Spacewar (App ID 480) license.** The owner's account already held it before Spacewar ever ran, so this row doesn't show what Steam answers without it. That becomes a check for plan 4's testers. |
 | S9 | Stop the real server during a round (Ctrl+C on Windows, SIGTERM on Linux) | The round plays to its end and the client prints its official result. The server then closes the connection, logs the end of the drain with 0 rounds cut off, and exits. | pass (2026-12-12, at `44fc37c`). Each signal was sent about 10 s after sign-in, and each round ran its full length. The client printed `Round 1: channel, score 14000, hits 140, misses 0` (`wss` with `--wss-only`) and exited 0. The server logged `The shutdown drain has ended: 0 rounds were cut off` and exited 0.<br>**Linux, SIGTERM to the server process:** 3 of 3 runs on the channel and 1 of 1 with `--wss-only`. The server exited 56 s after the signal.<br>**Windows, a real Ctrl+C in the server's own console:** 2 of 2 runs on the channel and 1 of 1 with `--wss-only`. The server exited 55 to 56 s after the signal.<br>The first run, earlier that day, lost the result on the channel in 5 of 5 tries; `44fc37c` fixed it. |
+| S10 | Play a round. Compare `admin stats` before and after a clean restart on the same database. Run `admin verify --all`. | The player and completed round counts stay the same. All replays verify. | pending owner |
+| S11 | Run `admin block <owner>` during the first of two dev client rounds. After the refusal, run `admin unblock <owner>` and sign in again. | The running round finishes. The next sign-in gets `blocked`. Unblocking restores access. | pending owner |
+| S12 | Run `admin backup <path>` during play and repeat with the same path. Keep the copy private. | The first backup verifies. The round finishes. The second backup refuses to replace the file. | pending owner |
+
+## Packaged Ranked Chaos
+
+Owner only, on one Windows PC. Use the [Ranked playtest](../tools/playtest/README.md#local-ranked-playtest) built for `127.0.0.1:7443`. Verify its checksum and extract the full zip. Keep Steam signed in. Use the matching server commit and Steam server runtime. Keep the server on loopback and reuse the certificate that supplied the package pin. **Do not regenerate it.**
+
+Run these commands from the repository root in PowerShell. Pick a new database filename for the first run. Keep that same path for the restart.
+
+```powershell
+$env:Ranked__CertificatePath = (Resolve-Path artifacts/dev-certificate/ranked-dev.pfx).Path
+$env:Ranked__DatabasePath = Join-Path $PWD 'artifacts/owner-ranked-playtest.sqlite'
+$env:Ranked__ListenAddress = '127.0.0.1'
+$env:Ranked__Port = '7443'
+dotnet run --project server/PrecisionArena.Server
+```
+
+Wait for "Steam game server logged on". Launch the extracted `PrecisionArena.exe` and note the current practice History and personal bests before choosing Ranked.
+
+| Row | Owner action | Expected | Result |
+|---|---|---|---|
+| G1 | Choose **Ranked** with Steam running. | The signed-in persona appears. A fresh database has no best or rank. A returning player sees their saved best and rank if eligible. | [ ] |
+| G2 | Choose **Play Ranked Chaos**, score some hits and finish a round. | **Ranked — official** shows the score, statistics and global rank. Expect a new best on a first eligible finish or an improvement. Record the result and current best. | [ ] |
+| G3 | Choose **Leaderboard** and refresh Top 100. | The highlighted **YOU** entry and left summary agree with the current personal best and rank. | [ ] |
+| G4 | Complete another round with a lower score. | The official score is lower, with no new best badge. The existing best and its global rank remain on the board if the other standings have not changed. | [ ] |
+| G5 | Return to the menu, stop the server with Ctrl+C and wait for exit. Repeat the server command in the same shell and sign in again. | The saved best and rank return at sign-in and after refreshing the board. | [ ] |
+| G6 | Compare **Top 100** and **Friends**. | Friends shows only ranked Steam friends with their global ranks, or the empty friends message if none have played. Top 100 still shows your score. | [ ] |
+| G7 | Close the server and Steam, relaunch offline, and check History before playing a practice round. | Ranked rounds left practice history and bests unchanged. **Start practice** works offline and only the new practice round adds a local result. | [ ] |
+
+Keep S2, S3 and S5 separate. An account without the App ID 480 license and the later internet tester run also need their own checks. These local rows cover neither.

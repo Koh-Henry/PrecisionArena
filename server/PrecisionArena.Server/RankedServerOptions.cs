@@ -7,6 +7,8 @@ public sealed class RankedServerOptions
     public int Port { get; set; } = 7443;
     public string CertificatePath { get; set; } = "";
     public string? CertificatePassword { get; set; }
+    /// <summary>Absolute path to the ranked SQLite file shared by the server and local admin commands.</summary>
+    public string DatabasePath { get; set; } = "";
     public int HelloTimeoutMs { get; set; } = 5000;
     public int VerifyTimeoutMs { get; set; } = 10000;
     public int PongTimeoutMs { get; set; } = 3000;
@@ -56,4 +58,16 @@ public sealed class RankedServerOptions
 
     /// <summary>The most datagrams per second one address may send the round channel before they have passed the DTLS cookie exchange; more are dropped unanswered.</summary>
     public int ChannelMaxUnverifiedPerAddressPerSecond { get; set; } = 10;
+
+    /// <summary>With less than this free on the database's disk, no new round starts.</summary>
+    public int MinFreeDiskMb { get; set; } = 1024;
+
+    /// <summary>How many rounds one player may start at once before <see cref="RoundStartIntervalMs"/> applies.</summary>
+    public int RoundStartBurst { get; set; } = 10;
+
+    /// <summary>After the burst, a player may start one round per this long.</summary>
+    public int RoundStartIntervalMs { get; set; } = 3000;
+
+    /// <summary>How often the server asks the store about blocks and reads the free disk space.</summary>
+    public int StoreWatchIntervalMs { get; set; } = 1000;
 }

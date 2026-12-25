@@ -34,3 +34,29 @@ Method: copies of `artifacts/windows-x64-release` under a scratchpad folder (del
 
 ## Decision
 Phase 1 protects no routine: everything client-side is untrusted, and practice is labelled unverified. Candidates carried to R1 and the P3 handoff: session-gated evidence (scores that count only through a server session), integrity of shipped assemblies and the PCK (hash or signature checked at start), and an `IProtectionSession` that reports truthfully when nothing is protecting. AOT viability: see R1 (Branch C3).
+
+## Phase 2 · Ranked adapter inventory, 2026-12-21
+
+Measured ordinary Windows x64 exports with Godot 4.7.2 .NET, SDK 10.0.403 and runtime 10.0.14. These development builds used the working tree during Plan 4A. The original R0 baselines above remain unchanged.
+
+| Configuration | Build ID | Files | Bytes | PCK entries | PDBs | Check violations |
+|---|---|---:|---:|---:|---:|---:|
+| Debug | `20261221T233033Z-6d76ac6-dirty` | 207 | 196,901,631 | 57 | 6 | 0 |
+| Release | `20261221T233105Z-6d76ac6-dirty` | 200 | 202,297,899 | 57 | 0 | 0 |
+
+The following files joined `data_PrecisionArena.Client_windows_x86_64/`. The first check against the earlier allowlist flagged exactly these files and the two additional PrecisionArena assembly names.
+
+| File | Debug bytes | Release bytes |
+|---|---:|---:|
+| `PrecisionArena.ClientCore.Channel.dll` | 33,280 | 31,232 |
+| `PrecisionArena.ClientCore.Channel.pdb` | 20,856 | — |
+| `PrecisionArena.ClientCore.Steam.dll` | 23,040 | 22,016 |
+| `PrecisionArena.ClientCore.Steam.pdb` | 18,604 | — |
+| `BouncyCastle.Cryptography.dll` | 5,155,728 | 5,155,728 |
+| `Steamworks.NET.dll` | 483,328 | 483,328 |
+
+`check-export` checks the six PrecisionArena assemblies by name, including the engine-free `PrecisionArena.ClientCore.Channel` and `PrecisionArena.ClientCore.Steam`. The exact file list requires the two managed package DLLs in each configuration. Metadata inspection confirmed that the client references the adapters directly and each adapter references its own package. The corresponding NuGet pins are `BouncyCastle.Cryptography` 2.7.0 and `Steamworks.NET.AnyCPU` 2026.165.3.
+
+Neither export contained Valve natives, a Steam app ID file, endpoint configuration or a PFX. Both packs excluded `res://diagnostics/`. The Release assembly excluded the smoke harness and its fake Ranked environment. Both exports passed the headless `--m0-smoke` probe and a separate launch through menu startup from a different working directory. Steam sign-in was outside this check.
+
+Godot publishes for `win-x64`. Each adapter uses a checked-in `packages.win-x64.lock.json` for that restore, keeping its portable `packages.lock.json` stable for ordinary Windows and Linux builds. A locked solution restore passed after the exports without changing either set of locks.

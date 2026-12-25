@@ -33,6 +33,9 @@ public sealed class ChannelDelivery
     /// <summary>Messages enqueued so far; the next sequence number.</summary>
     public uint Sent { get; private set; }
 
+    /// <summary>One past the last sequence included in a datagram by <see cref="Poll"/>.</summary>
+    public uint Carried => _carriedUpTo;
+
     /// <summary>How many of our messages the peer has received in order.</summary>
     public uint AcknowledgedByPeer { get; private set; }
 

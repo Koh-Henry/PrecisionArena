@@ -23,6 +23,9 @@ public enum ChannelState
     /// everything goes over WSS, for good.
     /// </summary>
     GaveUp,
+
+    /// <summary>The bound channel closed cleanly. Play has stopped while WSS delivers the final error or closes.</summary>
+    Closing,
 }
 
 /// <param name="GiveUpMs">How long after <c>channelOffer</c> the game waits for <c>bound</c> before it stays on WSS.</param>
@@ -32,8 +35,8 @@ public sealed record ChannelTransportOptions(int GiveUpMs = ChannelLimits.GiveUp
 /// The game's ranked transport: WSS, and the UDP round channel once the server offers one. <c>channelOffer</c> and
 /// <c>bound</c> are handled here and never raised. Round messages (<c>startRound</c>, <c>shot</c>, <c>stopRound</c>)
 /// are held while the channel is tried, go on it once bound and over WSS otherwise; pongs go on the channel once bound
-/// and over WSS at once otherwise, so they are never held. Everything else goes over WSS. An offer that comes after a
-/// round message has already gone over WSS is declined, so that round's later messages are never held.
+/// and over WSS at once otherwise, so they are never held. Everything else, including leaderboard traffic, stays on WSS.
+/// An offer that comes after a round message has already gone over WSS is declined, so later messages are never held.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -64,6 +67,7 @@ public sealed record ChannelTransportOptions(int GiveUpMs = ChannelLimits.GiveUp
 public sealed class ChannelRankedTransport : IRankedTransport
 {
     private const int MaxPumpWaitMs = 100;
+    private const int FinalControlWaitMs = 2_000;
     private const string PinMismatchReason = "channel: the server's certificate does not match its pin";
     private const string OverflowReason = "too many unacknowledged messages";
 
@@ -82,7 +86,7 @@ public sealed class ChannelRankedTransport : IRankedTransport
     private ChannelState _state;
     private ChannelLink? _link;
     private Thread? _pump;
-    private Timer? _giveUpTimer;
+    private Timer? _deadline;
     private long _giveUpAtUs;
     private bool _draining;
     private bool _roundSentOverWss;
@@ -144,11 +148,6 @@ public sealed class ChannelRankedTransport : IRankedTransport
     {
         ArgumentNullException.ThrowIfNull(message);
         bool round = message is StartRoundMessage or ShotMessage or StopRoundMessage;
-        if (!round && message is not PongMessage)
-        {
-            return _wss.SendAsync(message, cancellationToken);
-        }
-
         Route route;
         lock (_gate)
         {
@@ -178,6 +177,8 @@ public sealed class ChannelRankedTransport : IRankedTransport
             return;
         }
 
+        // Also silence a control timeout that has already started tearing the transport down.
+        Interlocked.Exchange(ref _closedRaised, 1);
         ChannelLink? link;
         Thread? pump;
         Timer? timer;
@@ -187,7 +188,7 @@ public sealed class ChannelRankedTransport : IRankedTransport
             link = _link;
             _link = null;
             pump = _pump;
-            timer = TakeGiveUpTimerLocked();
+            timer = TakeDeadlineLocked();
             _held.Clear();
         }
 
@@ -210,13 +211,17 @@ public sealed class ChannelRankedTransport : IRankedTransport
         _wake.Dispose();
     }
 
-    /// <summary>Where a round message or pong goes; a channel message is queued here, under the lock.</summary>
+    /// <summary>Where a message goes. A channel message is queued here, under the lock.</summary>
     private Route RouteLocked(RankedClientMessage message, bool round)
     {
-        if (_ended)
+        if (_ended || _state == ChannelState.Closing)
         {
-            // Closed or disposed: whoever ended it already knows.
             return Route.Dropped;
+        }
+
+        if (!round && message is not PongMessage)
+        {
+            return Route.Wss;
         }
 
         if (_state == ChannelState.Bound)
@@ -242,6 +247,14 @@ public sealed class ChannelRankedTransport : IRankedTransport
 
     private void OnWssReceived(RankedServerMessage message, long receiptUs)
     {
+        lock (_gate)
+        {
+            if (_ended || (_state == ChannelState.Closing && message is not ServerErrorMessage))
+            {
+                return;
+            }
+        }
+
         if (message is ChannelOfferMessage offer)
         {
             OnOffer(offer, receiptUs);
@@ -282,7 +295,7 @@ public sealed class ChannelRankedTransport : IRankedTransport
 
             // From the offer's receipt, not from now.
             _giveUpAtUs = receiptUs + _options.GiveUpMs * 1000L;
-            _giveUpTimer = new Timer(_ => OnGiveUpTimer(), null, MsUntil(_giveUpAtUs), Timeout.Infinite);
+            _deadline = new Timer(_ => OnGiveUpTimer(), null, MsUntil(_giveUpAtUs), Timeout.Infinite);
         }
 
         var token = _attempt.Token;
@@ -352,7 +365,7 @@ public sealed class ChannelRankedTransport : IRankedTransport
 
     /// <summary>
     /// On the link's receive thread. The first <c>bound</c> while attempting makes the state <see cref="ChannelState.Bound"/>
-    /// and queues the held messages behind the <c>bind</c>; every other message is raised with its arrival time. While
+    /// and queues the held messages behind the <c>bind</c>; other valid messages are raised with their arrival time. While
     /// attempting, a datagram that arrived after the give-up time is a give-up.
     /// </summary>
     private void OnDatagram(ChannelLink link, byte[] datagram, long arrivalUs)
@@ -395,7 +408,7 @@ public sealed class ChannelRankedTransport : IRankedTransport
 
     /// <summary>
     /// Hands the datagram to the delivery layer and decodes what it delivers into <paramref name="delivered"/>, all but
-    /// <c>bound</c>. Returns why the channel failed, or null.
+    /// <c>bound</c>. A lobby reply here is a protocol error. Returns why the channel failed, or null.
     /// </summary>
     private string? ReceiveLocked(byte[] datagram, long arrivalUs, ref List<(RankedServerMessage Message, long ArrivalUs)>? delivered)
     {
@@ -411,6 +424,11 @@ public sealed class ChannelRankedTransport : IRankedTransport
             if (!decoded.Ok)
             {
                 return "malformed message: " + decoded.Error;
+            }
+
+            if (decoded.Message is LeaderboardPageMessage or LeaderboardBusyMessage)
+            {
+                return "leaderboard replies require WSS";
             }
 
             if (decoded.Message is BoundMessage)
@@ -433,7 +451,7 @@ public sealed class ChannelRankedTransport : IRankedTransport
     private bool BindLocked()
     {
         _state = ChannelState.Bound;
-        TakeGiveUpTimerLocked()?.Dispose();
+        TakeDeadlineLocked()?.Dispose();
         while (_held.TryDequeue(out var message))
         {
             if (!_delivery.TryEnqueue(RankedCodec.Encode(message), out _))
@@ -445,7 +463,7 @@ public sealed class ChannelRankedTransport : IRankedTransport
         return true;
     }
 
-    /// <summary>The link failed, closed, or carried something malformed. Before Bound that's a give-up; after, the connection is lost.</summary>
+    /// <summary>Only an orderly close of a bound channel can leave a final WSS error in flight.</summary>
     private void OnLinkFailed(ChannelLink link, string reason)
     {
         ChannelState state;
@@ -456,10 +474,24 @@ public sealed class ChannelRankedTransport : IRankedTransport
                 return;
             }
 
+            if (_state == ChannelState.Bound && reason == ChannelLink.ServerClosed)
+            {
+                // The server flushes the result and closes DTLS before posting its WSS error. Stop
+                // the pump and all sends now, but let the control socket finish its receive loop.
+                _state = ChannelState.Closing;
+                _link = null;
+                _deadline = new Timer(_ => Close("channel lost: " + reason), null, FinalControlWaitMs, Timeout.Infinite);
+            }
+
             state = _state;
         }
 
-        if (state == ChannelState.Bound)
+        if (state == ChannelState.Closing)
+        {
+            link.Dispose();
+            Signal();
+        }
+        else if (state == ChannelState.Bound)
         {
             Close("channel lost: " + reason);
         }
@@ -477,7 +509,7 @@ public sealed class ChannelRankedTransport : IRankedTransport
     {
         lock (_gate)
         {
-            if (_ended || _state != ChannelState.Attempting || _giveUpTimer is not { } timer)
+            if (_ended || _state != ChannelState.Attempting || _deadline is not { } timer)
             {
                 return;
             }
@@ -515,7 +547,7 @@ public sealed class ChannelRankedTransport : IRankedTransport
             _state = ChannelState.GaveUp;
             link = _link;
             _link = null;
-            timer = TakeGiveUpTimerLocked();
+            timer = TakeDeadlineLocked();
             drain = _draining = _held.Count > 0;
         }
 
@@ -572,7 +604,7 @@ public sealed class ChannelRankedTransport : IRankedTransport
             _ended = true;
             link = _link;
             _link = null;
-            timer = TakeGiveUpTimerLocked();
+            timer = TakeDeadlineLocked();
             _held.Clear();
         }
 
@@ -645,10 +677,10 @@ public sealed class ChannelRankedTransport : IRankedTransport
         return nextPollUs == long.MaxValue ? MaxPumpWaitMs : (int)Math.Min(MaxPumpWaitMs, (nextPollUs - nowUs + 999) / 1000);
     }
 
-    private Timer? TakeGiveUpTimerLocked()
+    private Timer? TakeDeadlineLocked()
     {
-        var timer = _giveUpTimer;
-        _giveUpTimer = null;
+        var timer = _deadline;
+        _deadline = null;
         return timer;
     }
 

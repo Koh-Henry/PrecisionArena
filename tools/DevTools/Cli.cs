@@ -16,6 +16,7 @@ public static class Cli
         usage:
           devtools inventory <dir> --config debug|release --out <file> [--build-id <id>]
           devtools check-export <dir> --config debug|release --allowlist <file> --out <file> [--build-id <id>]
+          devtools check-ranked-package <archive> --baseline <zip> --build-id <id>
           devtools allowlist-update <dir> --config debug|release --allowlist <file>
           devtools inspect <assembly.dll>
           devtools bench [--rounds <n>] [--warmup <n>] [--out <file>] [--build-id <id>]
@@ -39,6 +40,7 @@ public static class Cli
             {
                 "inventory" => Inventory(parsed, output),
                 "check-export" => CheckExport(parsed, output),
+                "check-ranked-package" => CheckRankedPackage(parsed, output),
                 "allowlist-update" => AllowlistUpdate(parsed, output),
                 "inspect" => Inspect(parsed, output),
                 "bench" => Bench(parsed, output),
@@ -88,6 +90,19 @@ public static class Cli
 
         output.WriteLine(report.Passed ? $"CHECK PASS {report.Config}" : $"CHECK FAIL {report.Config}: {report.Violations.Count} violation(s)");
         return report.Passed ? Pass : CheckFailed;
+    }
+
+    private static int CheckRankedPackage(CliArgs args, TextWriter output)
+    {
+        args.Allow("baseline", "build-id");
+        var violations = RankedPackage.Check(args.Single("<archive>"), args.Required("baseline"), args.Required("build-id"));
+        foreach (Violation v in violations)
+        {
+            output.WriteLine($"VIOLATION {v.Rule} {v.Path}: {v.Detail}");
+        }
+
+        output.WriteLine(violations.Count == 0 ? "CHECK PASS ranked package" : $"CHECK FAIL ranked package: {violations.Count} violation(s)");
+        return violations.Count == 0 ? Pass : CheckFailed;
     }
 
     private static int AllowlistUpdate(CliArgs args, TextWriter output)

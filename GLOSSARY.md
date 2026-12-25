@@ -199,7 +199,7 @@ _Avoid_: Penalty
 The wall time from a hit until the next target reaches the player's screen. Round time skips it. It is not the **Gap tick**, which is one tick of round time with no active target.
 
 **Board**:
-The leaderboard for ranked Chaos v1, identified by a board id. There is one board and no seasons. A change to the rules hash, the ranked generator version or the timing rules version starts a new board, and old boards stay stored but aren't shown. A player's entry is their best completed round, and every round records its board id.
+The leaderboard for ranked Chaos v1, identified by a board id. There is one board and no seasons. A change to the rules hash, the ranked generator version or the timing rules version starts a new board, and old boards stay stored but aren't shown. An unblocked player's entry is their highest eligible score, then fewest misses. A full tie goes to the round stored first. Every round records its board id.
 _Avoid_: Season, ladder
 
 **Round key**:
@@ -210,8 +210,11 @@ The result the server computes from its own judged shots and stores for a ranked
 _Avoid_: Verified result (as a synonym)
 
 **Block list**:
-The Steam IDs the ranked server refuses to sign in. The server checks it after Steam accepts a ticket, and a listed player gets `blocked`. Until plan 3 backs it with the database, the list is empty.
+The Steam IDs the ranked server refuses to sign in. The server checks it after Steam accepts a ticket, and a listed player gets `blocked`. The owner changes the list in the ranked database with local admin commands. A new block hides the player from the board immediately. After the server refreshes the list, it also refuses their next round start.
 _Avoid_: Ban list
+
+**Invalidated round**:
+A stored round the owner has excluded from the board. Its replay is kept. Undoing the decision restores eligibility under the original tie order.
 
 ### Replay and verification
 

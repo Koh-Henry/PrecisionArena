@@ -3,15 +3,26 @@ namespace PrecisionArena.Protocol;
 /// <summary>Wire constants for the ranked connection. DurationTicks and MaxSpeedQ8 mirror Simulation (a test pins them).</summary>
 public static class RankedProtocol
 {
-    public const int Version = 2;
+    public const int Version = 3;
     public const string Path = "/ranked/v1";
     public const int MaxFrameBytes = 4096;
     public const int MaxDepth = 4;
     public const int MaxTicketHexLength = 2048;
     public const int ChannelTokenHexLength = 64;
+    public const int MaxFriendIdsPerPart = 125;
+    public const int MaxFriendIds = 2 * MaxFriendIdsPerPart;
+    public const int LeaderboardPageSize = 20;
+    public const int MaxTopEntries = 100;
+    public const string AchievedUtcFormat = "yyyy-MM-dd'T'HH:mm:ss.fff'Z'";
     public const int DurationTicks = 7200;
     public const long MaxSpeedQ8 = 393_216;
     public const int MaxStartTick = 240;
+}
+
+public static class RankedLeaderboardKinds
+{
+    public const string Top = "top";
+    public const string Friends = "friends";
 }
 
 public static class RankedErrorCodes
@@ -25,9 +36,11 @@ public static class RankedErrorCodes
     public const string RateLimited = "rateLimited";
     public const string ServerShutdown = "serverShutdown";
     public const string InternalError = "internalError";
+    public const string SaveFailed = "saveFailed";
+    public const string SaveUnconfirmed = "saveUnconfirmed";
 
     public static bool IsKnown(string? code) => code is AuthFailed or VersionMismatch or Blocked or Busy
-        or Replaced or ProtocolViolation or RateLimited or ServerShutdown or InternalError;
+        or Replaced or ProtocolViolation or RateLimited or ServerShutdown or InternalError or SaveFailed or SaveUnconfirmed;
 }
 
 public static class RankedStopReasons

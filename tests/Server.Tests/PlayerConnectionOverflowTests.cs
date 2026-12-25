@@ -29,20 +29,25 @@ public class PlayerConnectionOverflowTests
             VerifyTimeoutMs = 120_000,
             PongTimeoutMs = 120_000,
         };
+        var store = new TestStore();
+        var stats = new ServerStats();
+        var writer = new RankedWriter(store, options.MaxRounds, stats, NullLogger<RankedWriter>.Instance);
         var scheduler = new RoundScheduler(NullLogger<RoundScheduler>.Instance);
         await scheduler.StartAsync(default);
         try
         {
-            var socket = new NeverReadingSocket();
+            var socket = new TestSocket(stalled: true);
             var logger = new RecordingLogger();
             var connection = new PlayerConnection(
                 socket,
                 options,
                 new AcceptingVerifier(),
-                new NoRoundStore(),
+                store,
+                writer,
+                new RoundStartLimiter(10, 3000), null,
                 scheduler,
                 new ConnectionRegistry<PlayerConnection>(8, 8, 8),
-                new ServerStats(),
+                stats,
                 EmptyBlockList.Instance,
                 channelTokens: null,
                 channelPort: 0,
@@ -59,13 +64,137 @@ public class PlayerConnectionOverflowTests
         finally
         {
             await scheduler.StopAsync(default);
+            await writer.FinishAsync(default);
         }
     }
 
-    private sealed class NeverReadingSocket : WebSocket
+    [Fact]
+    public async Task Outbox_loss_during_a_save_keeps_the_reservation_but_does_not_wait_to_disconnect()
+    {
+        await using var game = new ControlledConnection(stalled: true);
+        await game.StartAsync();
+        game.Send(new StopRoundMessage { RoundId = game.RoundId, Reason = RankedStopReasons.Menu });
+        await game.Store.Entered.Task.WaitAsync(Wait);
+        game.Send(new StartRoundMessage());
+        game.Send(new StartRoundMessage());
+        game.Send(new StartRoundMessage());
+
+        await game.Run.WaitAsync(Wait);
+        Assert.True(game.Socket.Aborted);
+        Assert.Equal(1, game.Registry.RunningRounds);
+        await game.ReleaseAsync();
+        Assert.Equal("menu", Assert.Single(game.Store.Saved.Snapshot()).Envelope.End.AbortReason);
+    }
+
+    [Theory]
+    [InlineData("success")]
+    [InlineData("saveFailed")]
+    [InlineData("timeout")]
+    public async Task Close_during_a_completed_save_prefers_its_outcome_to_the_policy_error(string outcome)
+    {
+        await using var game = new ControlledConnection(stalled: false);
+        game.Store.Fail = outcome == "saveFailed";
+        await game.StartAsync();
+        // Drive the real round to completion without waiting a minute on a wall clock.
+        long spawnUs = ServerClock.NowUs + RankedRound.CountdownUs;
+        game.Connection.OnTick(spawnUs);
+        game.Connection.OnTick(spawnUs + 65_000_000);
+        await game.Store.Entered.Task.WaitAsync(Wait);
+
+        ((IFrameSink)game.Connection).OnBadFrame("malformed");
+        if (outcome != "timeout")
+        {
+            await game.ReleaseAsync();
+        }
+
+        await game.Run.WaitAsync(Wait);
+        var terminals = game.Socket.Sent.Where(m => m is RoundEndedMessage or ServerErrorMessage).ToArray();
+        if (outcome == "success")
+        {
+            Assert.Collection(terminals,
+                first =>
+                {
+                    var end = Assert.IsType<RoundEndedMessage>(first);
+                    Assert.Equal((game.RoundId, "completed", true, 7), (end.RoundId, end.Terminal, end.NewBest, end.Rank));
+                },
+                last => Assert.Equal("protocolViolation", Assert.IsType<ServerErrorMessage>(last).Code));
+        }
+        else
+        {
+            string expected = outcome == "timeout" ? "saveUnconfirmed" : "saveFailed";
+            Assert.Equal(expected, Assert.IsType<ServerErrorMessage>(Assert.Single(terminals)).Code);
+        }
+
+        if (outcome == "timeout")
+        {
+            Assert.Equal(1, game.Registry.RunningRounds);
+            await game.ReleaseAsync();
+        }
+
+        if (!game.Store.Fail)
+        {
+            Assert.Null(Assert.Single(game.Store.Saved.Snapshot()).Envelope.End.AbortReason);
+        }
+    }
+
+    private static readonly TimeSpan Wait = TimeSpan.FromSeconds(5);
+
+    private sealed class ControlledConnection : IAsyncDisposable
+    {
+        private readonly RankedWriter _writer;
+        public TestSocket Socket { get; }
+        public TestStore Store { get; } = new();
+        public ConnectionRegistry<PlayerConnection> Registry { get; } = new(1, 1, 1);
+        public PlayerConnection Connection { get; }
+        public Task Run { get; }
+        public long RoundId { get; private set; }
+
+        public ControlledConnection(bool stalled)
+        {
+            Socket = new TestSocket(stalled, allowWelcome: true);
+            var options = new RankedServerOptions { OutboxCapacity = stalled ? 2 : 512, PongTimeoutMs = 120_000 };
+            var stats = new ServerStats();
+            _writer = new RankedWriter(Store, 1, stats, NullLogger<RankedWriter>.Instance);
+            Connection = new PlayerConnection(Socket, options, new AcceptingVerifier(), Store, _writer,
+                new RoundStartLimiter(10, 3000), null,
+                new RoundScheduler(NullLogger<RoundScheduler>.Instance), Registry, stats, EmptyBlockList.Instance,
+                null, 0, NullLogger<PlayerConnection>.Instance);
+            Run = Connection.RunAsync(default);
+        }
+
+        public void Send(RankedClientMessage message) =>
+            ((IFrameSink)Connection).OnFrame(RankedCodec.Encode(message), ServerClock.NowUs);
+
+        public async Task StartAsync()
+        {
+            await Socket.Welcome.Task.WaitAsync(Wait);
+            Send(new StartRoundMessage());
+            RoundId = await Socket.Starting.Task.WaitAsync(Wait);
+        }
+
+        public async Task ReleaseAsync()
+        {
+            Store.Release.TrySetResult();
+            await Registry.WhenNoRoundsAsync(default).WaitAsync(Wait);
+        }
+
+        public async ValueTask DisposeAsync()
+        {
+            Store.Release.TrySetResult();
+            ((IFrameSink)Connection).OnLost("test ended", WebSocketCloseStatus.NormalClosure);
+            await _writer.FinishAsync(default);
+            await Run.WaitAsync(Wait);
+        }
+    }
+
+    private sealed class TestSocket(bool stalled, bool allowWelcome = false) : WebSocket
     {
         private int _receives;
         private volatile bool _aborted;
+
+        public ConcurrentQueue<RankedServerMessage> Sent { get; } = new();
+        public TaskCompletionSource Welcome { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource<long> Starting { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
         public bool Aborted => _aborted;
 
@@ -115,8 +244,23 @@ public class PlayerConnectionOverflowTests
         public override Task SendAsync(ArraySegment<byte> buffer, WebSocketMessageType messageType, bool endOfMessage, CancellationToken cancellationToken) =>
             Task.Delay(Timeout.Infinite, cancellationToken);
 
-        public override ValueTask SendAsync(ReadOnlyMemory<byte> buffer, WebSocketMessageType messageType, bool endOfMessage, CancellationToken cancellationToken) =>
-            new(Task.Delay(Timeout.Infinite, cancellationToken));
+        public override ValueTask SendAsync(ReadOnlyMemory<byte> buffer, WebSocketMessageType messageType, bool endOfMessage, CancellationToken cancellationToken)
+        {
+            var message = RankedCodec.DecodeServer(buffer.Span).Message!;
+            Sent.Enqueue(message);
+            if (message is WelcomeMessage)
+            {
+                Welcome.TrySetResult();
+            }
+            else if (message is RoundStartingMessage round)
+            {
+                Starting.TrySetResult(round.RoundId);
+            }
+
+            return stalled && (!allowWelcome || message is not WelcomeMessage)
+                ? new ValueTask(Task.Delay(Timeout.Infinite, cancellationToken))
+                : ValueTask.CompletedTask;
+        }
     }
 
     private sealed class AcceptingVerifier : IIdentityVerifier
@@ -125,11 +269,31 @@ public class PlayerConnectionOverflowTests
             Task.FromResult(IdentityResult.Accepted(new NoSession()));
     }
 
-    private sealed class NoRoundStore : IRoundStore
+    private sealed class TestStore : IRoundStore
     {
-        public void Save(RankedRoundRecord record)
+        public TaskCompletionSource Entered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource Release { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public InMemoryRoundStore Saved { get; } = new();
+        public bool Fail { get; set; }
+
+        public Admission? CheckIn(ulong steamId, DateTimeOffset now, Func<bool> canAdmit) => canAdmit() ? new(false, null) : null;
+
+        public SaveReceipt Save(RankedRoundRecord record, DateTimeOffset finishedUtc)
         {
+            Entered.SetResult();
+            Release.Task.GetAwaiter().GetResult();
+            if (Fail)
+            {
+                throw new InvalidOperationException();
+            }
+
+            Saved.Save(record, finishedUtc);
+            return new SaveReceipt(true, 7);
         }
+
+        public BoardSnapshot ReadBoard(ulong caller, ulong[]? friendIds) => throw new NotSupportedException();
+
+        public void Probe() => throw new NotSupportedException();
     }
 
     private sealed class NoSession : IDisposable

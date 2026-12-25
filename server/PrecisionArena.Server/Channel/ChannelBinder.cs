@@ -170,7 +170,7 @@ internal sealed class ChannelBinder : IChannelSessionSink, ITickable
         var decoded = RankedCodec.DecodeClient(first.Payload);
         if (decoded.Message is not BindMessage bind)
         {
-            return decoded.Ok ? "the first message was not bind" : $"a malformed first message: {decoded.Error}";
+            return decoded.Ok ? "the first message was not bind" : "a malformed first message";
         }
 
         if (!_tokens.TryRedeem(bind.Token, first.ArrivalUs, out owner))

@@ -77,6 +77,10 @@ public static class RankedServerHost
             throw new ArgumentOutOfRangeException(nameof(options), options.ChannelMaxUnverifiedPerAddressPerSecond, "Ranked:ChannelMaxUnverifiedPerAddressPerSecond must be at least 1.");
         }
 
+        ArgumentOutOfRangeException.ThrowIfNegative(options.MinFreeDiskMb);
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(options.StoreWatchIntervalMs);
+        var startLimiter = new RoundStartLimiter(options.RoundStartBurst, options.RoundStartIntervalMs);
+
         // Built now, so a cap below one fails the build rather than the first connection.
         var registry = new ConnectionRegistry<PlayerConnection>(maxConnections: options.MaxConnections, maxConnectionsPerAddress: options.MaxConnectionsPerAddress, maxRounds: options.MaxRounds);
         var address = IPAddress.Parse(options.ListenAddress);
@@ -91,7 +95,19 @@ public static class RankedServerHost
         builder.Services.AddSingleton(store);
         builder.Services.AddSingleton(blockList ?? EmptyBlockList.Instance);
         builder.Services.AddSingleton(registry);
+        builder.Services.AddSingleton(startLimiter);
+        if (store is RankedStore sqlite)
+        {
+            builder.Services.AddSingleton(services => new StoreWatch(registry, sqlite, options,
+                services.GetRequiredService<ILogger<StoreWatch>>()));
+            builder.Services.AddHostedService(services => services.GetRequiredService<StoreWatch>());
+        }
+
+        builder.Services.AddSingleton<IRoundCount>(registry);
         builder.Services.AddSingleton<ServerStats>();
+        builder.Services.AddSingleton<ShutdownStatus>();
+        builder.Services.AddSingleton(services => new RankedWriter(store, options.MaxRounds,
+            services.GetRequiredService<ServerStats>(), services.GetRequiredService<ILogger<RankedWriter>>()));
         builder.Services.AddHostedService<ServerStatsLog>();
         logging?.Invoke(builder.Logging);
         builder.Services.AddSingleton<RoundScheduler>();
@@ -110,7 +126,8 @@ public static class RankedServerHost
         }
 
         builder.Services.AddHostedService(services => new ShutdownDrain(
-            options, registry, services.GetService<ChannelListener>(), services.GetRequiredService<ILogger<ShutdownDrain>>()));
+            options, registry, services.GetRequiredService<RankedWriter>(), services.GetRequiredService<ShutdownStatus>(),
+            services.GetService<ChannelListener>(), services.GetRequiredService<ILogger<ShutdownDrain>>()));
 
         // .NET's default of 30 s would cut the drain short.
         builder.Services.Configure<HostOptions>(host => host.ShutdownTimeout = TimeSpan.FromMilliseconds(options.ShutdownDrainMs) + ShutdownMargin);
@@ -179,6 +196,9 @@ public static class RankedServerHost
                 options,
                 services.GetRequiredService<IIdentityVerifier>(),
                 services.GetRequiredService<IRoundStore>(),
+                services.GetRequiredService<RankedWriter>(),
+                services.GetRequiredService<RoundStartLimiter>(),
+                services.GetService<StoreWatch>(),
                 services.GetRequiredService<RoundScheduler>(),
                 registry,
                 services.GetRequiredService<ServerStats>(),
@@ -186,7 +206,7 @@ public static class RankedServerHost
                 services.GetService<ChannelTokens<PlayerConnection>>(),
                 listener is null ? 0 : options.ChannelAdvertisedPort ?? listener.Port,
                 services.GetRequiredService<ILogger<PlayerConnection>>());
-            await connection.RunAsync(context.RequestAborted);
+            await connection.RunAsync(context.RequestAborted, services.GetRequiredService<ShutdownStatus>());
         }
     }
 

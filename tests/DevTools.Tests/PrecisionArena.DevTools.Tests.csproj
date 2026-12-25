@@ -10,6 +10,9 @@
   <ItemGroup>
     <ProjectReference Include="../../tools/DevTools/PrecisionArena.DevTools.csproj" />
     <ProjectReference Include="../DevTools.Fixtures/FakeClient/FakeClient.csproj" />
+    <!-- The export fixture inspects the real managed assemblies without starting either adapter. -->
+    <ProjectReference Include="../../shared/ClientCore.Channel/PrecisionArena.ClientCore.Channel.csproj" />
+    <ProjectReference Include="../../shared/ClientCore.Steam/PrecisionArena.ClientCore.Steam.csproj" />
   </ItemGroup>
   <ItemGroup>
     <None Include="../../tools/export_allowlist.json" CopyToOutputDirectory="PreserveNewest" />

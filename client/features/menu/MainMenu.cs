@@ -73,9 +73,12 @@ public partial class MainMenu : Control
         box.AddChild(_rulesLabel);
         RefreshRulesLabel();
 
-        StartButton = Ui.Primary("Start", () => _router.ShowPractice(_services.Settings.ToStartRequest(_mode)));
-        box.AddChild(StartButton);
-        StartButton.SizeFlagsHorizontal = SizeFlags.ShrinkCenter;
+        var play = new HBoxContainer { Alignment = BoxContainer.AlignmentMode.Center };
+        play.AddThemeConstantOverride("separation", 17);
+        box.AddChild(play);
+        StartButton = Ui.Primary("Start practice", () => _router.ShowPractice(_services.Settings.ToStartRequest(_mode)));
+        play.AddChild(StartButton);
+        play.AddChild(Ui.Button("Ranked", _router.OpenRanked));
         var more = new HBoxContainer { Alignment = BoxContainer.AlignmentMode.Center };
         more.AddThemeConstantOverride("separation", 17);
         box.AddChild(more);
@@ -83,7 +86,7 @@ public partial class MainMenu : Control
         SettingsButton = Ui.Button("Settings", () => _router.ShowSettings());
         more.AddChild(HistoryButton);
         more.AddChild(SettingsButton);
-        more.AddChild(Ui.Button("Quit", () => GetTree().Quit()));
+        more.AddChild(Ui.Button("Quit", _router.Quit));
         if (Message is not null)
         {
             Label message = Ui.Text(Message, NeonTheme.MutedLabel);

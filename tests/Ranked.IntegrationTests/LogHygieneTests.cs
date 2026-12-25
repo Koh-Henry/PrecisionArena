@@ -1,5 +1,7 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
 using System.Linq;
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
@@ -18,6 +20,51 @@ public class LogHygieneTests
     private const ulong OtherPlayer = 76561198000000002;
     private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(10);
     private static readonly TimeSpan OneSecond = TimeSpan.FromSeconds(1);
+
+    private const string MalformedQuery = """
+        {"type":"leaderboard","privateSentinel":1,"requestId":1,"kind":"top","part":0,"last":true,"friendIds":[]}
+        """;
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Malformed_leaderboard_fields_never_reach_the_error_or_disconnect_log(bool onChannel)
+    {
+        using var logs = new CapturingLoggerProvider();
+        await using var server = await TestServer.StartAsync(logs: logs);
+        await using var client = await RawRankedClient.ConnectAsync(server.Port);
+        await client.SignInAsync(Player);
+        await using var channel = onChannel ? await RawChannelClient.ConnectAsync("127.0.0.1", server.ChannelPort, server.Pin) : null;
+        if (channel is null)
+        {
+            await client.SendRawAsync(MalformedQuery);
+        }
+        else
+        {
+            channel.AutoPong = false;
+            await channel.SendAsync(new BindMessage { Token = (await client.OfferAsync(Timeout)).Token });
+            await channel.ReceiveAsync<BoundMessage>(Timeout);
+            await channel.SendRawAsync(ChannelFrame.Encode(1, [new(1, Encoding.UTF8.GetBytes(MalformedQuery))]));
+        }
+
+        var error = await client.ReceiveAsync<ServerErrorMessage>(Timeout);
+        Assert.Equal(RankedErrorCodes.ProtocolViolation, error.Code);
+        await client.WaitForCloseAsync(Timeout);
+        await WaitForAsync(() => logs.Lines.Any(l => l.Contains("disconnected:", StringComparison.Ordinal)));
+        Assert.DoesNotContain("privateSentinel", error.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain(logs.Lines, line => line.Contains("privateSentinel", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Malformed_first_channel_message_never_reaches_the_refusal_log()
+    {
+        using var logs = new CapturingLoggerProvider();
+        await using var server = await TestServer.StartAsync(logs: logs);
+        await using var channel = await RawChannelClient.ConnectAsync("127.0.0.1", server.ChannelPort, server.Pin);
+        await channel.SendRawAsync(ChannelFrame.Encode(0, [new(0, Encoding.UTF8.GetBytes(MalformedQuery))]));
+        await WaitForAsync(() => logs.Lines.Any(l => l.Contains("was refused:", StringComparison.Ordinal)));
+        Assert.DoesNotContain(logs.Lines, line => line.Contains("privateSentinel", StringComparison.Ordinal));
+    }
 
     [Fact]
     public async Task No_log_line_holds_a_ticket_or_a_round_key()
@@ -88,6 +135,63 @@ public class LogHygieneTests
     }
 
     [Fact]
+    public async Task Startup_refuses_invalid_storage_and_configuration_without_logging_the_values()
+    {
+        var directory = Directory.CreateTempSubdirectory();
+        try
+        {
+            string path = Path.Combine(directory.FullName, "private-ranked.sqlite");
+            await AssertStartupFailureAsync(directory, "", "DatabasePath");
+            await AssertStartupFailureAsync(directory, "private-relative.sqlite", "DatabasePath");
+            await AssertStartupFailureAsync(directory, path, "configuration", port: "private-malformed-port");
+            using (new RankedDatabase(path).AcquireMaintenance())
+            {
+                await AssertStartupFailureAsync(directory, path, "DatabasePath");
+                Assert.False(File.Exists(path));
+            }
+
+            string corrupt = Path.Combine(directory.FullName, "private-corrupt.sqlite");
+            File.WriteAllText(corrupt, "private-invalid-storage");
+            await AssertStartupFailureAsync(directory, corrupt, "DatabasePath");
+            Assert.Equal("private-invalid-storage", File.ReadAllText(corrupt));
+
+            // Once the lease is available, startup initializes the file before it tries to load the PFX.
+            await AssertStartupFailureAsync(directory, path, "CertificatePath");
+            using var lease = new RankedDatabase(path).AcquireMaintenance();
+            Assert.Equal(0, AdminCommand.Run(["stats"], path, TextWriter.Null, TextWriter.Null));
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    [Theory]
+    [InlineData("saveFailed")]
+    [InlineData("saveUnconfirmed")]
+    public async Task Save_errors_report_the_round_and_category_without_private_details(string code)
+    {
+        using var logs = new CapturingLoggerProvider();
+        var store = new FailedSave(code);
+        await using var server = await TestServer.StartAsync(logs: logs, roundStore: store);
+        await using var client = await RawRankedClient.ConnectAsync(server.Port);
+        await client.SignInAsync(Player);
+        await client.SendAsync(new StartRoundMessage());
+        long roundId = (await client.ReceiveAsync<RoundStartingMessage>(Timeout)).RoundId;
+        await client.SendAsync(new StopRoundMessage { RoundId = roundId, Reason = RankedStopReasons.Restart });
+        var error = await client.ReceiveAsync<ServerErrorMessage>(Timeout);
+        Assert.Equal(code, error.Code);
+        await client.WaitForCloseAsync(Timeout);
+
+        Assert.Contains(logs.Lines, line => line.Contains($"round {roundId} failed with {code}", StringComparison.Ordinal));
+        string output = string.Join(Environment.NewLine, logs.Lines) + error.Message;
+        Assert.DoesNotContain("Exception", output);
+        Assert.DoesNotContain("private-parameter", output);
+        Assert.DoesNotContain(store.Failure.Message, output);
+        Assert.False(output.Contains(store.RoundKey, StringComparison.OrdinalIgnoreCase), "a failure exposed the round key");
+    }
+
+    [Fact]
     public async Task The_stats_line_is_logged_each_interval()
     {
         var logs = new CapturingLoggerProvider();
@@ -107,6 +211,69 @@ public class LogHygieneTests
         await client.SendAsync(new StopRoundMessage { RoundId = roundId, Reason = RankedStopReasons.Restart });
         while (await client.ReceiveAsync<RankedServerMessage>(Timeout) is not RoundEndedMessage)
         {
+        }
+    }
+
+    // Exercise the actual entry point. A missing test certificate prevents even a regressed startup reaching Steam.
+    private static async Task AssertStartupFailureAsync(DirectoryInfo directory, string path, string category, string port = "0")
+    {
+        var start = new ProcessStartInfo("dotnet")
+        {
+            WorkingDirectory = directory.FullName,
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+        };
+        start.ArgumentList.Add(typeof(RankedServerOptions).Assembly.Location);
+        foreach (string key in start.Environment.Keys.ToArray())
+        {
+            if (key.StartsWith("Ranked", StringComparison.OrdinalIgnoreCase))
+            {
+                start.Environment.Remove(key);
+            }
+        }
+
+        start.Environment["Ranked__DatabasePath"] = path;
+        start.Environment["Ranked__CertificatePath"] = Path.Combine(directory.FullName, "private-missing.pfx");
+        start.Environment["Ranked__Port"] = port;
+        using var process = Process.Start(start)!;
+        var output = process.StandardOutput.ReadToEndAsync();
+        var error = process.StandardError.ReadToEndAsync();
+        try
+        {
+            await process.WaitForExitAsync().WaitAsync(Timeout);
+            Assert.Equal(1, process.ExitCode);
+            Assert.Empty(await output);
+            string diagnostic = await error;
+            Assert.Contains(category, diagnostic);
+            Assert.DoesNotContain("private-", diagnostic);
+            Assert.DoesNotContain("Exception", diagnostic);
+            Assert.DoesNotContain("Steam", diagnostic);
+        }
+        finally
+        {
+            if (!process.HasExited)
+            {
+                process.Kill(entireProcessTree: true);
+            }
+        }
+    }
+
+    private sealed class FailedSave(string code) : IRoundStore
+    {
+        public string RoundKey { get; private set; } = "";
+        public Exception Failure { get; } = code == RankedErrorCodes.SaveUnconfirmed
+            ? new SaveUnconfirmedException() : new IOException("write error $build=private-parameter");
+
+        public Admission? CheckIn(ulong steamId, DateTimeOffset now, Func<bool> canAdmit) => canAdmit() ? new(false, null) : null;
+        public BoardSnapshot ReadBoard(ulong caller, ulong[]? friendIds) => throw new NotSupportedException();
+        public void Probe() => throw new IOException();
+
+        public SaveReceipt Save(RankedRoundRecord record, DateTimeOffset finishedUtc)
+        {
+            RoundKey = record.Envelope.RoundKey;
+            throw Failure;
         }
     }
 

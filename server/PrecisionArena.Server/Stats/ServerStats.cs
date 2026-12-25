@@ -24,6 +24,7 @@ public sealed class ServerStats
     private int _roundsStarted;
     private int _roundsCompleted;
     private int _roundsAborted;
+    private int _saveFailures;
     private int _lateRejections;
     private List<long> _rttUs = [];
 
@@ -69,6 +70,15 @@ public sealed class ServerStats
         }
     }
 
+    /// <summary>Once for each failed or unconfirmed save, including a refused submission.</summary>
+    public void SaveFailed()
+    {
+        lock (_gate)
+        {
+            _saveFailures++;
+        }
+    }
+
     /// <summary>A shot decided Rejected with reason <c>late</c>.</summary>
     public void LateRejection()
     {
@@ -94,12 +104,13 @@ public sealed class ServerStats
     public ServerStatsSnapshot TakeSnapshot(int connections)
     {
         List<long> samples;
-        int refused, failures, started, completed, aborted, late;
+        int refused, failures, started, completed, aborted, saveFailures, late;
         lock (_gate)
         {
-            (refused, failures, started, completed, aborted, late) =
-                (_connectionsRefused, _signInFailures, _roundsStarted, _roundsCompleted, _roundsAborted, _lateRejections);
-            (_connectionsRefused, _signInFailures, _roundsStarted, _roundsCompleted, _roundsAborted, _lateRejections) = (0, 0, 0, 0, 0, 0);
+            (refused, failures, started, completed, aborted, saveFailures, late) =
+                (_connectionsRefused, _signInFailures, _roundsStarted, _roundsCompleted, _roundsAborted, _saveFailures, _lateRejections);
+            (_connectionsRefused, _signInFailures, _roundsStarted, _roundsCompleted, _roundsAborted, _saveFailures, _lateRejections) =
+                (0, 0, 0, 0, 0, 0, 0);
             samples = _rttUs;
             _rttUs = [];
         }
@@ -107,7 +118,7 @@ public sealed class ServerStats
         // Sorted outside the lock: the swap above is all that had to be atomic.
         samples.Sort();
         return new ServerStatsSnapshot(
-            connections, refused, failures, started, completed, aborted, late, Percentile(samples, 50), Percentile(samples, 95));
+            connections, refused, failures, started, completed, aborted, saveFailures, late, Percentile(samples, 50), Percentile(samples, 95));
     }
 
     /// <summary>Nearest rank, in milliseconds; null with no samples.</summary>
@@ -131,6 +142,7 @@ public sealed record ServerStatsSnapshot(
     int RoundsStarted,
     int RoundsCompleted,
     int RoundsAborted,
+    int SaveFailures,
     int LateRejections,
     double? RttP50Ms,
     double? RttP95Ms);

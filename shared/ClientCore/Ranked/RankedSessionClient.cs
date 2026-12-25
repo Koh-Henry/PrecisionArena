@@ -23,18 +23,23 @@ public sealed class RankedSessionClient : ISessionClient
 
     private readonly RankedConnection _connection;
     private readonly ISessionClock _clock;
+    private readonly bool _awaitStop;
     private readonly Func<bool> _isDisposed;
     private readonly Action<Exception> _reportFault;
     private readonly Queue<ShotRequest> _shots = new();
     private readonly Dictionary<int, SentShot> _sent = new();
     private readonly List<object> _pendingEvents = new();
-    private SessionSnapshot? _pendingSnapshot;
+    private (SessionSnapshot Value, RankedSettlement? Settlement)? _pendingSnapshot;
+    private RankedSettlement? _settlement;
+    private RankedSettlement? _dispatchSettlement;
     private SnapshotKey _lastSnapshotKey = new(SessionPhase.Idle, NoRound, 0, 0, 0, -1, 0, 0);
     private DisplayedTarget? _target;
     private string _rulesHash = string.Empty;
 
-    // A stop made before the server named the round, sent once its roundStarting arrives.
+    // Keep the first reason until the server names the round, or until it settles when awaiting stops.
     private string? _stopPending;
+    private long _countdownReceiptUs;
+    private int _countdownMs;
     private long _marginUs;
     private long _jitterUs;
     private long _now;
@@ -57,12 +62,13 @@ public sealed class RankedSessionClient : ISessionClient
     private bool _flushing;
     private bool _disposed;
 
-    public RankedSessionClient(RankedConnection connection, ISessionClock clock)
+    public RankedSessionClient(RankedConnection connection, ISessionClock clock, bool awaitStop = false)
     {
         ArgumentNullException.ThrowIfNull(connection);
         ArgumentNullException.ThrowIfNull(clock);
         _connection = connection;
         _clock = clock;
+        _awaitStop = awaitStop;
         _isDisposed = () => _disposed;
         _reportFault = ex =>
         {
@@ -86,6 +92,31 @@ public sealed class RankedSessionClient : ISessionClient
     /// <summary>The server's id for the round; <see cref="NoRound"/> from <see cref="Start"/> until its roundStarting.</summary>
     public long RoundId { get; private set; } = NoRound;
 
+    /// <summary>Cleared on start. Terminal observers keep their result's metadata even if another handler starts a round.</summary>
+    public RankedSettlement? Settlement => _dispatchSettlement ?? _settlement;
+
+    /// <summary>Waiting for the ID to send a stop, or for the terminal reply when awaiting stops.</summary>
+    public bool StopPending => _stopPending is not null;
+
+    /// <summary>The server's closing code or connectionLost, retained even when no round was running.</summary>
+    public string? ClosingCode { get; private set; }
+
+    /// <summary>Display only. The first server target starts play even if this countdown has elapsed.</summary>
+    public int? CountdownSeconds
+    {
+        get
+        {
+            if (Phase != SessionPhase.Countdown || StopPending)
+            {
+                return null;
+            }
+
+            long elapsedUs = Math.Max(0, _now - _countdownReceiptUs);
+            long remainingUs = (_countdownMs * 1_000L) - elapsedUs;
+            return remainingUs > 0 ? (int)((remainingUs + TickMath.MicrosecondsPerSecond - 1) / TickMath.MicrosecondsPerSecond) : null;
+        }
+    }
+
     public RankedDisplayStats Stats => new(_lateChanges, _lateChangeTicks, _chargedTicks, _mismatches, _dropped, _clockJumps, _clockJumpTicks);
 
     private bool InProgress => Phase is SessionPhase.Preparing or SessionPhase.Countdown or SessionPhase.Running or SessionPhase.Finalizing;
@@ -108,13 +139,14 @@ public sealed class RankedSessionClient : ISessionClient
             return;
         }
 
-        if (_connection.State != RankedConnectionState.Ready || _connection.Welcome is not { } welcome)
+        if ((_awaitStop && ClosingCode is not null) ||
+            _connection.State != RankedConnectionState.Ready || _connection.Welcome is not { } welcome)
         {
             _pendingEvents.Add(SessionErrors.Create(SessionErrorCodes.NotSignedIn, "Sign in to the ranked server before starting a round."));
             return;
         }
 
-        if (InProgress || _stopPending is not null)
+        if (InProgress || StopPending)
         {
             _pendingEvents.Add(SessionErrors.Create(SessionErrorCodes.Busy, "A ranked round is already starting, running or stopping."));
             return;
@@ -124,6 +156,7 @@ public sealed class RankedSessionClient : ISessionClient
         _marginUs = TicksToUs(welcome.Timing.RenderMarginTicks);
         _jitterUs = TicksToUs(welcome.Timing.JitterTicks);
         RoundId = NoRound;
+        _settlement = null;
         _rulesHash = string.Empty;
         _target = null;
         _sent.Clear();
@@ -152,8 +185,8 @@ public sealed class RankedSessionClient : ISessionClient
     }
 
     /// <summary>
-    /// Asks the server to abort the round and aborts it here at once. The round's roundEnded is then consumed without
-    /// raising <see cref="Completed"/>, because ranked rounds don't go into local history.
+    /// Requests one stop. The game waits for the server's decision. Default callers abort locally at once
+    /// and suppress the stopped round's <see cref="Completed"/> event.
     /// </summary>
     public void Stop(StopReason reason)
     {
@@ -172,15 +205,23 @@ public sealed class RankedSessionClient : ISessionClient
         };
         try
         {
-            if (Phase == SessionPhase.Preparing)
+            if (InProgress && !StopPending)
             {
-                _stopPending = name;
-                Phase = SessionPhase.Aborted;
-            }
-            else if (InProgress)
-            {
-                _connection.Post(new StopRoundMessage { RoundId = RoundId, Reason = name });
-                Phase = SessionPhase.Aborted;
+                _target = null;
+                if (_awaitStop || Phase == SessionPhase.Preparing)
+                {
+                    _stopPending = name;
+                }
+
+                if (Phase != SessionPhase.Preparing)
+                {
+                    _connection.Post(new StopRoundMessage { RoundId = RoundId, Reason = name });
+                }
+
+                if (!_awaitStop)
+                {
+                    Phase = SessionPhase.Aborted;
+                }
             }
 
             StageSnapshot();
@@ -211,7 +252,17 @@ public sealed class RankedSessionClient : ISessionClient
                 Apply(message, receiptUs);
             }
 
-            if (closed && InProgress)
+            if (closed)
+            {
+                ClosingCode ??= SessionErrorCodes.ConnectionLost;
+            }
+
+            // WSS can deliver a closing error before the round channel delivers the committed result.
+            if (_awaitStop && InProgress && ClosingCode is { } code)
+            {
+                Abort(code, "The ranked connection closed.");
+            }
+            else if (closed && InProgress)
             {
                 Abort(SessionErrorCodes.ConnectionLost, "The ranked connection closed: " + _connection.CloseReason);
             }
@@ -261,30 +312,48 @@ public sealed class RankedSessionClient : ISessionClient
             case RoundStartingMessage m when Phase == SessionPhase.Preparing:
                 RoundId = m.RoundId;
                 _rulesHash = m.RulesHash;
-                if (m.RulesHash != ExpectedRulesHash)
+                bool mismatch = m.RulesHash != ExpectedRulesHash;
+                if (StopPending || mismatch)
                 {
-                    // The server's round would not play by the rules this game shows, so end it rather than run it on.
-                    _connection.Post(new StopRoundMessage { RoundId = m.RoundId, Reason = "restart" });
+                    _connection.Post(new StopRoundMessage { RoundId = m.RoundId, Reason = _stopPending ?? RankedStopReasons.Restart });
+                }
+
+                if (mismatch)
+                {
                     Abort(SessionErrorCodes.RulesMismatch, "The server's round uses different rules than this game.");
                     break;
                 }
 
+                _countdownReceiptUs = receiptUs;
+                _countdownMs = m.CountdownMs;
                 Phase = SessionPhase.Countdown;
                 break;
-            case RoundStartingMessage m when _stopPending is { } reason:
+            case RoundStartingMessage m when !_awaitStop && _stopPending is { } reason:
                 _connection.Post(new StopRoundMessage { RoundId = m.RoundId, Reason = reason });
                 _stopPending = null;
                 break;
             case ServerErrorMessage m:
-                // Also the answer to a start that a pending stop was waiting for: that round will never be named.
-                _stopPending = null;
-                if (InProgress)
+                if (m.Code != RankedErrorCodes.Busy)
                 {
-                    Abort(m.Code, m.Message);
+                    ClosingCode ??= RankedErrorCodes.IsKnown(m.Code) ? m.Code : SessionErrorCodes.ConnectionLost;
+                }
+
+                if (!_awaitStop)
+                {
+                    _stopPending = null;
+                    if (InProgress)
+                    {
+                        Abort(m.Code, m.Message);
+                    }
+                }
+                else if (m.Code == RankedErrorCodes.Busy && Phase == SessionPhase.Preparing)
+                {
+                    // The refused start will never supply a round ID, but the connection can be used again.
+                    Abort(m.Code, "The ranked server is busy.");
                 }
 
                 break;
-            case TargetSpawnedMessage m when Live(m.RoundId):
+            case TargetSpawnedMessage m when Live(m.RoundId) && !StopPending:
                 _target = new DisplayedTarget(m.TargetId, m.RoundTick, m.StartTick, ToState(m.State), receiptUs + _marginUs);
                 _hiddenFromUs = _hiddenUntilUs = long.MaxValue;
                 _chargedTicks += m.StartTick;
@@ -408,7 +477,10 @@ public sealed class RankedSessionClient : ISessionClient
             MedianAcquisitionTicks = m.MedianAcquisitionTicks,
             MeanAcquisitionTicksX1000 = m.MeanAcquisitionTicksX1000,
         };
-        _pendingEvents.Add(SessionErrors.Checked(result, PayloadLimits.Validate(result)));
+        SessionErrors.Checked(result, PayloadLimits.Validate(result));
+        _settlement = new RankedSettlement(m.RoundId, m.NewBest, m.Rank);
+        _pendingEvents.Add(new SettledResult(result, _settlement));
+        _stopPending = null;
         Phase = m.Terminal == RankedTerminals.Completed ? SessionPhase.Completed : SessionPhase.Aborted;
     }
 
@@ -417,7 +489,7 @@ public sealed class RankedSessionClient : ISessionClient
     {
         string? reason = PayloadLimits.Validate(r) is not null ? ShotReasons.InvalidPayload
             : r.RoundId != RoundId ? ShotReasons.WrongRound
-            : Phase != SessionPhase.Running ? ShotReasons.NotRunning
+            : Phase != SessionPhase.Running || StopPending ? ShotReasons.NotRunning
             : r.CallbackTimestampUs > _now ? ShotReasons.FutureTimestamp
             : null;
         if (reason is not null)
@@ -461,6 +533,7 @@ public sealed class RankedSessionClient : ISessionClient
 
     private void Abort(string code, string message)
     {
+        _stopPending = null;
         _pendingEvents.Add(SessionErrors.Create(code, message));
         Phase = SessionPhase.Aborted;
     }
@@ -470,6 +543,7 @@ public sealed class RankedSessionClient : ISessionClient
         _pendingEvents.Add(SessionErrors.Create(SessionErrorCodes.InternalError, ex.GetType().Name));
         if (InProgress)
         {
+            _stopPending = null;
             Phase = SessionPhase.Aborted;
         }
 
@@ -544,7 +618,7 @@ public sealed class RankedSessionClient : ISessionClient
             Misses = _misses,
             Expired = 0,
         };
-        _pendingSnapshot = SessionErrors.Checked(snapshot, PayloadLimits.Validate(snapshot));
+        _pendingSnapshot = (SessionErrors.Checked(snapshot, PayloadLimits.Validate(snapshot)), _settlement);
     }
 
     /// <summary>
@@ -563,14 +637,16 @@ public sealed class RankedSessionClient : ISessionClient
         {
             while (!_disposed && (_pendingSnapshot is not null || _pendingEvents.Count > 0))
             {
-                SessionSnapshot? snapshot = _pendingSnapshot;
+                var pendingSnapshot = _pendingSnapshot;
                 _pendingSnapshot = null;
                 object[] events = _pendingEvents.ToArray();
                 _pendingEvents.Clear();
 
-                if (snapshot is not null)
+                if (pendingSnapshot is { } snapshot)
                 {
-                    SessionEvents.Raise(StateChanged, snapshot, _isDisposed, _reportFault);
+                    _dispatchSettlement = snapshot.Settlement;
+                    SessionEvents.Raise(StateChanged, snapshot.Value, _isDisposed, _reportFault);
+                    _dispatchSettlement = null;
                 }
 
                 foreach (object e in events)
@@ -580,8 +656,10 @@ public sealed class RankedSessionClient : ISessionClient
                         case ShotOutcomeDto outcome:
                             SessionEvents.Raise(ShotResolved, outcome, _isDisposed, _reportFault);
                             break;
-                        case SessionResultDto result:
-                            SessionEvents.Raise(Completed, result, _isDisposed, _reportFault);
+                        case SettledResult ended:
+                            _dispatchSettlement = ended.Settlement;
+                            SessionEvents.Raise(Completed, ended.Result, _isDisposed, _reportFault);
+                            _dispatchSettlement = null;
                             break;
                         case SessionError error:
                             SessionEvents.Raise(Failed, error, _isDisposed, IgnoreFault);
@@ -595,6 +673,8 @@ public sealed class RankedSessionClient : ISessionClient
             _flushing = false;
         }
     }
+
+    private sealed record SettledResult(SessionResultDto Result, RankedSettlement Settlement);
 
     /// <summary>A sent shot: its round tick B + t, and whether the game's own hit test called it a hit.</summary>
     private readonly record struct SentShot(int RoundTick, bool Provisional);

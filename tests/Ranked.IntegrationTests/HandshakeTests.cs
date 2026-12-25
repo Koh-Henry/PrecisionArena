@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.IO;
 using System.Linq;
 using System.Net;
 using System.Net.Http;
@@ -35,6 +36,174 @@ public class HandshakeTests
         Assert.Equal((1, 2, 2, 18, 60, 250, 8), (welcome.Timing.Version, welcome.Timing.RenderMarginTicks, welcome.Timing.JitterTicks,
             welcome.Timing.CapTicks, welcome.Timing.MaxAgeTicks, welcome.Timing.PingIntervalMs, welcome.Timing.PingWindow));
         Assert.Null(welcome.Best);
+    }
+
+    [Fact]
+    public async Task Lookup_runs_after_verification_before_welcome()
+    {
+        var store = new GatedRoundStore(new InMemoryRoundStore(), GatedOperation.CheckIn);
+        await using var server = await TestServer.StartAsync(roundStore: store);
+        await using var rejected = await RawRankedClient.ConnectAsync(server.Port);
+        await using var client = await RawRankedClient.ConnectAsync(server.Port);
+        try
+        {
+            await rejected.SendAsync(Hello(Player, FakeIdentityVerifier.TicketFor(OtherPlayer)));
+            await AssertClosedWithError(rejected, RankedErrorCodes.AuthFailed);
+            Assert.Equal(0, store.CheckIns);
+
+            await client.SendAsync(Hello(Player, FakeIdentityVerifier.TicketFor(Player)));
+            await store.Entered.WaitAsync(Timeout);
+            Assert.Equal(2, server.Verifier.Calls);
+
+            // The scheduler and other sign-ins keep running. Withdrawal can also take this player's lock.
+            await using var other = await RawRankedClient.ConnectAsync(server.Port);
+            other.AutoPong = false;
+            await other.SignInAsync(OtherPlayer);
+            var ping = await other.ReceiveAsync<PingMessage>(Timeout);
+            await other.SendAsync(new PongMessage { PingId = ping.PingId });
+            await Task.Run(() => server.Verifier.Withdraw(Player, "AuthTicketCanceled")).WaitAsync(Timeout);
+        }
+        finally
+        {
+            store.Release();
+        }
+
+        var response = await client.ReceiveAsync<RankedServerMessage>(Timeout);
+        Assert.Null(response as WelcomeMessage);
+        Assert.Equal(RankedErrorCodes.AuthFailed, Assert.IsType<ServerErrorMessage>(response).Code);
+        Assert.Equal(WebSocketCloseStatus.PolicyViolation, await client.WaitForCloseAsync(Timeout));
+        await WaitForEndedAsync(server, Player);
+        Assert.Equal(1, server.Verifier.Ended.Count(id => id == Player));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Abandoning_check_in_cannot_record_a_first_sign_in(bool withdraw)
+    {
+        var directory = Directory.CreateTempSubdirectory();
+        try
+        {
+            var database = new RankedDatabase(Path.Combine(directory.FullName, "admission.sqlite"));
+            database.Initialize();
+            // Pause the real file transaction after lookup, before it decides whether to commit.
+            var store = new GatedRoundStore(new RankedStore(database), GatedOperation.Admission);
+            await using var server = await TestServer.StartAsync(roundStore: store);
+            await using var client = await RawRankedClient.ConnectAsync(server.Port);
+            try
+            {
+                await client.SendAsync(Hello(Player, FakeIdentityVerifier.TicketFor(Player)));
+                await store.Entered.WaitAsync(Timeout);
+                if (withdraw)
+                {
+                    await Task.Run(() => server.Verifier.Withdraw(Player, "AuthTicketCanceled")).WaitAsync(Timeout);
+                }
+                else
+                {
+                    await client.DisposeAsync();
+                }
+            }
+            finally
+            {
+                store.Release();
+            }
+
+            if (withdraw)
+            {
+                await AssertClosedWithError(client, RankedErrorCodes.AuthFailed);
+            }
+
+            await WaitForEndedAsync(server, Player);
+            Assert.Equal([Player], server.Verifier.Ended);
+            using var db = database.Open(readOnly: true);
+            using var check = db.CreateCommand();
+            check.CommandText = "SELECT first_seen_ms FROM players";
+            Assert.Null(check.ExecuteScalar());
+            long before = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+            await using var next = await RawRankedClient.ConnectAsync(server.Port);
+            await next.SignInAsync(Player);
+            Assert.InRange(Assert.IsType<long>(check.ExecuteScalar()), before, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task Older_check_in_cannot_replace_the_newer_verified_session()
+    {
+        var store = new GatedRoundStore(new InMemoryRoundStore(), GatedOperation.CheckIn);
+        await using var server = await TestServer.StartAsync(roundStore: store);
+        await using var older = await RawRankedClient.ConnectAsync(server.Port);
+        await using var newer = await RawRankedClient.ConnectAsync(server.Port);
+        try
+        {
+            await older.SendAsync(Hello(Player, FakeIdentityVerifier.TicketFor(Player)));
+            await store.Entered.WaitAsync(Timeout);
+            await newer.SignInAsync(Player);
+        }
+        finally
+        {
+            store.Release();
+        }
+
+        await AssertClosedWithError(older, RankedErrorCodes.AuthFailed);
+        await WaitForEndedAsync(server, Player);
+        Assert.Equal([Player], server.Verifier.Ended);
+        await newer.SendAsync(new StartRoundMessage());
+        await newer.ReceiveAsync<RoundStartingMessage>(Timeout);
+        server.Verifier.Withdraw(Player, "AuthTicketCanceled");
+        Assert.Equal("steamInvalid", (await newer.ReceiveAsync<RoundEndedMessage>(Timeout)).AbortReason);
+        await AssertClosedWithError(newer, RankedErrorCodes.AuthFailed);
+    }
+
+    [Fact]
+    public async Task Closing_during_check_in_discards_the_late_acceptance()
+    {
+        var store = new GatedRoundStore(new InMemoryRoundStore(), GatedOperation.CheckIn, holdCall: 2);
+        await using var server = await TestServer.StartAsync(roundStore: store);
+        await using var incumbent = await RawRankedClient.ConnectAsync(server.Port);
+        await incumbent.SignInAsync(Player);
+        await using var client = await RawRankedClient.ConnectAsync(server.Port);
+        try
+        {
+            await client.SendAsync(Hello(Player, FakeIdentityVerifier.TicketFor(Player)));
+            await store.Entered.WaitAsync(Timeout);
+            await client.DisposeAsync();
+        }
+        finally
+        {
+            store.Release();
+        }
+
+        await WaitForEndedAsync(server, Player);
+        Assert.Equal([Player], server.Verifier.Ended);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => client.ReceiveAsync<RankedServerMessage>(Timeout));
+        await incumbent.SendAsync(new StartRoundMessage());
+        await incumbent.ReceiveAsync<RoundStartingMessage>(Timeout);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task External_block_or_check_failure_never_reaches_check_in(bool fail)
+    {
+        var store = new GatedRoundStore(new InMemoryRoundStore());
+        using var logs = new CapturingLoggerProvider();
+        await using var server = await TestServer.StartAsync(blockList: new BlockList(fail), roundStore: store, logs: logs);
+        await using var client = await RawRankedClient.ConnectAsync(server.Port);
+        await client.SendAsync(Hello(Player, FakeIdentityVerifier.TicketFor(Player)));
+        await AssertClosedWithError(client, fail ? RankedErrorCodes.InternalError : RankedErrorCodes.Blocked);
+        await WaitForEndedAsync(server, Player);
+        Assert.Equal([Player], server.Verifier.Ended);
+        Assert.Equal(0, store.CheckIns);
+        Assert.DoesNotContain(logs.Lines, line => line.Contains("private block list", StringComparison.Ordinal));
+    }
+
+    private sealed class BlockList(bool fail) : IBlockList
+    {
+        public bool IsBlocked(ulong steamId) => fail ? throw new IOException("private block list") : steamId == Player;
     }
 
     [Fact]
@@ -82,6 +251,18 @@ public class HandshakeTests
 
         Assert.Equal(RankedSignInException.PinMismatch, failure.Code);
         Assert.Equal(0, server.Verifier.Calls);
+    }
+
+    [Fact]
+    public async Task Old_wire_cannot_award_memory_only_results()
+    {
+        await using var server = await TestServer.StartAsync();
+        await using var client = await RawRankedClient.ConnectAsync(server.Port);
+        await client.SendAsync(Hello(Player, FakeIdentityVerifier.TicketFor(Player)) with { ProtocolVersion = 2 });
+
+        await AssertClosedWithError(client, "versionMismatch");
+        Assert.Equal(0, server.Verifier.Calls);
+        Assert.Empty(server.Store.Snapshot());
     }
 
     [Fact]
