@@ -59,6 +59,28 @@ public class RoundWiringTests
     }
 
     [Fact]
+    public async Task The_per_round_shot_allowance_starts_over_with_each_round()
+    {
+        const int allowance = 3;
+        await using var server = await TestServer.StartAsync(configure: o => o.MaxShotsPerRound = allowance);
+        await using var client = await SignedInAsync(server);
+
+        for (int played = 0; played < 2; played++)
+        {
+            var round = await PlayedRound.StartAsync(client);
+            for (int i = 0; i < allowance; i++)
+            {
+                await client.SendAsync(round.AimedShot());
+                // A shot with no running round isn't counted, so it mustn't pass for part of the allowance.
+                Assert.NotEqual(RankedRejectReasons.NotRunning, (await round.NextAsync<ShotDecidedMessage>()).Reason);
+            }
+
+            // Every shot above got its decision, so none was rate limited; roundEnded shows the connection is still served.
+            await round.StopAsync(RankedStopReasons.Restart);
+        }
+    }
+
+    [Fact]
     public async Task A_second_startRound_during_a_round_is_refused_with_busy()
     {
         await using var server = await TestServer.StartAsync();
