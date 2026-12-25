@@ -33,5 +33,8 @@ internal interface ISteamClientApi
 
     event Action<uint, bool>? TicketReady;   // handle, ok
 
+    /// <summary>Raised on the pump while the Steam client can still cancel issued tickets.</summary>
+    event Action? ShutdownRequested;
+
     void Shutdown();
 }
