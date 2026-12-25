@@ -64,9 +64,9 @@ public class SteamIdentityVerifierTests
 
     private sealed class Rig
     {
-        public Rig(uint appId = SteamIdentityVerifier.SpacewarAppId)
+        public Rig()
         {
-            Verifier = new SteamIdentityVerifier(Fake, appId, NullLogger<SteamIdentityVerifier>.Instance);
+            Verifier = new SteamIdentityVerifier(Fake, NullLogger<SteamIdentityVerifier>.Instance);
         }
 
         public FakeSteamGameServerApi Fake { get; } = new();
@@ -148,27 +148,47 @@ public class SteamIdentityVerifierTests
     }
 
     [Fact]
-    public async Task No_license_is_accepted_on_app_480()
+    public async Task No_license_or_expiry_rejects_pending()
     {
-        var rig = new Rig(480);
-        Task<IdentityResult> task = rig.Verify();
+        var rig = new Rig();
+        Task<IdentityResult> pending = rig.Verify();
         rig.Verifier.Pump();
 
         rig.Respond(Id, SteamAuthResponse.NoLicenseOrExpired);
 
-        Assert.Equal(IdentityVerdict.Accepted, (await task).Verdict);
+        IdentityResult result = await pending;
+        Assert.Equal(IdentityVerdict.Rejected, result.Verdict);
+        Assert.Null(result.Session);
+        Assert.Equal(new[] { Id }, rig.Fake.Ends);
     }
 
     [Fact]
-    public async Task No_license_is_rejected_on_another_app()
+    public async Task Expiry_after_OK_withdraws_once()
     {
-        var rig = new Rig(12345);
+        var rig = new Rig();
+        IdentityResult accepted = await rig.Accept();
+
+        rig.Respond(Id, SteamAuthResponse.NoLicenseOrExpired);
+        rig.Respond(Id, SteamAuthResponse.NoLicenseOrExpired);
+
+        Assert.False(accepted.Lease.IsCurrent);
+        Assert.Equal(new[] { "NoLicenseOrExpired" }, rig.Withdrawn);
+        Assert.Equal(new[] { Id }, rig.Fake.Ends);
+    }
+
+    [Theory]
+    [InlineData(SteamAuthResponse.Other)]
+    [InlineData(SteamAuthResponse.AuthTicketCanceled)]
+    public async Task Non_OK_rejects(SteamAuthResponse response)
+    {
+        var rig = new Rig();
         Task<IdentityResult> task = rig.Verify();
         rig.Verifier.Pump();
 
-        rig.Respond(Id, SteamAuthResponse.NoLicenseOrExpired);
+        rig.Respond(Id, response);
 
         Assert.Equal(IdentityVerdict.Rejected, (await task).Verdict);
+        Assert.Equal(new[] { Id }, rig.Fake.Ends);
     }
 
     [Fact]

@@ -52,7 +52,7 @@ try
 
     using var api = steam!;
     using ILoggerFactory loggerFactory = LoggerFactory.Create(b => b.AddConsole());
-    using var verifier = new SteamIdentityVerifier(api, SteamIdentityVerifier.SpacewarAppId, loggerFactory.CreateLogger<SteamIdentityVerifier>());
+    using var verifier = new SteamIdentityVerifier(api, loggerFactory.CreateLogger<SteamIdentityVerifier>());
     verifier.Start();
 
     diagnostic = "The ranked host failed. Check the server configuration and listening ports.";
