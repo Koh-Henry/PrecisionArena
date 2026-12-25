@@ -56,6 +56,7 @@ public sealed class SteamworksIdentity : IRankedIdentity
         {
             _steamId = api.SteamId;
             api.TicketReady += OnTicketReady;
+            api.ShutdownRequested += OnShutdownRequested;
             if (startPump)
             {
                 _pump = new Thread(PumpLoop) { Name = "steam-callbacks", IsBackground = true };
@@ -221,6 +222,7 @@ public sealed class SteamworksIdentity : IRankedIdentity
         }
 
         _api.TicketReady -= OnTicketReady;
+        _api.ShutdownRequested -= OnShutdownRequested;
         Drain();
         PumpSocial();
         _api.Shutdown();
@@ -264,16 +266,28 @@ public sealed class SteamworksIdentity : IRankedIdentity
             {
                 // A broken dispatcher cannot confirm another ticket. Keep serving cancellations
                 // and social fallbacks until the owner joins this pump and shuts Steam down.
-                string code = FailureCode(error);
-                Volatile.Write(ref _callbackFailure, code);
-                foreach (Request request in _live.Keys)
-                {
-                    Finish(request, request.Token.IsCancellationRequested, new RankedEnvironmentException(code));
-                }
+                FailCallbacks(FailureCode(error));
             }
         }
 
         PumpSocial();
+    }
+
+    private void OnShutdownRequested()
+    {
+        // Quitting Steam need not withdraw an issued ticket. Cancel while IPC still works.
+        // The server sees the withdrawal and owns the abort, just as for any other revoked ticket.
+        FailCallbacks(RankedEnvironmentException.SteamClosed);
+        CancelLast();
+    }
+
+    private void FailCallbacks(string code)
+    {
+        Volatile.Write(ref _callbackFailure, code);
+        foreach (Request request in _live.Keys)
+        {
+            Finish(request, request.Token.IsCancellationRequested, new RankedEnvironmentException(code));
+        }
     }
 
     private void PumpLoop()

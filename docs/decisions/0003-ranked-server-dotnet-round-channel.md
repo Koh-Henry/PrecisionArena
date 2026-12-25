@@ -45,6 +45,10 @@
 - **Cost:** a second transport to test and keep, and a dependency on a library whose DTLS has had handshake bugs with other implementations. The gate's handshake runs found and fixed two in how we use it.
 - **Not yet shown:** behaviour under bursty loss on a real network. The manual check over the internet covers that.
 
+### Steam client exit (2026-12-25)
+
+In the [local operator checks](../phase_2_test_checklist.md#local-operator-results), closing the Steam desktop client twice left a round running through completion. The client now handles [SteamShutdown_t](https://partner.steamgames.com/doc/api/ISteamUtils#SteamShutdown_t) on the same pump that issues tickets. It stops issuing new tickets, fails pending requests and cancels the active handle while Steam is still reachable. The server still requires Steam's withdrawal callback to abort the round as `steamInvalid`. A forced process termination may provide no shutdown notice. No client-supplied reason can revoke another player's ticket.
+
 ## Links
 - Foundation spec: `docs/superpowers/specs/2026-11-27-ranked-foundation-design.md`
 - Round channel spec: `docs/superpowers/specs/2026-11-29-ranked-round-channel-design.md`

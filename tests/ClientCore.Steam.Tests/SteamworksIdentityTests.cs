@@ -266,6 +266,50 @@ public sealed class SteamworksIdentityTests
     }
 
     [Fact]
+    public async Task Steam_shutdown_revokes_a_delivered_ticket_on_the_pump_before_owner_disposal()
+    {
+        var fake = new FakeSteam { ReadyOnRequest = true };
+        var identity = new SteamworksIdentity(fake, false, Long);
+        var ticket = identity.GetTicketAsync(default);
+        identity.Pump();
+        Assert.Equal(fake.Ticket, await ticket);
+
+        fake.RequestShutdown = true;
+        identity.Pump();
+
+        Assert.Equal([fake.LastHandle], fake.Cancelled);
+        Assert.Equal(fake.RequestThread, fake.CancelThread);
+        Assert.Equal(0, fake.Shutdowns);
+        var retry = identity.GetTicketAsync(default);
+        Assert.True(retry.IsFaulted);
+        Assert.Equal(RankedEnvironmentException.SteamClosed,
+            (await Assert.ThrowsAsync<RankedEnvironmentException>(() => retry)).Code);
+        identity.CancelTicket();
+        identity.Pump();
+        identity.Dispose();
+        Assert.Equal(1, fake.Requests);
+        Assert.Equal(1, fake.CancelsAtShutdown);
+        Assert.Equal(1, fake.Shutdowns);
+    }
+
+    [Fact]
+    public async Task Steam_shutdown_rejects_pending_ticket_and_ignores_a_late_ready_callback()
+    {
+        var fake = new FakeSteam();
+        using var identity = new SteamworksIdentity(fake, false, Long);
+        var pending = identity.GetTicketAsync(default);
+        identity.Pump();
+        fake.Ready.Enqueue((fake.LastHandle, true));
+        fake.RequestShutdown = true;
+        identity.Pump();
+
+        Assert.True(pending.IsFaulted);
+        Assert.Equal(RankedEnvironmentException.SteamClosed,
+            (await Assert.ThrowsAsync<RankedEnvironmentException>(() => pending)).Code);
+        Assert.Equal([fake.LastHandle], fake.Cancelled);
+    }
+
+    [Fact]
     public async Task A_failure_on_the_first_callback_rejects_future_tickets_without_exposing_native_details()
     {
         var fake = new FakeSteam { CallbackFailure = new EntryPointNotFoundException("private native detail") };
@@ -873,6 +917,8 @@ public sealed class SteamworksIdentityTests
         public ulong SteamId => ReadIdFailure is null ? 76561198000000001UL : throw ReadIdFailure;
 
         public event Action<uint, bool>? TicketReady;
+        public event Action? ShutdownRequested;
+        public bool RequestShutdown { get; set; }
 
         public SteamInitResult Init(out string detail)
         {
@@ -955,6 +1001,7 @@ public sealed class SteamworksIdentityTests
         public void RunCallbacks()
         {
             CallbackRuns++;
+            if (RequestShutdown) ShutdownRequested?.Invoke();
             if (CallbackFailure is not null) throw CallbackFailure;
             while (true)
             {

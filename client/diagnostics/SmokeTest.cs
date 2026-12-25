@@ -39,7 +39,7 @@ public partial class SmokeTest : Node
             .Select(a => a[CaptureArgument.Length..])
             .FirstOrDefault();
         Launch();
-        _script = (_captureDirectory is null ? Script() : CaptureScript(_captureDirectory)).GetEnumerator();
+        _script = RunAndClose(_captureDirectory is null ? Script() : CaptureScript(_captureDirectory)).GetEnumerator();
     }
 
     public override void _ExitTree()
@@ -96,6 +96,44 @@ public partial class SmokeTest : Node
             GD.PrintErr($"SMOKE FAIL {_scenario}: {(ex is SmokeFailure ? ex.Message : ex.ToString())}");
             GetTree().Quit(1);
         }
+    }
+
+    private IEnumerable<bool> RunAndClose(IEnumerable<bool> steps)
+    {
+        foreach (bool step in steps)
+        {
+            yield return step;
+        }
+
+        _scenario = "application shutdown";
+        var close = _main.CloseForExitAsync();
+        while (!close.IsCompleted)
+        {
+            yield return true;
+        }
+        Check(close.GetAwaiter().GetResult() && !IsInstanceValid(_main), "the game scene is still live at engine shutdown");
+
+        // The harness discarded many complete scenes. Exercise their managed finalizers
+        // while the native engine can still service deferred releases on the main thread.
+        var finalized = Task.Run(() =>
+        {
+            GC.Collect();
+            GC.WaitForPendingFinalizers();
+        });
+        while (!finalized.IsCompleted)
+        {
+            yield return true;
+        }
+        finalized.GetAwaiter().GetResult();
+
+        // Headless frames can outrun the mixer. Let the final practice tone fade and
+        // the next frame retire its playback. A suspended driver must not stall exit.
+        var stopped = System.Diagnostics.Stopwatch.StartNew();
+        while (stopped.ElapsedMilliseconds < 100 && AudioServer.GetTimeSinceLastMix() >= stopped.Elapsed.TotalSeconds)
+        {
+            yield return true;
+        }
+        yield return true;
     }
 
     private IEnumerable<bool> Script()

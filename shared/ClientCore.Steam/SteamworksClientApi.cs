@@ -10,8 +10,10 @@ internal sealed class SteamworksClientApi : ISteamClientApi
 {
     // Callback<T> is unregistered when collected, so the field keeps it alive.
     private Callback<GetAuthSessionTicketResponse_t>? _ticketReady;
+    private Callback<SteamShutdown_t>? _shutdownRequested;
 
     public event Action<uint, bool>? TicketReady;
+    public event Action? ShutdownRequested;
 
     public ulong SteamId => SteamUser.GetSteamID().m_SteamID;
 
@@ -40,6 +42,7 @@ internal sealed class SteamworksClientApi : ISteamClientApi
             {
                 _ticketReady = Callback<GetAuthSessionTicketResponse_t>.Create(
                     r => TicketReady?.Invoke(r.m_hAuthTicket.m_HAuthTicket, r.m_eResult == EResult.k_EResultOK));
+                _shutdownRequested = Callback<SteamShutdown_t>.Create(_ => ShutdownRequested?.Invoke());
             }
             catch
             {
@@ -91,5 +94,6 @@ internal sealed class SteamworksClientApi : ISteamClientApi
     {
         SteamAPI.Shutdown();
         _ticketReady = null;
+        _shutdownRequested = null;
     }
 }
