@@ -146,6 +146,15 @@ public partial class Main : Node
             return;
         }
 
+        SceneTree tree = GetTree();
+        if (await CloseForExitAsync())
+        {
+            tree.Quit();
+        }
+    }
+
+    internal async Task<bool> CloseForExitAsync()
+    {
         _quitRequested = true;
         Input.MouseMode = Input.MouseModeEnum.Visible;
         try
@@ -157,10 +166,19 @@ public partial class Main : Node
             GD.PushWarning("Ranked cleanup failed during shutdown.");
         }
 
-        if (IsInstanceValid(this) && IsInsideTree())
+        if (!IsInstanceValid(this) || !IsInsideTree())
         {
-            GetTree().Quit();
+            return false;
         }
+
+        // The tree outlives Main. Let Godot finish freeing the scene before native shutdown.
+        SceneTree tree = GetTree();
+        QueueFree();
+        while (IsInstanceValid(this))
+        {
+            await tree.ToSignal(tree, SceneTree.SignalName.ProcessFrame);
+        }
+        return true;
     }
 
     public override void _ExitTree()
