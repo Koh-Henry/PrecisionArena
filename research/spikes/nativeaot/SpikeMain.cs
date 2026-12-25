@@ -1,13 +1,15 @@
 using System;
 using System.IO;
+using System.Text.Json;
 using Godot;
 using PrecisionArena.Simulation;
 
 namespace PrecisionArena.Research.NativeAot;
 
 /// <summary>
-/// R1 NativeAOT spike: an exported property set by the scene, a signal, one scene reload, then a replay round trip of a
-/// golden fixture through the reflection-based <see cref="ReplaySerializer"/>. Exits 0 only when every step passed.
+/// R1 NativeAOT spike: an exported property set by the scene, a signal, one scene reload, then each golden fixture replayed
+/// through the game's reflection-based <see cref="ReplaySerializer"/> and through a source-generated copy of its settings.
+/// Exits 0 when the scene steps and the source-generated replays passed; the reflection result is only reported.
 /// </summary>
 public partial class SpikeMain : Node
 {
@@ -36,27 +38,37 @@ public partial class SpikeMain : Node
         }
 
         GD.Print("AOT reload OK");
-        string? fixture = Array.Find(OS.GetCmdlineUserArgs(), a => a.StartsWith("--fixture=", StringComparison.Ordinal))?["--fixture=".Length..];
-        if (fixture is null)
+        string[] fixtures = Array.FindAll(OS.GetCmdlineUserArgs(), a => a.StartsWith("--fixture=", StringComparison.Ordinal));
+        if (fixtures.Length == 0)
         {
             GD.PrintErr("AOT replay FAIL: pass -- --fixture=<path to a golden replay>");
             _ok = false;
         }
-        else
+
+        foreach (string argument in fixtures)
         {
-            try
-            {
-                ReplayReport report = ReplayRunner.Run(ReplaySerializer.Deserialize(File.ReadAllBytes(fixture)));
-                GD.Print($"AOT replay {(report.Passed ? "OK" : "FAIL")}: {Path.GetFileName(fixture)}");
-                _ok &= report.Passed;
-            }
-            catch (Exception ex)
-            {
-                GD.PrintErr($"AOT replay FAIL: {ex.GetType().Name}: {ex.Message}");
-                _ok = false;
-            }
+            string path = argument["--fixture=".Length..];
+            // Reported, not required: the game's own serializer is expected to need reflection.
+            Replay("reflection", path, json => ReplaySerializer.Deserialize(json));
+            _ok &= Replay("source-generated", path, json => JsonSerializer.Deserialize(json, ReplayJsonContext.Create().ReplayRecord)!);
         }
 
         GetTree().Quit(_ok ? 0 : 1);
+    }
+
+    private static bool Replay(string reader, string path, Func<byte[], ReplayRecord> read)
+    {
+        string name = $"AOT replay ({reader}) {Path.GetFileName(path)}";
+        try
+        {
+            bool passed = ReplayRunner.Run(read(File.ReadAllBytes(path))).Passed;
+            GD.Print($"{name}: {(passed ? "OK" : "FAIL")}");
+            return passed;
+        }
+        catch (Exception ex)
+        {
+            GD.Print($"{name}: FAIL {ex.GetType().Name}: {ex.Message}");
+            return false;
+        }
     }
 }

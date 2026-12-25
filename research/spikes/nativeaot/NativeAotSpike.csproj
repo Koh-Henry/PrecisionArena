@@ -4,12 +4,22 @@
     <EnableDynamicLoading>true</EnableDynamicLoading>
     <Nullable>enable</Nullable>
     <RootNamespace>PrecisionArena.Research.NativeAot</RootNamespace>
-    <!-- The experiment: with this set, Godot's export publishes the game assembly with NativeAOT. -->
-    <PublishAot>true</PublishAot>
+    <!-- The experiment: with this set, Godot's export publishes the game assembly with NativeAOT. run.ps1 -Jit turns it off for the ordinary export it is compared with. -->
+    <PublishAot Condition="'$(NATIVEAOT_SPIKE_JIT)' != '1'">true</PublishAot>
     <!-- List every trimming/AOT warning (IL2026, IL3050, …) instead of one per assembly. -->
     <TrimmerSingleWarn>false</TrimmerSingleWarn>
+    <!-- run.ps1 -ReflectionJson: does the game's reflection-based JSON work if the AOT default is overridden? -->
+    <JsonSerializerIsReflectionEnabledByDefault Condition="'$(NATIVEAOT_SPIKE_REFLECTION_JSON)' == '1'">true</JsonSerializerIsReflectionEnabledByDefault>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../../../shared/Simulation/PrecisionArena.Simulation.csproj" />
+  </ItemGroup>
+  <!--
+    GodotSharp binds scripts by reflection. Godot.NET.Sdk keeps these two assemblies whole for iOS (Sdk/iOS.targets) but not
+    for desktop, where the exported game fails with 'native_name == StringName()' without them.
+  -->
+  <ItemGroup>
+    <TrimmerRootAssembly Include="GodotSharp" />
+    <TrimmerRootAssembly Include="$(TargetName)" />
   </ItemGroup>
 </Project>
