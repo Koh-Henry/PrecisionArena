@@ -1,0 +1,36 @@
+[Unit]
+Description=Precision Arena Ranked Chaos
+Wants=network-online.target
+After=network-online.target
+StartLimitIntervalSec=5min
+StartLimitBurst=3
+
+[Service]
+Type=exec
+User=precisionarena
+Group=precisionarena
+WorkingDirectory=/opt/precisionarena/current
+Environment=HOME=/var/lib/precisionarena
+Environment=Ranked__DatabasePath=/var/lib/precisionarena/ranked.sqlite
+Environment=Ranked__CertificatePath=/etc/precisionarena/ranked.pfx
+Environment=Ranked__RequireExistingDatabase=true
+Environment=Ranked__ShutdownDrainMs=70000
+Environment=Ranked__MinFreeDiskMb=1024
+EnvironmentFile=/etc/precisionarena/ranked.env
+# EnvironmentFile can override Environment. .NET compares setting names case-insensitively.
+ExecStartPre=/usr/bin/awk 'BEGIN { for (k in ENVIRON) if (tolower(k) == "ranked__requireexistingdatabase" && ENVIRON[k] != "true") exit 1 }'
+ExecStartPre=/usr/bin/test "${Ranked__DatabasePath}" = /var/lib/precisionarena/ranked.sqlite
+ExecStartPre=/usr/bin/test "${Ranked__CertificatePath}" = /etc/precisionarena/ranked.pfx
+ExecStartPre=/usr/bin/sha256sum --check --strict /etc/precisionarena/steamclient.sha256
+ExecStart=/opt/precisionarena/current/PrecisionArena.Server
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ReadWritePaths=/var/lib/precisionarena
+TimeoutStopSec=120s
+Restart=on-failure
+RestartSec=10s
+
+[Install]
+WantedBy=multi-user.target
