@@ -1,0 +1,19 @@
+[Unit]
+Description=Verify and rotate Precision Arena ranked backups
+
+[Service]
+Type=oneshot
+User=precisionarena
+Group=precisionarena
+WorkingDirectory=/opt/precisionarena/current
+Environment=HOME=/var/lib/precisionarena
+Environment=Ranked__DatabasePath=/var/lib/precisionarena/ranked.sqlite
+Environment=Ranked__RequireExistingDatabase=true
+ExecStart=/opt/precisionarena/backup.sh /opt/precisionarena/current/PrecisionArena.Server /var/backups/precisionarena
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ReadWritePaths=/var/lib/precisionarena /var/backups/precisionarena
+StandardOutput=journal
+StandardError=journal

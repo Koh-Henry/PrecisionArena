@@ -123,3 +123,66 @@ Check that both listeners are on loopback only and that the journal or console r
 Install the checked `precisionarena.service` under `/etc/systemd/system/` as root, then run `systemctl daemon-reload`. Use the separate activation procedure to select the release. Once `current` is in place, require `systemd-analyze verify /etc/systemd/system/precisionarena.service` to pass. After successful operator checks, run `systemctl enable precisionarena.service` and confirm `systemctl is-enabled precisionarena.service`. Enable boot startup only for a verified working release.
 
 Keep one writer. `systemctl stop precisionarena.service` allows 120 seconds for the 70-second drain plus 15 seconds of shutdown margin. Confirm a clean exit before switching binaries. Leave at least 1 GiB free for active rounds. Below that reserve, new starts are refused. Monitor `journalctl -u precisionarena.service` privately. The unit restarts on failure with a ten-second delay and at most three starts per five minutes. A missing, empty or unrecognized store must stay offline. Investigate paths, disk, permissions, schema and backups before resetting a failed service. Never disable `Ranked__RequireExistingDatabase=true` or generate another key to fix startup.
+
+## Daily backups
+
+After installation and deployment approval, use the same checked checkout as the service. Keep `/opt/precisionarena` operator-controlled. Install from the project root on Ubuntu. Use `flock` from util-linux and GNU coreutils. Check each exit code and stop on failure.
+
+~~~bash
+sudo install -d -o precisionarena -g precisionarena -m 0700 /var/backups/precisionarena
+sudo install -o root -g precisionarena -m 0750 tools/ranked-host/backup.sh /opt/precisionarena/backup.sh
+sudo install -o root -g root -m 0644 tools/ranked-host/precisionarena-backup.{service,timer} /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemd-analyze verify /etc/systemd/system/precisionarena-backup.{service,timer}
+sudo systemctl start precisionarena-backup.service
+sudo journalctl -u precisionarena-backup.service -n 20
+~~~
+
+The [service](../tools/ranked-host/precisionarena-backup.service) sets its own absolute database path and existing-store guard. It runs as `precisionarena` without loading the network environment, key or Steam. Use the same `systemctl start` for manual copies. Require success and a new absolute snapshot path in the private journal. Complete the off-host check below before enabling the [timer](../tools/ranked-host/precisionarena-backup.timer).
+
+~~~bash
+sudo systemctl enable --now precisionarena-backup.timer
+systemctl list-timers --all precisionarena-backup.timer
+~~~
+
+Check daily for a successful run at 03:00 UTC or a catch-up after downtime. The [helper](../tools/ranked-host/backup.sh) takes a nonblocking directory lock for both manual and timed runs. It checks for 1 GiB of reserve beyond the estimated copy size. Investigate contention, disk warnings and failed units in the journal. Check free space, permissions, clock and the source board before trying again. Never delete live data to make room.
+
+Only `admin backup` publishes a verified standalone file. Reserve `ranked-YYYYMMDDTHHMMSS.nnnnnnnnnZ.sqlite` in the private directory for these snapshots. Rotation keeps the newest 14 completed copies, including manual ones. A failed copy skips rotation. Leave any interrupted `.partial` files out of recovery. Investigate and remove them privately after confirming no job is active. A successful local backup alone grants no restore permission.
+
+### Verify an off-host copy
+
+1. For the first backup, each daily copy and every moderation change, retain a verified copy on separate operator-controlled encrypted storage. During moderation follow [restore suspension](ranked-admin.md#protect-moderation-and-erasure-during-recovery) first. Pause competing transfers and keep the selected file available until verified.
+2. As the service user compute `sha256sum -- "$snapshot"` on the completed file. Transfer **only** that standalone file over a protected channel with an independently verified host key. Use the operator's access, a fresh private destination and a temporary name. Keep the service account free of remote credentials. Compare the off-host SHA-256 with the trusted original before publishing under the same ID without overwrite. Protect the expected digest separately alongside each copy.
+3. Follow [the isolated restore rehearsal](ranked-admin.md#back-up-and-rehearse-a-restore) with the matching release. Copy back to a new empty directory with mode `0700` and verify the digest again. Require matching `admin stats` against the selected snapshot and `admin verify all` with exit zero and `failed=0`. Preserve the original snapshot. Remove rehearsal copies after checking.
+4. Record the verified ID in the protected off-host list. Only ordinary backups with no intervening or pending decision may be marked eligible directly. For a decision, complete retirement and any required erasure cleanup first. Never infer eligibility from a timestamp, filename, timer success or matching digest.
+
+### Recover the hosted board
+
+Restrict ingress. Disable the timer with `systemctl disable --now precisionarena-backup.timer`, wait for any running backup to finish and suspend manual runs. Stop and disable the game service during recovery, confirm a clean drain and prevent automatic restarts. Leave the existing-store guard enabled.
+
+Select an explicitly eligible ID from the current off-host list. Resolve any ambiguity or pending decision before proceeding. Repeat the digest and isolated restore checks above. **Scores saved after this snapshot may be lost.** Confirm that loss with the owner before switching.
+
+Preserve the old `ranked.sqlite`, `.lock`, `-wal`, `-shm` and `-journal` files that exist together in a new private quarantine directory. Keep the service home and Steam runtime in place. Confirm all five live paths are clear. Place only the verified standalone file at `/var/lib/precisionarena/ranked.sqlite` as `precisionarena`, mode `0600`, without overwriting anything. Recheck the digest, stats and replays at the fixed path before startup. Leave the server offline on any failure. Repeat the restricted operator checks, then resume boot startup and the timer. Keep quarantined copies subject to the same erasure rules.
+
+### Rehearse backups locally
+
+On Ubuntu after the [publish rehearsal](#match-the-windows-export-and-linux-publish), run the following with the same verified `build`. A missing test certificate stops startup before Steam. This uses two private temporary directories to simulate local and off-host storage. Expect `BACKUP TEST PASS` without installing units, transferring data or changing any existing board.
+
+~~~bash
+(
+  set -euo pipefail
+  umask 077
+  scratch=$(mktemp -d /tmp/pa-board.XXXXXXXX)
+  trap 'rm -rf -- "$scratch"' EXIT
+  cp -R -- "artifacts/ranked-server/$build/payload" "$scratch/server"
+  server=$scratch/server/PrecisionArena.Server
+  chmod 0700 "$server"
+  fixture=$scratch/ranked.sqlite
+  code=0
+  (cd "$scratch/server" && env -i PATH=/usr/bin:/bin HOME="$scratch" \
+    Ranked__ListenAddress=127.0.0.1 Ranked__CertificatePath="$scratch/missing.pfx" \
+    Ranked__DatabasePath="$fixture" timeout -k 2 15 "$server") > "$scratch/log" 2>&1 || code=$?
+  [[ $code == 1 && $(<"$scratch/log") == "Could not load the ranked certificate."* && -s "$fixture" ]]
+  env -i PATH=/usr/bin:/bin HOME="$scratch" timeout -k 5 120 bash tools/ranked-host/test-backup.sh "$server" "$fixture"
+)
+~~~
