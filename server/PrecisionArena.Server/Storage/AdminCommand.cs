@@ -1,5 +1,6 @@
 using System;
 using System.Globalization;
+using System.Linq;
 using System.IO;
 
 namespace PrecisionArena.Server;
@@ -15,13 +16,14 @@ public static class AdminCommand
             {
                 case ["stats"]:
                     return AdminInspection.Stats(databasePath, output);
-                case ["verify", "all"]:
+                case ["verify", "all" or "--all"]:
                     return AdminInspection.Verify(databasePath, null, output, error);
                 case ["verify", var id] when TryRoundId(id, out long roundId):
                     return AdminInspection.Verify(databasePath, roundId, output, error);
-                case ["invalidate", var round, var reason] when TryRoundId(round, out _) && HasText(reason):
+                case ["invalidate", var round, var reason] when TryRoundId(round, out _)
+                    && (reason == "--undo" || (ValidReason(reason) && !reason.StartsWith("--", StringComparison.Ordinal))):
                 case ["block" or "unblock" or "forget", var steam] when IsSteamId(steam):
-                case ["block", var player, var note] when IsSteamId(player) && HasText(note):
+                case ["block", var player, var note] when IsSteamId(player) && ValidReason(note):
                 case ["forget", var target, "--confirm"] when IsSteamId(target):
                 case ["backup", var path] when HasText(path):
                     // Reject typos before creating even a maintenance lock or a backup reservation.
@@ -64,9 +66,12 @@ public static class AdminCommand
 
     private static bool HasText(string text) => !string.IsNullOrWhiteSpace(text) && !text.Contains('\0');
 
+    private static bool ValidReason(string text) =>
+        text.Length <= 200 && HasText(text) && !text.Any(char.IsControl);
+
     private static int Usage(TextWriter error)
     {
-        error.WriteLine("Usage: PrecisionArena.Server admin stats | verify <roundId|all> | invalidate <roundId> <reason> | " +
+        error.WriteLine("Usage: PrecisionArena.Server admin stats | verify <roundId|all|--all> | invalidate <roundId> <reason|--undo> | " +
             "block <steamId> [reason] | unblock <steamId> | forget <steamId> [--confirm] | backup <path>");
         return 2;
     }

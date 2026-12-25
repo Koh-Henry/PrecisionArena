@@ -53,6 +53,66 @@ public sealed class AdminChangesTests
     }
 
     [Fact]
+    public void Undo_reinstates_the_earlier_winner_and_clears_the_reason_without_unblocking()
+    {
+        using var file = new RankedFileFixture();
+        var store = new RankedStore(file.Database);
+        store.CheckIn(1, Now);
+        store.CheckIn(2, Now);
+        store.Save(Round(1, 1), Now);
+        store.Save(Round(2, 2), Now);
+        store.Save(Round(3, 1), Now);
+        Success(file, "invalidate", "1", "review");
+        Assert.Equal(2, store.ReadBoard(1, null).YourEntry!.Rank);
+        Success(file, "block", "1");
+        Success(file, "invalidate", "1", "--undo");
+        Success(file, "invalidate", "1", "--undo");
+        Assert.Null(store.ReadBoard(1, null).YourEntry);
+        Success(file, "unblock", "1");
+        Assert.Equal(1, store.ReadBoard(1, null).YourEntry!.Rank);
+        using var db = file.Database.Open(true);
+        Assert.Equal(DBNull.Value, Scalar(db, "SELECT invalid_reason FROM rounds WHERE round_id = 1"));
+        Assert.Contains("checked=3 failed=0", Success(file, "verify", "--all"));
+    }
+
+    [Theory]
+    [InlineData(".partial")]
+    [InlineData(".partial-wal")]
+    [InlineData(".partial-shm")]
+    [InlineData(".partial-journal")]
+    public void Backup_never_claims_existing_staging_files(string suffix)
+    {
+        using var file = new RankedFileFixture();
+        string path = file.DatabasePath + ".bak";
+        File.WriteAllText(path + suffix, "leave alone");
+        Failure(file, "backup", path);
+        Assert.Equal("leave alone", File.ReadAllText(path + suffix));
+        Assert.False(File.Exists(path));
+    }
+
+    [Fact]
+    public void Unix_database_restores_and_backups_are_private()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        using var file = new RankedFileFixture();
+        const UnixFileMode owner = UnixFileMode.UserRead | UnixFileMode.UserWrite;
+        Assert.Equal(owner, File.GetUnixFileMode(file.DatabasePath));
+        File.SetUnixFileMode(file.DatabasePath, owner | UnixFileMode.OtherRead);
+        file.Database.Initialize();
+        using var live = file.Database.Open(false);
+        new RankedStore(file.Database).CheckIn(1, Now);
+        Success(file, "backup", file.DatabasePath + ".bak");
+        foreach (string suffix in new[] { "", "-wal", "-shm", ".bak" })
+        {
+            Assert.Equal(owner, File.GetUnixFileMode(file.DatabasePath + suffix));
+        }
+    }
+
+    [Fact]
     public void Malformed_changes_show_usage_before_opening_the_database()
     {
         string[][] malformed =
@@ -61,6 +121,8 @@ public sealed class AdminChangesTests
             ["invalidate"], ["invalidate", "0"], ["invalidate", "0", " \t"], ["invalidate", "0", "two", "words"],
             ["invalidate", "-1", "why"], ["invalidate", "9223372036854775808", "why"], ["invalidate", "0\0", "why"],
             ["forget"], ["forget", "1", "--Confirm"], ["forget", "1", "--confirm", "extra"],
+            ["invalidate", "0", "--Undo"], ["invalidate", "0", "--undo "],
+            ["block", "1", "line\nbreak"], ["invalidate", "0", new string('x', 201)],
             ["backup"], ["backup", " "], ["backup", "a", "b"],
         ];
         foreach (var args in malformed)

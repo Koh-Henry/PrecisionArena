@@ -49,6 +49,17 @@ public sealed class ConnectionRegistry<TConnection> : IRoundCount where TConnect
         _maxRounds = maxRounds;
     }
 
+    // Bound synchronous board reads on the thread pool shared with the socket pumps.
+    internal SemaphoreSlim BoardReads { get; } = new(2, 2);
+
+    internal KeyValuePair<ulong, TConnection>[] SignedIn()
+    {
+        lock (_gate)
+        {
+            return [.. _bySteamId];
+        }
+    }
+
     /// <summary>Connections admitted and not yet ended, signed in or not.</summary>
     public int OpenConnections
     {

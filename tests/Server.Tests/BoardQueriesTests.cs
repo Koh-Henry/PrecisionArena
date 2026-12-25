@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using Microsoft.Data.Sqlite;
@@ -14,6 +15,24 @@ public sealed class BoardQueriesTests
     private const ulong Rook = 1;
     private static readonly DateTimeOffset Now = DateTimeOffset.FromUnixTimeMilliseconds(123456789);
     private static readonly RankedRoundRecord Completed = RankedFileFixture.Read("completed_with_charges");
+
+    [Fact]
+    public void Ranking_seeks_one_winning_round_per_player_using_the_existing_index()
+    {
+        using var file = new RankedFileFixture();
+        using var db = file.Database.Open(true);
+        using var command = db.CreateCommand();
+        command.CommandText = $"EXPLAIN QUERY PLAN {BoardQueries.Ranking} SELECT * FROM ranked";
+        command.Parameters.AddWithValue("$board", RankedBoard.CurrentId);
+        using var rows = command.ExecuteReader();
+        var plan = new List<string>();
+        while (rows.Read())
+        {
+            plan.Add(rows.GetString(3));
+        }
+
+        Assert.Contains(plan, step => step.Contains("rounds_by_board") && step.Contains("steam=?"));
+    }
 
     [Fact]
     public void Best_changes_only_when_order_improves()

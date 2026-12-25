@@ -17,6 +17,16 @@ Sign-in returns the player's current best and global rank in `welcome.best`. The
 
 Top and Friends queries use paged WSS replies even after a channel binds. The game assembles a complete reply before replacing its standings. SQLite and local maintenance commands remain on the server.
 
+## Integration of the parallel storage work
+
+The storage work in [#21](https://github.com/Koh-Henry/PrecisionArena/pull/21) and [#22](https://github.com/Koh-Henry/PrecisionArena/pull/22) used the same version numbers for different formats. Keep the existing Godot contract. Friends requests carry `part` and `last`, each reply carries at most 20 entries, and every page comes from one snapshot. The separate offset-based prototype cannot exchange leaderboard messages with this client. Deploy the matching binaries together.
+
+Keep the playtest database schema and board pins. The server refuses the separate prototype's application ID. Keep any prototype database separate. Each board read seeks the first eligible round per player using the existing ordered index, then ranks those winners. This avoids ranking every historical attempt and keeps invalidation, undo and erasure consistent without maintaining a second copy of each best.
+
+Limit new starts per Steam ID and reserve disk space for active rounds. Refresh blocks outside the connection lock. A blocked player can finish a running round and receives no rank. After refresh, the next start is refused. Limit concurrent board reads to two per host to keep socket processing responsive.
+
+Keep erasure offline under the maintenance lock. A confirmed erasure removes the block too. A new sign-in can create fresh history, so always preview again before repeating an erasure. Stage backups in a private file and publish the final name only after verification.
+
 ## Consequences
 
 - Deploy matching game and server builds. A v3 game refuses a v2 host, and a v3 host refuses a v2 game. Earlier in-memory results have no durable history to migrate.

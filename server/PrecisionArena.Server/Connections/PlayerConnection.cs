@@ -48,6 +48,8 @@ internal sealed partial class PlayerConnection : ITickable, IFrameSink
     private readonly IIdentityVerifier _verifier;
     private readonly IRoundStore _store;
     private readonly RankedWriter _writer;
+    private readonly RoundStartLimiter _startLimiter;
+    private readonly StoreWatch? _watch;
     private readonly RoundScheduler _scheduler;
     private readonly ConnectionRegistry<PlayerConnection> _registry;
     private readonly ServerStats _stats;
@@ -104,6 +106,8 @@ internal sealed partial class PlayerConnection : ITickable, IFrameSink
         IIdentityVerifier verifier,
         IRoundStore store,
         RankedWriter writer,
+        RoundStartLimiter startLimiter,
+        StoreWatch? watch,
         RoundScheduler scheduler,
         ConnectionRegistry<PlayerConnection> registry,
         ServerStats stats,
@@ -116,6 +120,8 @@ internal sealed partial class PlayerConnection : ITickable, IFrameSink
         _verifier = verifier;
         _store = store;
         _writer = writer;
+        _startLimiter = startLimiter;
+        _watch = watch;
         _scheduler = scheduler;
         _registry = registry;
         _stats = stats;
@@ -614,6 +620,18 @@ internal sealed partial class PlayerConnection : ITickable, IFrameSink
             return;
         }
 
+        if (_watch?.IsBlocked(this) == true)
+        {
+            FailLocked(RankedErrorCodes.Blocked, "this player is blocked");
+            return;
+        }
+
+        if (_watch?.IsDiskLow == true)
+        {
+            PostLocked(new ServerErrorMessage { Code = RankedErrorCodes.Busy, Message = "the server can't store rounds right now" });
+            return;
+        }
+
         if (!_registry.TryStartRound())
         {
             if (_registry.IsDraining)
@@ -630,6 +648,14 @@ internal sealed partial class PlayerConnection : ITickable, IFrameSink
         _holdsRoundPlace = true;
         try
         {
+            // A full or draining server must not consume the player's next start.
+            if (!_startLimiter.TryStart(_steamId!.Value, arrivalUs))
+            {
+                ReleaseRoundPlaceLocked();
+                PostLocked(new ServerErrorMessage { Code = RankedErrorCodes.Busy, Message = "too many round starts: wait a few seconds" });
+                return;
+            }
+
             StartRoundLocked(arrivalUs);
         }
         catch

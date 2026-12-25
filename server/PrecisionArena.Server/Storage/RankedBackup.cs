@@ -12,6 +12,31 @@ internal static class RankedBackup
     public static void Create(RankedDatabase source, string destination)
     {
         string path = Path.GetFullPath(destination);
+        string staging = path + ".partial";
+        RequireUnused(path);
+        RequireUnused(staging);
+        RankedDatabase.CreatePrivateFile(staging);
+        try
+        {
+            Copy(source, staging);
+            Check(staging);
+            RequireUnused(path);
+            File.Move(staging, path, overwrite: false);
+        }
+        catch
+        {
+            File.Delete(staging);
+            throw;
+        }
+    }
+
+    private static void RequireUnused(string path)
+    {
+        if (Path.Exists(path))
+        {
+            throw new IOException("Backup destination already exists.");
+        }
+
         // Neither reuse an old journal nor let a new copy become another database's journal.
         foreach (string suffix in new[] { "-wal", "-shm", "-journal", ".lock" })
         {
@@ -20,19 +45,6 @@ internal static class RankedBackup
             {
                 throw new IOException("Backup conflicts with database files.");
             }
-        }
-
-        // Reserve before SQLite opens the file. Even a link to the source fails CreateNew.
-        File.Open(path, FileMode.CreateNew, FileAccess.Write, FileShare.None).Dispose();
-        try
-        {
-            Copy(source, path);
-            Check(path);
-        }
-        catch
-        {
-            File.Delete(path);
-            throw;
         }
     }
 

@@ -36,6 +36,21 @@ public sealed class RankedDatabaseTests : IDisposable
     }
 
     [Fact]
+    public void Admin_and_startup_refuse_another_applications_database_even_with_matching_tables()
+    {
+        var database = new RankedDatabase(DatabasePath);
+        database.Initialize();
+        using (var db = database.Open(false))
+        {
+            Scalar(db, "PRAGMA application_id = 1346458180");
+        }
+
+        Assert.Throws<InvalidDataException>(() => database.Open(true));
+        Assert.Throws<InvalidDataException>(() => database.Open(false));
+        Assert.Throws<InvalidDataException>(() => database.Initialize());
+    }
+
+    [Fact]
     public void A_file_symlink_shares_the_database_maintenance_lease()
     {
         var database = new RankedDatabase(DatabasePath);
@@ -80,6 +95,7 @@ public sealed class RankedDatabaseTests : IDisposable
         {
             Assert.Equal(1, writer.DefaultTimeout);
             Assert.Equal(1L, Scalar(writer, "PRAGMA foreign_keys"));
+            Assert.Equal(1L, Scalar(writer, "PRAGMA secure_delete"));
             Assert.Equal(2L, Scalar(writer, "PRAGMA synchronous"));
             Assert.Equal("wal", Scalar(writer, "PRAGMA journal_mode"));
             Assert.Equal(0L, Scalar(writer, "SELECT probe FROM storage_health WHERE id = 1"));
@@ -100,6 +116,7 @@ public sealed class RankedDatabaseTests : IDisposable
 
     [Theory]
     [InlineData("CREATE TABLE unrelated(value TEXT)")]
+    [InlineData("PRAGMA application_id = 1346458180")]
     [InlineData("PRAGMA user_version = 2")]
     [InlineData("PRAGMA user_version = 1")]
     public void Unknown_database_is_refused_before_switching_journal_mode(string setup)

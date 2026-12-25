@@ -25,9 +25,16 @@ internal sealed partial class PlayerConnection
                 PostLocked(new LeaderboardBusyMessage { RequestId = query.RequestId });
                 return;
             case "ready":
+                if (!_registry.BoardReads.Wait(0))
+                {
+                    PostLocked(new LeaderboardBusyMessage { RequestId = query.RequestId });
+                    return;
+                }
+
                 ulong caller = _steamId!.Value;
                 _readingLeaderboard = true;
-                _ = Task.Run(() => ReadLeaderboard(caller, query), _aborted);
+                // A cancelled Task.Run would skip the worker that returns the permit.
+                _ = Task.Run(() => ReadLeaderboard(caller, query));
                 return;
             default:
                 FailLocked(RankedErrorCodes.ProtocolViolation, "invalid leaderboard request sequence");
@@ -41,12 +48,21 @@ internal sealed partial class PlayerConnection
         byte[][]? pages = null;
         try
         {
+            if (_aborted.IsCancellationRequested)
+            {
+                return;
+            }
+
             var snapshot = _store.ReadBoard(caller, query.Filter);
             pages = EncodePages(caller, query, snapshot);
         }
         catch (Exception)
         {
             _logger.LogError("Reading the ranked leaderboard failed");
+        }
+        finally
+        {
+            _registry.BoardReads.Release();
         }
 
         lock (_gate)

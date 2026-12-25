@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using Microsoft.Data.Sqlite;
@@ -95,6 +96,36 @@ public sealed class RankedStore(RankedDatabase database) : IRoundStore
     {
         using var db = database.Open(readOnly: true);
         return BoardQueries.Read(db, caller, friendIds);
+    }
+
+    internal long AvailableFreeBytes() => database.AvailableFreeBytes();
+
+    internal HashSet<ulong> ReadBlocks(IEnumerable<ulong> players)
+    {
+        using var db = database.Open(readOnly: true);
+        using var command = db.CreateCommand();
+        command.CommandText = $"SELECT steam FROM players WHERE blocked = 1 AND {SteamFilter(command, players)}";
+        using var rows = command.ExecuteReader();
+        var blocked = new HashSet<ulong>();
+        while (rows.Read())
+        {
+            blocked.Add(ulong.Parse(rows.GetString(0), CultureInfo.InvariantCulture));
+        }
+
+        return blocked;
+    }
+
+    internal static string SteamFilter(SqliteCommand command, IEnumerable<ulong> players)
+    {
+        var names = new List<string>();
+        foreach (ulong id in players)
+        {
+            string name = "$steam" + names.Count.ToString(CultureInfo.InvariantCulture);
+            command.Parameters.AddWithValue(name, id.ToString(CultureInfo.InvariantCulture));
+            names.Add(name);
+        }
+
+        return names.Count == 0 ? "0" : $"steam IN ({string.Join(", ", names)})";
     }
 
     public void Probe()

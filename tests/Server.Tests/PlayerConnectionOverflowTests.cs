@@ -44,6 +44,7 @@ public class PlayerConnectionOverflowTests
                 new AcceptingVerifier(),
                 store,
                 writer,
+                new RoundStartLimiter(10, 3000), null,
                 scheduler,
                 new ConnectionRegistry<PlayerConnection>(8, 8, 8),
                 stats,
@@ -155,6 +156,7 @@ public class PlayerConnectionOverflowTests
             var stats = new ServerStats();
             _writer = new RankedWriter(Store, 1, stats, NullLogger<RankedWriter>.Instance);
             Connection = new PlayerConnection(Socket, options, new AcceptingVerifier(), Store, _writer,
+                new RoundStartLimiter(10, 3000), null,
                 new RoundScheduler(NullLogger<RoundScheduler>.Instance), Registry, stats, EmptyBlockList.Instance,
                 null, 0, NullLogger<PlayerConnection>.Instance);
             Run = Connection.RunAsync(default);

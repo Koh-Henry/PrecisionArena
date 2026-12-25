@@ -37,9 +37,21 @@ public sealed class RankedDatabase
     public IDisposable AcquireMaintenance() =>
         File.Open(_path + ".lock", FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
 
+    internal long AvailableFreeBytes()
+    {
+        string folder = Path.GetDirectoryName(_path)!;
+        var drive = new DriveInfo(OperatingSystem.IsWindows() ? Path.GetPathRoot(folder)! : folder);
+        return drive.AvailableFreeSpace;
+    }
+
     public void Initialize()
     {
-        using var db = Connect(SqliteOpenMode.ReadWriteCreate);
+        if (!File.Exists(_path))
+        {
+            CreatePrivateFile(_path);
+        }
+
+        using var db = Connect(SqliteOpenMode.ReadWrite, initializing: true);
         RankedSchema.Initialize(db);
 
         // Journal mode persists and cannot be changed in the migration transaction.
@@ -61,7 +73,43 @@ public sealed class RankedDatabase
         return Connect(readOnly ? SqliteOpenMode.ReadOnly : SqliteOpenMode.ReadWrite);
     }
 
-    private SqliteConnection Connect(SqliteOpenMode mode)
+    internal static void CreatePrivateFile(string path)
+    {
+        var options = new FileStreamOptions { Mode = FileMode.CreateNew, Access = FileAccess.Write, Share = FileShare.None };
+        if (!OperatingSystem.IsWindows())
+        {
+            options.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
+        }
+
+        new FileStream(path, options).Dispose();
+    }
+
+    // A restored database can have a looser mode. Never add write access or chmod a foreign file.
+    internal static void RestrictAccess(string path)
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        const UnixFileMode owner = UnixFileMode.UserRead | UnixFileMode.UserWrite;
+        foreach (string suffix in new[] { "", "-journal", "-wal", "-shm" })
+        {
+            string file = path + suffix;
+            if (suffix.Length > 0 && !File.Exists(file))
+            {
+                continue;
+            }
+
+            var mode = File.GetUnixFileMode(file);
+            if ((mode & ~owner) != 0)
+            {
+                File.SetUnixFileMode(file, mode & owner);
+            }
+        }
+    }
+
+    private SqliteConnection Connect(SqliteOpenMode mode, bool initializing = false)
     {
         var options = new SqliteConnectionStringBuilder
         {
@@ -78,11 +126,11 @@ public sealed class RankedDatabase
             if (mode != SqliteOpenMode.ReadOnly)
             {
                 using var command = db.CreateCommand();
-                command.CommandText = "PRAGMA synchronous = FULL";
+                command.CommandText = "PRAGMA synchronous = FULL; PRAGMA secure_delete = ON";
                 command.ExecuteNonQuery();
             }
 
-            if (mode != SqliteOpenMode.ReadWriteCreate)
+            if (!initializing)
             {
                 RankedSchema.Validate(db);
             }

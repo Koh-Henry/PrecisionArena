@@ -77,6 +77,10 @@ public static class RankedServerHost
             throw new ArgumentOutOfRangeException(nameof(options), options.ChannelMaxUnverifiedPerAddressPerSecond, "Ranked:ChannelMaxUnverifiedPerAddressPerSecond must be at least 1.");
         }
 
+        ArgumentOutOfRangeException.ThrowIfNegative(options.MinFreeDiskMb);
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(options.StoreWatchIntervalMs);
+        var startLimiter = new RoundStartLimiter(options.RoundStartBurst, options.RoundStartIntervalMs);
+
         // Built now, so a cap below one fails the build rather than the first connection.
         var registry = new ConnectionRegistry<PlayerConnection>(maxConnections: options.MaxConnections, maxConnectionsPerAddress: options.MaxConnectionsPerAddress, maxRounds: options.MaxRounds);
         var address = IPAddress.Parse(options.ListenAddress);
@@ -91,6 +95,14 @@ public static class RankedServerHost
         builder.Services.AddSingleton(store);
         builder.Services.AddSingleton(blockList ?? EmptyBlockList.Instance);
         builder.Services.AddSingleton(registry);
+        builder.Services.AddSingleton(startLimiter);
+        if (store is RankedStore sqlite)
+        {
+            builder.Services.AddSingleton(services => new StoreWatch(registry, sqlite, options,
+                services.GetRequiredService<ILogger<StoreWatch>>()));
+            builder.Services.AddHostedService(services => services.GetRequiredService<StoreWatch>());
+        }
+
         builder.Services.AddSingleton<IRoundCount>(registry);
         builder.Services.AddSingleton<ServerStats>();
         builder.Services.AddSingleton<ShutdownStatus>();
@@ -185,6 +197,8 @@ public static class RankedServerHost
                 services.GetRequiredService<IIdentityVerifier>(),
                 services.GetRequiredService<IRoundStore>(),
                 services.GetRequiredService<RankedWriter>(),
+                services.GetRequiredService<RoundStartLimiter>(),
+                services.GetService<StoreWatch>(),
                 services.GetRequiredService<RoundScheduler>(),
                 registry,
                 services.GetRequiredService<ServerStats>(),

@@ -10,16 +10,19 @@ namespace PrecisionArena.Server;
 
 internal static class BoardQueries
 {
-    // Filter only after computing global ranks. The sequence breaks ties even if the clock moves back.
+    // Use rounds_by_board to seek just the first eligible result per player. A second
+    // stored copy of each best would need rebuilding on invalidation, undo and erasure.
+    // Rank those winners before filtering Friends, even if the wall clock moved back.
     internal const string Ranking = """
-        WITH candidates AS (
-            SELECT r.seq, r.steam, r.score, r.misses, r.finished_ms,
-                row_number() OVER (PARTITION BY r.steam ORDER BY r.score DESC, r.misses, r.seq) AS pick
-            FROM rounds r JOIN players p ON p.steam = r.steam
-            WHERE r.board = $board AND r.terminal = 'completed' AND r.invalidated = 0 AND p.blocked = 0
-        ), ranked AS (
-            SELECT *, row_number() OVER (ORDER BY score DESC, misses, seq) AS global_rank
-            FROM candidates WHERE pick = 1
+        WITH ranked AS (
+            SELECT r.seq, p.steam, r.score, r.misses, r.finished_ms,
+                row_number() OVER (ORDER BY r.score DESC, r.misses, r.seq) AS global_rank
+            FROM players p CROSS JOIN rounds r ON r.seq = (
+                SELECT seq FROM rounds
+                WHERE board = $board AND terminal = 'completed' AND invalidated = 0 AND steam = p.steam
+                ORDER BY score DESC, misses, seq LIMIT 1
+            )
+            WHERE p.blocked = 0
         )
         """;
 
@@ -92,19 +95,6 @@ internal static class BoardQueries
             return "global_rank <= $maxTop";
         }
 
-        if (friendIds.Length == 0)
-        {
-            return "0";
-        }
-
-        var names = new List<string>();
-        foreach (ulong id in friendIds.Distinct())
-        {
-            string name = "$friend" + names.Count.ToString(CultureInfo.InvariantCulture);
-            command.Parameters.AddWithValue(name, id.ToString(CultureInfo.InvariantCulture));
-            names.Add(name);
-        }
-
-        return $"steam IN ({string.Join(", ", names)})";
+        return RankedStore.SteamFilter(command, friendIds.Distinct());
     }
 }

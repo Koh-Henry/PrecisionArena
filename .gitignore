@@ -9,3 +9,17 @@ export_credentials.cfg
 .DS_Store
 .vs/
 .idea/
+
+# Ranked SQLite data, maintenance locks and backup staging files
+*.db
+*.sqlite
+*.sqlite3
+*.db-*
+*.sqlite-*
+*.sqlite3-*
+*.db.lock
+*.sqlite.lock
+*.sqlite3.lock
+*.db.partial*
+*.sqlite.partial*
+*.sqlite3.partial*

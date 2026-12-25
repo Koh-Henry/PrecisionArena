@@ -57,7 +57,7 @@ public class LeaderboardTests
     }
 
     [Fact(Timeout = 120_000)]
-    public async Task Blocking_a_signed_in_player_hides_results_but_preserves_the_session_and_saves()
+    public async Task A_block_hides_the_current_result_and_refuses_the_next_start_after_the_round_is_saved()
     {
         using var file = new Standings();
         file.Seed([Player]);
@@ -65,20 +65,15 @@ public class LeaderboardTests
         await using var client = await RawRankedClient.ConnectAsync(server.Port);
         var welcome = await client.SignInAsync(Player);
         Assert.Equal(new BestEntryDto { Rank = 1, Score = 1100, Misses = 3 }, welcome.Best);
+        // A completion would normally report the existing best's global rank, even for a worse score.
+        await client.SendAsync(new StartRoundMessage());
+        long id = (await client.ReceiveAsync<RoundStartingMessage>(Timeout)).RoundId;
         file.Admin("block", Player);
-
-        await client.SendAsync(Top(1));
-        var hidden = await client.ReceiveAsync<LeaderboardPageMessage>(Timeout);
-        Assert.Empty(hidden.Entries);
-        Assert.Null(hidden.YourEntry);
 
         await using var refused = await RawRankedClient.ConnectAsync(server.Port);
         await refused.SendAsync(Hello());
         await AssertClosedAsync(refused, RankedErrorCodes.Blocked);
 
-        // A completion would normally report the existing best's global rank, even for a worse score.
-        await client.SendAsync(new StartRoundMessage());
-        long id = (await client.ReceiveAsync<RoundStartingMessage>(Timeout)).RoundId;
         RankedServerMessage message;
         do
         {
@@ -90,11 +85,37 @@ public class LeaderboardTests
         Assert.False(ended.NewBest);
         Assert.Null(ended.Rank);
         file.Admin("verify", (ulong)id);
+        await client.SendAsync(Top(1));
+        var hidden = await client.ReceiveAsync<LeaderboardPageMessage>(Timeout);
+        Assert.Empty(hidden.Entries);
+        Assert.Null(hidden.YourEntry);
+
+        await client.SendAsync(new StartRoundMessage());
+        await AssertClosedAsync(client, RankedErrorCodes.Blocked);
         file.Admin("unblock", Player);
-        await client.SendAsync(Top(2));
-        var visible = await client.ReceiveAsync<LeaderboardPageMessage>(Timeout);
+        await using var returning = await RawRankedClient.ConnectAsync(server.Port);
+        await returning.SignInAsync(Player);
+        await returning.SendAsync(Top(1));
+        var visible = await returning.ReceiveAsync<LeaderboardPageMessage>(Timeout);
         Assert.Equal(Player, Assert.Single(visible.Entries).SteamId);
         Assert.Equal(visible.Entries[0], visible.YourEntry);
+    }
+
+    [Fact]
+    public async Task Low_disk_reserve_applies_to_the_first_start_and_still_allows_board_reads()
+    {
+        using var file = new Standings();
+        await using var server = await TestServer.StartAsync(roundStore: file.Store, configure: o =>
+        {
+            o.MinFreeDiskMb = int.MaxValue;
+            o.StoreWatchIntervalMs = 60_000;
+        });
+        await using var client = await RawRankedClient.ConnectAsync(server.Port);
+        await client.SignInAsync(Player);
+        await AssertBusyStartAsync(client);
+        Assert.Equal(0, server.RunningRounds);
+        await client.SendAsync(Top(1));
+        Assert.Empty((await client.ReceiveAsync<LeaderboardPageMessage>(Timeout)).Entries);
     }
 
     [Fact]
@@ -173,6 +194,45 @@ public class LeaderboardTests
 
             Assert.Equal(20, page.Entries.Length);
         }
+    }
+
+    [Fact]
+    public async Task Two_board_reads_leave_other_players_free_to_play_and_release_capacity()
+    {
+        var first = new GatedRoundStore(new InMemoryRoundStore(), GatedOperation.ReadBoard);
+        var second = new GatedRoundStore(first, GatedOperation.ReadBoard);
+        await using var server = await TestServer.StartAsync(roundStore: second);
+        await using var a = await RawRankedClient.ConnectAsync(server.Port);
+        await using var b = await RawRankedClient.ConnectAsync(server.Port);
+        await using var c = await RawRankedClient.ConnectAsync(server.Port);
+        await a.SignInAsync(Player);
+        await b.SignInAsync(Player + 1);
+        await c.SignInAsync(Player + 2);
+        try
+        {
+            await a.SendAsync(Top(1));
+            await second.Entered.WaitAsync(Timeout);
+            await b.SendAsync(Top(1));
+            await first.Entered.WaitAsync(Timeout);
+            await c.SendAsync(Top(1));
+            var reply = await c.ReceiveAsync<RankedServerMessage>(Timeout);
+            Assert.Equal(1, Assert.IsType<LeaderboardBusyMessage>(reply).RequestId);
+            Assert.Equal(2, second.Reads);
+            await c.SendAsync(new StartRoundMessage());
+            long id = (await c.ReceiveAsync<RoundStartingMessage>(Timeout)).RoundId;
+            await c.SendAsync(new StopRoundMessage { RoundId = id, Reason = RankedStopReasons.Restart });
+            await c.ReceiveAsync<RoundEndedMessage>(Timeout);
+        }
+        finally
+        {
+            first.Release();
+            second.Release();
+        }
+
+        await a.ReceiveAsync<LeaderboardPageMessage>(Timeout);
+        await b.ReceiveAsync<LeaderboardPageMessage>(Timeout);
+        await c.SendAsync(Top(2));
+        Assert.Equal(2, (await c.ReceiveAsync<LeaderboardPageMessage>(Timeout)).RequestId);
     }
 
     [Fact]

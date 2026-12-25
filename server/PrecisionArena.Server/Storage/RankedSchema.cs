@@ -75,15 +75,23 @@ internal static class RankedSchema
         using var tx = db.BeginTransaction();
         using var command = db.CreateCommand();
         command.Transaction = tx;
-        command.CommandText = "PRAGMA user_version";
-        if (command.ExecuteScalar() is 0L)
+        bool empty = ReadVersion(command) == 0;
+        if (empty)
         {
             command.CommandText = "SELECT count(*) FROM sqlite_schema";
             if (command.ExecuteScalar() is not 0L)
             {
                 throw new InvalidDataException("Unrecognized unversioned database.");
             }
+        }
+        else
+        {
+            Validate(db, tx);
+        }
 
+        RankedDatabase.RestrictAccess(db.DataSource);
+        if (empty)
+        {
             foreach (string table in Tables)
             {
                 command.CommandText = table;
@@ -92,10 +100,6 @@ internal static class RankedSchema
 
             command.CommandText = "INSERT INTO storage_health(id) VALUES (1); PRAGMA user_version = 1;";
             command.ExecuteNonQuery();
-        }
-        else
-        {
-            Validate(db, tx);
         }
 
         command.CommandText = """
@@ -107,12 +111,25 @@ internal static class RankedSchema
         tx.Commit();
     }
 
+    private static long ReadVersion(SqliteCommand command)
+    {
+        // The original playtest schema has no application ID. A different application
+        // may also use version 1 or own an otherwise empty file.
+        command.CommandText = "PRAGMA application_id";
+        if (command.ExecuteScalar() is not 0L)
+        {
+            throw new InvalidDataException("Foreign database application ID.");
+        }
+
+        command.CommandText = "PRAGMA user_version";
+        return (long)command.ExecuteScalar()!;
+    }
+
     internal static void Validate(SqliteConnection db, SqliteTransaction? tx = null)
     {
         using var command = db.CreateCommand();
         command.Transaction = tx;
-        command.CommandText = "PRAGMA user_version";
-        if (command.ExecuteScalar() is not 1L)
+        if (ReadVersion(command) != 1)
         {
             throw new InvalidDataException("Unsupported ranked database version.");
         }

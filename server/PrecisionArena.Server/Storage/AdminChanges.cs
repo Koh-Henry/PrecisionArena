@@ -31,6 +31,8 @@ internal static class AdminChanges
         command.Transaction = tx;
         command.CommandText = args[0] switch
         {
+            "invalidate" when args[2] == "--undo" =>
+                "UPDATE rounds SET invalidated = 0, invalid_reason = NULL WHERE round_id = $id",
             "invalidate" => """
                 UPDATE rounds SET invalidated = 1,
                     invalid_reason = CASE WHEN invalidated = 0 THEN $reason ELSE invalid_reason END
@@ -44,7 +46,7 @@ internal static class AdminChanges
             _ => throw new ArgumentException("Unknown ranked command."),
         };
         command.Parameters.AddWithValue("$id", args[1]);
-        if (args[0] != "unblock")
+        if (args is ["block", ..] or ["invalidate", _, not "--undo"])
         {
             command.Parameters.AddWithValue("$reason", args.Length == 3 ? args[2] : DBNull.Value);
         }
