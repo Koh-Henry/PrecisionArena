@@ -29,7 +29,14 @@ try
     var database = new RankedDatabase(options.DatabasePath);
     // Keep confirmed erasure and other servers out until the host has drained and shut down.
     using var lease = database.AcquireMaintenance();
-    database.Initialize();
+    if (options.RequireExistingDatabase)
+    {
+        database.InitializeExisting();
+    }
+    else
+    {
+        database.Initialize();
+    }
 
     diagnostic = "Could not load the ranked certificate. Check Ranked:CertificatePath and the PFX password.";
     if (string.IsNullOrWhiteSpace(options.CertificatePath))
@@ -52,7 +59,7 @@ try
 
     using var api = steam!;
     using ILoggerFactory loggerFactory = LoggerFactory.Create(b => b.AddConsole());
-    using var verifier = new SteamIdentityVerifier(api, SteamIdentityVerifier.SpacewarAppId, loggerFactory.CreateLogger<SteamIdentityVerifier>());
+    using var verifier = new SteamIdentityVerifier(api, loggerFactory.CreateLogger<SteamIdentityVerifier>());
     verifier.Start();
 
     diagnostic = "The ranked host failed. Check the server configuration and listening ports.";

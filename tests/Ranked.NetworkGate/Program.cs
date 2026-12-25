@@ -91,6 +91,7 @@ public static class Program
         // so the per-address cap is lifted to the total; every other limit stays on.
         await using TestServer server = await TestServer.StartAsync(configure: o =>
             {
+                o.MaxTcpConnectionsPerAddress = o.MaxConnections;
                 o.MaxConnectionsPerAddress = o.MaxConnections;
 
                 // Every bot is on 127.0.0.1, so their channel handshakes would otherwise share the default of 10 unverified datagrams a second.

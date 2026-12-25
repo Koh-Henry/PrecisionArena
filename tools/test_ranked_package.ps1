@@ -22,7 +22,7 @@ function Invoke-Package([string[]]$Options, [string]$ExpectFailure) {
     elseif ($LASTEXITCODE -ne 0 -or $text -notmatch "PLAYTEST PASS $BuildId") { throw "Package failed: $text" }
 }
 
-function Get-RehearsalArchive([string]$Mode, [int]$Port) {
+function Get-RehearsalArchive([string]$Mode, [int]$Port, [string]$ExpectedHost = '127.0.0.1') {
     $files = @(Get-ChildItem -LiteralPath (Join-Path $fixture "artifacts/$Mode/$BuildId") -Filter '*.zip' -File)
     if ($files.Count -ne 1) { throw "Expected one $Mode archive." }
     $path = $files[0].FullName
@@ -37,8 +37,16 @@ function Get-RehearsalArchive([string]$Mode, [int]$Port) {
         if ($Port) {
             $reader = [IO.StreamReader]::new($config.Open())
             try { $endpoint = $reader.ReadToEnd() | ConvertFrom-Json } finally { $reader.Dispose() }
-            if ($endpoint.host -cne '127.0.0.1' -or $endpoint.port -ne $Port -or $endpoint.pin -cne $ServerPin -or $endpoint.buildId -cne $BuildId) {
+            if ($endpoint.host -cne $ExpectedHost -or $endpoint.port -ne $Port -or $endpoint.pin -cne $ServerPin -or $endpoint.buildId -cne $BuildId) {
                 throw 'The packaged endpoint differs from the request.'
+            }
+            if ($Mode -eq 'hosted-playtest') {
+                if ($files[0].Name -cne "PrecisionArena-Hosted-$($BuildId.Split('-')[-1]).zip") { throw 'Wrong hosted zip name.' }
+                $reader = [IO.StreamReader]::new($archive.GetEntry('HOW-TO-PLAYTEST.txt').Open())
+                try { $guide = $reader.ReadToEnd() } finally { $reader.Dispose() }
+                if ($guide -match 'start the matching server' -or $guide -notmatch 'Friends' -or $guide -notmatch 'Refresh') {
+                    throw 'Wrong hosted guide.'
+                }
             }
         }
         elseif ($config -or $archive.GetEntry('steam_appid.txt') -or $archive.GetEntry('steam_api64.dll')) {
@@ -82,6 +90,36 @@ try {
     if ((Get-RehearsalArchive 'ranked-playtest' 7444) -ne $rankedPath) { throw 'Ranked path changed.' }
     $after = (Get-FileHash -LiteralPath (Get-RehearsalArchive 'playtest')).Hash
     if ($practicePath -eq $rankedPath -or $before -ne $after) { throw 'Practice archive changed' }
+
+    $localHash = (Get-FileHash -LiteralPath $rankedPath).Hash
+    $hosted = @('-Ranked', '-Hosted', '-ServerHost', 'arena.example.test', '-ServerPin', $ServerPin)
+    Invoke-Package ($hosted + @('-ServerPort', '7444'))
+    $hostedPath = Get-RehearsalArchive 'hosted-playtest' 7444 'arena.example.test'
+    Invoke-Package ($hosted + @('-ServerPort', '7443', '-Force'))
+    if ((Get-RehearsalArchive 'hosted-playtest' 7443 'arena.example.test') -ne $hostedPath) { throw 'Hosted path changed.' }
+    if ($localHash -ne (Get-FileHash -LiteralPath $rankedPath).Hash) { throw 'Local Ranked zip changed.' }
+    if ($before -ne (Get-FileHash -LiteralPath $practicePath).Hash) { throw 'Practice zip changed.' }
+
+    Invoke-Package @('-Hosted') 'Hosted requires.*Ranked'
+    Invoke-Package ($replace + '-Hosted') 'hosted.*loopback'
+
+    . (Join-Path $PSScriptRoot 'playtest/RankedEndpoint.ps1')
+    $expected = @{ ServerHost = 'arena.example.test'; ServerPort = 7443; ServerPin = $ServerPin; BuildId = $BuildId; Hosted = $true }
+    $endpoint = @{ host = 'arena.example.test'; port = 7443; pin = $ServerPin; buildId = $BuildId }
+    Assert-RankedEndpoint $endpoint @expected
+    $otherPin = ($ServerPin[0] -ceq 'a' ? 'b' : 'a') + $ServerPin.Substring(1)
+    $changes = @{ host = 'other.example.test'; port = 7444; pin = $otherPin; buildId = 'another-build' }
+    foreach ($field in $changes.Keys) {
+        $altered = $endpoint.Clone()
+        $altered[$field] = $changes[$field]
+        try { Assert-RankedEndpoint $altered @expected } catch { continue }
+        throw "Accepted an altered $field in the hosted endpoint."
+    }
+    foreach ($invalid in 'LOCALHOST', '127.1.2.3', '0.0.0.0', '::1', '::') {
+        $endpoint.host = $expected.ServerHost = $invalid
+        try { Assert-RankedEndpoint $endpoint @expected } catch { continue }
+        throw "Accepted $invalid as a hosted address."
+    }
 
     Invoke-Package $ranked 'requires.*ServerPort'
     Invoke-Package @('-ServerPort', '7443') 'requires.*Ranked'

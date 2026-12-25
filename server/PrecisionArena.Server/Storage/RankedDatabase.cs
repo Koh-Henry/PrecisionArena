@@ -52,6 +52,18 @@ public sealed class RankedDatabase
         }
 
         using var db = Connect(SqliteOpenMode.ReadWrite, initializing: true);
+        InitializeSchemaAndWal(db);
+    }
+
+    /// <summary>Require a recognized ranked database before running any startup writes.</summary>
+    public void InitializeExisting()
+    {
+        using var db = Open(readOnly: false);
+        InitializeSchemaAndWal(db);
+    }
+
+    private static void InitializeSchemaAndWal(SqliteConnection db)
+    {
         RankedSchema.Initialize(db);
 
         // Journal mode persists and cannot be changed in the migration transaction.

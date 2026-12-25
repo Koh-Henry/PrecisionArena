@@ -600,8 +600,10 @@ public class HandshakeTests
         Assert.Equal(HttpStatusCode.NotFound, (await http.GetAsync(new Uri("/ranked/v2", UriKind.Relative))).StatusCode);
     }
 
-    [Fact]
-    public async Task A_withdrawn_sign_in_closes_with_authFailed_and_aborts_the_round_as_steamInvalid()
+    [Theory]
+    [InlineData("AuthTicketCanceled")]
+    [InlineData("NoLicenseOrExpired")]
+    public async Task A_withdrawn_sign_in_closes_with_authFailed_and_aborts_the_round_as_steamInvalid(string reason)
     {
         await using var server = await TestServer.StartAsync();
         await using var client = await RawRankedClient.ConnectAsync(server.Port);
@@ -609,7 +611,7 @@ public class HandshakeTests
         await client.SendAsync(new StartRoundMessage());
         await client.ReceiveAsync<RoundStartingMessage>(Timeout);
 
-        server.Verifier.Withdraw(Player, "AuthTicketCanceled");
+        server.Verifier.Withdraw(Player, reason);
 
         var ended = await client.ReceiveAsync<RoundEndedMessage>(Timeout);
         Assert.Equal("steamInvalid", ended.AbortReason);

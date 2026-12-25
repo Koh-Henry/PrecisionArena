@@ -36,6 +36,52 @@ public sealed class RankedDatabaseTests : IDisposable
     }
 
     [Fact]
+    public void Existing_only_never_bootstraps()
+    {
+        string path = DatabasePath;
+        var database = new RankedDatabase(path);
+        Assert.Throws<FileNotFoundException>(database.InitializeExisting);
+        Assert.False(File.Exists(path));
+
+        File.WriteAllBytes(path, []);
+        Assert.Throws<InvalidDataException>(database.InitializeExisting);
+        Assert.Equal(0L, new FileInfo(path).Length);
+
+        using (var raw = OpenRaw())
+        {
+            Scalar(raw, "CREATE TABLE unrelated(value TEXT); PRAGMA user_version = 1");
+        }
+
+        byte[] before = File.ReadAllBytes(path);
+        Assert.Throws<InvalidDataException>(database.InitializeExisting);
+        Assert.Equal(before, File.ReadAllBytes(path));
+    }
+
+    [Fact]
+    public void Existing_only_reopens_an_empty_board_and_preserves_a_saved_best()
+    {
+        var database = new RankedDatabase(DatabasePath);
+        database.Initialize();
+        database.InitializeExisting();
+        var store = new RankedStore(database);
+        var round = RankedFileFixture.Read("completed_with_charges");
+        ulong player = round.Envelope.SteamId;
+        store.CheckIn(player, DateTimeOffset.UnixEpoch);
+        Assert.Equal(new SaveReceipt(true, 1), store.Save(round, DateTimeOffset.UnixEpoch));
+        using (var writer = database.Open(false))
+        {
+            Assert.Equal("delete", Scalar(writer, "PRAGMA journal_mode = DELETE"));
+        }
+
+        var reopened = new RankedDatabase(DatabasePath);
+        reopened.InitializeExisting();
+        using var reader = reopened.Open(true);
+        Assert.Equal("wal", Scalar(reader, "PRAGMA journal_mode"));
+        var board = new RankedStore(reopened).ReadBoard(player, null);
+        Assert.Equal(new BoardRow(1, player, 1100, 3, DateTimeOffset.UnixEpoch), board.YourEntry);
+    }
+
+    [Fact]
     public void Admin_and_startup_refuse_another_applications_database_even_with_matching_tables()
     {
         var database = new RankedDatabase(DatabasePath);

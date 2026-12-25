@@ -11,6 +11,9 @@ public sealed class RankedServerOptionsTests
     /// <summary>Every limit the spec names, as (name, value read from the options).</summary>
     private static (string Name, int Value)[] Limits(RankedServerOptions o) =>
     [
+        (nameof(o.MaxTcpConnections), o.MaxTcpConnections),
+        (nameof(o.MaxTcpConnectionsPerAddress), o.MaxTcpConnectionsPerAddress),
+        (nameof(o.TlsHandshakeTimeoutMs), o.TlsHandshakeTimeoutMs),
         (nameof(o.MaxConnections), o.MaxConnections),
         (nameof(o.MaxConnectionsPerAddress), o.MaxConnectionsPerAddress),
         (nameof(o.MaxRounds), o.MaxRounds),
@@ -26,6 +29,9 @@ public sealed class RankedServerOptionsTests
 
     private static readonly (string Name, int Value)[] Spec =
     [
+        ("MaxTcpConnections", 96),
+        ("MaxTcpConnectionsPerAddress", 8),
+        ("TlsHandshakeTimeoutMs", 10000),
         ("MaxConnections", 64),
         ("MaxConnectionsPerAddress", 4),
         ("MaxRounds", 32),

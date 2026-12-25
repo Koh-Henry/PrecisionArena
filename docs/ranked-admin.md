@@ -8,6 +8,8 @@ Set `Ranked:DatabasePath` or its environment override `Ranked__DatabasePath` to 
 
 Only normal server startup can initialize a database. It takes the exclusive maintenance lock before opening the file and holds it through shutdown. A missing setting, relative path, busy lock or failed initialization stops startup with exit code `1`. Check the path, permissions, running server and schema before retrying. The server never falls back to in-memory results. Admin commands refuse missing files and unknown schemas.
 
+For development and explicit first setup, the default `Ranked:RequireExistingDatabase=false` allows startup to initialize a missing or zero-byte file. Set `Ranked__RequireExistingDatabase=true` on every hosted service start, including after a reboot. A missing file, zero-byte file or unrecognized schema stops startup before the server loads its certificate, starts Steam or listens for connections. An initialized board with zero players can reopen. If startup fails, check the configured path and restore a verified backup if necessary. Keep the guard enabled during recovery.
+
 Restrict the database directory, backups and restore directories to the service account and trusted operators. On Linux the server creates owner-only files and tightens the permissions on a recognized database and its SQLite sidecars at startup. A verified backup is also owner-only. They contain Steam IDs, private decisions and replays with round keys. Use a single path for each database, including its adjacent lock and SQLite files. Avoid hard links. Keep credentials and personal details out of reasons. Shell history and process listings can capture arguments.
 
 This PowerShell example uses an existing database and runs from the publish directory.
@@ -34,7 +36,7 @@ The defaults under `Ranked` are `RoundStartBurst=10`, `RoundStartIntervalMs=3000
 
 ## Commands
 
-Append one command to `PrecisionArena.Server admin`. Use the exact case shown. A Steam ID is a positive decimal integer through `18446744073709551615` with no sign, spaces or leading zeros. A round ID is a nonnegative decimal integer through `9223372036854775807`. Quote a multiword reason or path as one argument. Reasons must contain 1–200 characters with no control characters. Invalidation reserves the prefix `--` for options.
+Before a hosted change follow the [restore suspension procedure](#protect-moderation-and-erasure-during-recovery). Append one command to `PrecisionArena.Server admin`. Use the exact case shown. A Steam ID is a positive decimal integer through `18446744073709551615` with no sign, spaces or leading zeros. A round ID is a nonnegative decimal integer through `9223372036854775807`. Quote a multiword reason or path as one argument. Reasons must contain 1–200 characters with no control characters. Invalidation reserves the prefix `--` for options.
 
 | Command | Effect |
 | --- | --- |
@@ -50,11 +52,24 @@ Append one command to `PrecisionArena.Server admin`. Use the exact case shown. A
 
 Exit code `0` means success. Code `2` means bad syntax and prints usage. Code `1` means an operational failure, missing target or failed verification. Check stderr before proceeding. A replay hash detects accidental changes. Anyone who can replace both the record and hash can also defeat that check.
 
+## Protect moderation and erasure during recovery
+
+For the hosted board, keep a **protected off-host restore list**. Each row contains only a snapshot filename and one status, `eligible`, `suspended` or `retired`. Use one operator at a time. Replace the file atomically, make each update durable and read it back before proceeding. Keep player IDs, reasons, counts and secrets out of the list. A new or unlisted copy has no restore permission. If the list is missing, stale, incomplete, duplicated or ambiguous, **no restore is allowed**.
+
+1. [Record service state and pause automatic starts](ranked-server-runbook.md#pause-for-moderation-or-erasure) before touching the list. Require **both** game and backup timer disabled at boot, timer stopped, backup service idle and transfers finished. A live game may continue during moderation. For erasure, preview, stop the game, confirm a clean drain and preview again.
+2. Before **block, unblock, invalidate, invalidate --undo or forget --confirm**, change every eligible row to `suspended`. Require zero eligible rows before issuing the command. Keep earlier retired rows retired. Never promote an older or in-flight copy after this step.
+3. Check the command outcome against the authoritative store. After interruption or reboot, keep the game offline and both units disabled. Repeat the pause checks with the original state record, re-read the list and check the actual decision. Require zero eligible rows before retrying any change. Recheck identity and preview counts before any repeated erasure. If the outcome cannot be established, stay offline. Never infer success from a lost acknowledgement.
+4. Manually take a **new** post-change snapshot with the timer still disabled. Complete the [off-host transfer and rehearsal](ranked-server-runbook.md#verify-an-off-host-copy). For erasure, run the `forget` preview on the isolated restore and require `Ranked command target not found.` before removing that copy. A local success, failed copy, interrupted transfer or failed verification leaves zero eligible rows. Keep earlier copies suspended or retired. On failure investigate, confirm the current decision and retry with a fresh snapshot. If the host fails mid-change, stay offline until a safe copy can be established.
+5. Retire all earlier entries permanently. For a confirmed erasure, remove all pre-erasure copies on and off the host, including intermediate files, isolated restores, quarantined stores and retained storage versions. Resolve any failed removals before making recovery available. This may reduce the retained history below 14. Mark only the freshly verified ID eligible and read the list back.
+6. Only after the checks above pass, [restore the recorded service state](ranked-server-runbook.md#resume-after-moderation-or-erasure).
+
+Keep host logs restricted under their separate retention policy. Erasure deletes the player and associated records from the selected database. An older snapshot can reverse that deletion or a moderation decision even if its SQLite integrity and replay checks pass.
+
 ## Erase a player
 
 Preview the counts, then stop the server and let all saves drain. Preview again and check the ID and counts before using the exact trailing `--confirm`. Erasure shares an exclusive maintenance lock with server startup. Leave the `.lock` file in place even after shutdown. A subsequent sign-in starts fresh and unblocked.
 
-Erasure affects the selected database. Manage host logs and prior backups under their own retention policies. Restoring an older backup can bring back erased data and older moderation decisions. Reapply required erasures and changes before resuming service.
+For a hosted erasure, start with the [restore suspension procedure](#protect-moderation-and-erasure-during-recovery) before draining. Leave the game stopped and both units disabled at boot through erasure, cleanup and recovery checks.
 
 ## Back up and rehearse a restore
 
@@ -64,4 +79,4 @@ Erasure affects the selected database. Manage host logs and prior backups under 
 4. Copy only the verified backup file into a separate, empty, restricted directory. Never copy just the live server's main file while WAL writes are possible. Never combine the restored file with existing `-wal`, `-shm` or `-journal` files.
 5. In a separate shell, point `Ranked__DatabasePath` at the absolute path of the isolated copy. Run `admin verify all` and require zero failures. Run `admin stats` and compare all counts with the backup. Close that shell after the rehearsal.
 
-For actual recovery, stop the server first. Retain the old database and its sidecars together for rollback. Switch the service configuration to a verified restore in its own directory before restarting.
+For actual recovery, stop the server first and retain the old database and its sidecars together. On the hosted board select only an explicitly eligible snapshot and follow the [hosted recovery procedure](ranked-server-runbook.md#recover-the-hosted-board). Recovery can lose every score committed after that snapshot.

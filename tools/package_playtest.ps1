@@ -3,6 +3,7 @@ param(
     # Package an existing preserved release build (artifacts/baselines/<BuildId>). Omit to export a fresh one from the current commit.
     [string]$BuildId,
     [switch]$Ranked,
+    [switch]$Hosted,
     [string]$ServerHost,
     [int]$ServerPort,
     [string]$ServerPin,
@@ -12,6 +13,7 @@ param(
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 $templates = Join-Path $PSScriptRoot 'playtest'
+. (Join-Path $templates 'RankedEndpoint.ps1')
 
 # Deepest path a tester gets after Explorer's "Extract All" into Downloads, assuming a 20-character Windows user name.
 # Windows' usual limit is 260; staying at or under 220 leaves room for longer user names and OneDrive folders.
@@ -46,6 +48,7 @@ function Write-WindowsText([string]$source, [string]$destination, [hashtable]$to
     [IO.File]::WriteAllText($destination, ($text -replace "`r?`n", "`r`n"), [Text.UTF8Encoding]::new($false))
 }
 
+if ($Hosted -and -not $Ranked) { Fail '-Hosted requires -Ranked' 2 }
 $artifacts = Get-PlaytestDirectory $root 'artifacts'
 $logs = Get-PlaytestDirectory $artifacts 'logs'
 New-Item -ItemType Directory -Force -Path $logs | Out-Null
@@ -87,8 +90,19 @@ if ((Get-FileHash -LiteralPath $exportZip -Algorithm SHA256).Hash.ToLowerInvaria
 # 2. Stage the package. The game files go at the zip's root: "Extract All" already creates a folder named after the zip,
 #    and an extra folder inside it pushed a tester's paths past Windows' limit ("Windows cannot access the specified device, path, or file").
 $short = $info.commit.Substring(0, 7)
-$name = $Ranked ? "PrecisionArena-Ranked-Playtest-$short" : "PrecisionArena-Playtest-$short"
-$modeRoot = Get-PlaytestDirectory $artifacts ($Ranked ? 'ranked-playtest' : 'playtest')
+if ($Hosted) {
+    $mode = 'hosted-playtest'
+    $name = "PrecisionArena-Hosted-$short"
+}
+elseif ($Ranked) {
+    $mode = 'ranked-playtest'
+    $name = "PrecisionArena-Ranked-Playtest-$short"
+}
+else {
+    $mode = 'playtest'
+    $name = "PrecisionArena-Playtest-$short"
+}
+$modeRoot = Get-PlaytestDirectory $artifacts $mode
 $outDir = Get-PlaytestDirectory $modeRoot $BuildId
 if ((Test-Path -LiteralPath $outDir) -and -not $Force) {
     Fail "a package for $BuildId already exists in $outDir; pass -Force to replace it" 2
@@ -113,7 +127,25 @@ try {
         [IO.File]::WriteAllText((Join-Path $stage 'steam_appid.txt'), '480')
         $config = [ordered]@{ host = $ServerHost; port = $ServerPort; pin = $ServerPin; buildId = $BuildId }
         [IO.File]::WriteAllText((Join-Path $stage 'ranked_server.json'), ($config | ConvertTo-Json))
-        $guide = @'
+        if ($Hosted) {
+            $guide = @"
+HOSTED RANKED PLAYTEST
+Keep this build private. Other players can see your standings. The host
+retains Steam IDs, results and replays. Practice scores stay on your PC.
+
+1. In PowerShell, open the folder containing the zip and run
+   Get-FileHash .\$name.zip -Algorithm SHA256
+   Check the hash against the organizer's SHA-256. Stop if they differ.
+2. Use Extract All and keep the files together. Sign in to Steam, then
+   launch PrecisionArena.exe from the extracted folder.
+3. Choose Ranked, then Play Ranked Chaos. You can play at any time.
+   Wait for the official result and return to the lobby.
+4. Select Refresh to see your best and global rank. Compare the Top 100
+   with Friends, which shows your Steam friends at their global ranks.
+"@
+        }
+        else {
+            $guide = @'
 LOCAL RANKED PLAYTEST
 Sign in to Steam and start the matching server. Choose Ranked, then play
 Chaos. Ranked uses fixed rules. Wait for the official result and check your
@@ -121,6 +153,7 @@ best on the board. Practice still works offline and keeps separate scores.
 Keep this build private. Leave the three files for Steam and the server
 beside PrecisionArena.exe.
 '@
+        }
     }
     Write-WindowsText (Join-Path $templates 'HOW-TO-PLAYTEST.txt') (Join-Path $stage 'HOW-TO-PLAYTEST.txt') @{
         '{{BUILD_ID}}' = $BuildId
@@ -140,9 +173,8 @@ beside PrecisionArena.exe.
         if ($Ranked) {
             $reader = [IO.StreamReader]::new($archive.GetEntry('ranked_server.json').Open())
             try { $endpoint = $reader.ReadToEnd() | ConvertFrom-Json } finally { $reader.Dispose() }
-            if ($endpoint.host -cne $ServerHost -or $endpoint.port -ne $ServerPort -or $endpoint.pin -cne $ServerPin) {
-                Fail 'packaged ranked endpoint differs from the request'
-            }
+            try { Assert-RankedEndpoint $endpoint $ServerHost $ServerPort $ServerPin $BuildId -Hosted:$Hosted }
+            catch { Fail $_.Exception.Message }
         }
     }
     finally { $archive.Dispose() }
@@ -154,7 +186,7 @@ beside PrecisionArena.exe.
     $extracted = "C:\Users\$('x' * 20)\Downloads\$name\$deepest"
     if ($extracted.Length -gt $maxExtractedPath) { Fail "after Extract All the deepest path is $($extracted.Length) characters (limit $maxExtractedPath): $deepest" }
 
-    $launchLog = Join-Path $logs ($Ranked ? 'ranked-playtest-launch.log' : 'playtest-launch.log')
+    $launchLog = Join-Path $logs "$mode-launch.log"
     if (Test-Path -LiteralPath $launchLog) { Remove-Item -LiteralPath $launchLog }
     & (Join-Path $stage 'PrecisionArena.exe') --headless --quit-after 120 --log-file $launchLog | Out-Null
     $launchExit = $LASTEXITCODE

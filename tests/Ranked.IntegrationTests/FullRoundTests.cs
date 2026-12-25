@@ -33,28 +33,11 @@ public class FullRoundTests
             using var lease = reopened.AcquireMaintenance();
             reopened.Initialize();
             await using var server = await TestServer.StartAsync(roundStore: new RankedStore(reopened));
-            var clock = new StopwatchClock();
-            using var connection = new RankedConnection(new WebSocketRankedTransport(clock), clock);
-            var welcome = await connection.SignInAsync(server.Endpoint, new FakeSteamIdentity(Player), "restart", "none", default);
-            Assert.Equal(savedRank, welcome.Best!.Rank);
-            Assert.Equal(savedScore, welcome.Best.Score);
-
-            var board = new LeaderboardClient(connection);
-            board.Begin(friends: null);
-            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
-            BoardReply? reply;
-            while ((reply = board.Pump()) is null)
-            {
-                await Task.Delay(10, timeout.Token);
-            }
-
-            Assert.False(reply.Busy);
-            Assert.Equal(2, reply.Entries.Length);
-            var own = Assert.Single(reply.Entries, entry => entry.SteamId == Player);
-            Assert.Equal(own, reply.YourEntry);
+            var (own, other) = await CheckStandingsAsync(server, Player, OtherPlayer);
             Assert.Equal(savedRank, own.Rank);
             Assert.Equal(savedScore, own.Score);
-            Assert.Equal(otherScore, Assert.Single(reply.Entries, entry => entry.SteamId == OtherPlayer).Score);
+            Assert.Equal(otherScore, other.Score);
+            Assert.Equal((other, own), await CheckStandingsAsync(server, OtherPlayer, Player));
 
             using var output = new StringWriter();
             using var error = new StringWriter();
@@ -70,6 +53,41 @@ public class FullRoundTests
         {
             directory.Delete(recursive: true);
         }
+    }
+
+    private static async Task<(LeaderboardEntryDto Own, LeaderboardEntryDto Other)> CheckStandingsAsync(
+        TestServer server, ulong caller, ulong friend)
+    {
+        var clock = new StopwatchClock();
+        using var connection = new RankedConnection(new WebSocketRankedTransport(clock), clock);
+        var welcome = await connection.SignInAsync(server.Endpoint, new FakeSteamIdentity(caller), "restart", "none", default);
+        var board = new LeaderboardClient(connection);
+        var top = await ReadAsync(board, friends: null);
+        var friends = await ReadAsync(board, [friend]);
+
+        Assert.Equal(2, top.Entries.Length);
+        var own = Assert.Single(top.Entries, entry => entry.SteamId == caller);
+        var other = Assert.Single(top.Entries, entry => entry.SteamId == friend);
+        Assert.Equal(own, top.YourEntry);
+        Assert.Equal(own, friends.YourEntry);
+        Assert.Equal(other, Assert.Single(friends.Entries));
+        Assert.Equal(own.Rank, welcome.Best!.Rank);
+        Assert.Equal(own.Score, welcome.Best.Score);
+        return (own, other);
+    }
+
+    private static async Task<BoardReply> ReadAsync(LeaderboardClient board, ulong[]? friends)
+    {
+        board.Begin(friends);
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        BoardReply? reply;
+        while ((reply = board.Pump()) is null)
+        {
+            await Task.Delay(10, timeout.Token);
+        }
+
+        Assert.False(reply.Busy);
+        return reply;
     }
 
     private static async Task<(int Rank, int Score, int OtherScore)> PlayAndStopAsync(string path)
@@ -97,6 +115,49 @@ public class FullRoundTests
         Assert.False(abort.NewBest);
         Assert.Null(abort.Rank);
         return (saved.Rank, saved.Score, reports[1].Result.Score);
+    }
+
+    [Fact(Timeout = 150_000)]
+    public async Task Withdrawal_leaves_the_other_round_playable()
+    {
+        await using var server = await TestServer.StartAsync();
+        await using var client = await RawRankedClient.ConnectAsync(server.Port);
+        await client.SignInAsync(Player);
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(125));
+        var bot = new RankedBot(server.Endpoint, new FakeSteamIdentity(OtherPlayer), new BotOptions(Seed: 2));
+        var playing = bot.PlayRoundAsync(timeout.Token);
+
+        var deadline = TimeSpan.FromSeconds(5);
+        await client.SendAsync(new StartRoundMessage());
+        var start = await client.ReceiveAsync<RoundStartingMessage>(deadline);
+        await client.ReceiveAsync<TargetSpawnedMessage>(deadline);
+        using var overlap = new CancellationTokenSource(deadline);
+        while (server.RunningRounds != 2)
+        {
+            await Task.Delay(10, overlap.Token);
+        }
+
+        server.Verifier.Withdraw(Player, "NoLicenseOrExpired");
+        RankedServerMessage message;
+        do
+        {
+            message = await client.ReceiveAsync<RankedServerMessage>(deadline);
+        } while (message is TargetSpawnedMessage or TargetChangedMessage);
+
+        var ended = Assert.IsType<RoundEndedMessage>(message);
+        var survivor = await playing;
+        Assert.Equal((start.RoundId, "aborted", "steamInvalid"), (ended.RoundId, ended.Terminal, ended.AbortReason));
+        Assert.Null(ended.Rank);
+        Assert.False(ended.NewBest);
+        Assert.Equal(RankedTransports.Channel, survivor.Transport);
+        Assert.Equal("completed", survivor.Result.Terminal);
+        Assert.NotEqual(ended.RoundId, survivor.Result.RoundId);
+
+        var records = server.Store.Snapshot();
+        Assert.Equal(2, records.Count);
+        Assert.Equal(Player, Assert.Single(records, r => r.Envelope.RoundId == ended.RoundId).Envelope.SteamId);
+        Assert.Equal(OtherPlayer, Assert.Single(records, r => r.Envelope.RoundId == survivor.Result.RoundId).Envelope.SteamId);
+        Assert.Empty(StoredRounds.AuditFailures(server.Store));
     }
 
     [Fact(Timeout = 150_000)]

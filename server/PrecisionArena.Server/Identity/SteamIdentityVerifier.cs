@@ -18,7 +18,6 @@ public sealed class SteamIdentityVerifier : IIdentityVerifier, IDisposable
     public const int PumpIntervalMs = 10;
 
     private readonly ISteamGameServerApi _api;
-    private readonly uint _appId;
     private readonly ILogger<SteamIdentityVerifier> _logger;
     private readonly ConcurrentQueue<Action> _work = new();
     private readonly Dictionary<ulong, Entry> _entries = new();
@@ -26,10 +25,9 @@ public sealed class SteamIdentityVerifier : IIdentityVerifier, IDisposable
     private Thread? _thread;
     private volatile bool _disposed;
 
-    public SteamIdentityVerifier(ISteamGameServerApi api, uint appId, ILogger<SteamIdentityVerifier> logger)
+    public SteamIdentityVerifier(ISteamGameServerApi api, ILogger<SteamIdentityVerifier> logger)
     {
         _api = api;
-        _appId = appId;
         _logger = logger;
         _api.AuthResponse += OnAuthResponse;
         _api.LogOnChanged += OnLogOnChanged;
@@ -198,7 +196,7 @@ public sealed class SteamIdentityVerifier : IIdentityVerifier, IDisposable
             return;
         }
 
-        bool ok = response == SteamAuthResponse.Ok || (response == SteamAuthResponse.NoLicenseOrExpired && _appId == SpacewarAppId);
+        bool ok = response == SteamAuthResponse.Ok;
         if (entry.Pending is { } pending)
         {
             if (ok)

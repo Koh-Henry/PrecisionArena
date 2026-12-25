@@ -9,15 +9,26 @@ public sealed class RankedServerOptions
     public string? CertificatePassword { get; set; }
     /// <summary>Absolute path to the ranked SQLite file shared by the server and local admin commands.</summary>
     public string DatabasePath { get; set; } = "";
+    /// <summary>Refuse startup if the ranked database is missing or uninitialized.</summary>
+    public bool RequireExistingDatabase { get; set; }
     public int HelloTimeoutMs { get; set; } = 5000;
     public int VerifyTimeoutMs { get; set; } = 10000;
     public int PongTimeoutMs { get; set; } = 3000;
     public int OutboxCapacity { get; set; } = 256;
 
-    /// <summary>The most connections open at once, counting those still signing in; one more is refused with busy.</summary>
+    /// <summary>The most TCP connections from accept through TLS and any WebSocket upgrade.</summary>
+    public int MaxTcpConnections { get; set; } = 96;
+
+    /// <summary>The most TCP connections open at once from one IP address.</summary>
+    public int MaxTcpConnectionsPerAddress { get; set; } = 8;
+
+    /// <summary>How long an admitted TCP connection may take to finish TLS.</summary>
+    public int TlsHandshakeTimeoutMs { get; set; } = 10000;
+
+    /// <summary>Open WebSockets count even while signing in. Excess clients receive busy.</summary>
     public int MaxConnections { get; set; } = 64;
 
-    /// <summary>The most connections open at once from one IP address, counting those still signing in.</summary>
+    /// <summary>The most WebSockets open at once from one IP address, counting those still signing in.</summary>
     public int MaxConnectionsPerAddress { get; set; } = 4;
 
     /// <summary>When false there's no UDP round channel and no <c>channelOffer</c>: everything uses WSS.</summary>
