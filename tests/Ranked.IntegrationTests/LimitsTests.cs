@@ -1,10 +1,19 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.IO;
 using System.Linq;
 using System.Net;
+using System.Net.Http;
+using System.Net.Security;
+using System.Net.Sockets;
 using System.Net.WebSockets;
+using System.Security.Authentication;
+using System.Threading;
 using System.Threading.Tasks;
+using Microsoft.AspNetCore.Server.Kestrel.Core;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
 using PrecisionArena.Protocol;
 using PrecisionArena.Ranked.TestSupport;
 using PrecisionArena.Server;
@@ -17,6 +26,116 @@ public class LimitsTests
     private const ulong Player = 76561198000000001;
     private const ulong OtherPlayer = 76561198000000002;
     private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(5);
+
+    [Theory]
+    [InlineData(0, 8, 10000)]
+    [InlineData(96, -1, 10000)]
+    [InlineData(96, 8, 0)]
+    public void Invalid_TCP_limits_fail_at_host_construction(int total, int perAddress, int timeoutMs)
+    {
+        using var certificate = TestCertificates.CreateServer();
+        var options = new RankedServerOptions
+        {
+            ListenAddress = "127.0.0.1",
+            Port = 0,
+            ChannelEnabled = false,
+            MaxTcpConnections = total,
+            MaxTcpConnectionsPerAddress = perAddress,
+            TlsHandshakeTimeoutMs = timeoutMs,
+        };
+        Assert.Throws<ArgumentOutOfRangeException>(() =>
+            RankedServerHost.Build(options, certificate, new FakeIdentityVerifier(), new InMemoryRoundStore()));
+    }
+
+    [Fact]
+    public async Task Idle_HTTP_and_request_headers_are_bounded()
+    {
+        using var certificate = TestCertificates.CreateServer();
+        var options = new RankedServerOptions { ListenAddress = "127.0.0.1", Port = 0, ChannelEnabled = false };
+        await using var app = RankedServerHost.Build(options, certificate, new FakeIdentityVerifier(), new InMemoryRoundStore());
+
+        var limits = app.Services.GetRequiredService<IOptions<KestrelServerOptions>>().Value.Limits;
+        Assert.Equal(TimeSpan.FromSeconds(15), limits.RequestHeadersTimeout);
+        Assert.Equal(TimeSpan.FromSeconds(15), limits.KeepAliveTimeout);
+    }
+
+    [Fact]
+    public async Task Tcp_cap_precedes_TLS_and_recovers()
+    {
+        await using var server = await TestServer.StartAsync(configure: o =>
+        {
+            o.MaxTcpConnections = 1;
+            o.TlsHandshakeTimeoutMs = 1500;
+        });
+
+        await using (var first = await RawRankedClient.ConnectAsync(server.Port))
+        {
+            Assert.Equal(Player, (await first.SignInAsync(Player)).SteamId);
+            await AssertRefusedBeforeCertificateAsync(server.Port);
+            Assert.Equal(1, server.Verifier.Calls);
+        }
+
+        // A new socket can race the first one's cleanup. Retry an immediate refusal
+        // until a silent connection occupies the slot, then wait for the TLS deadline.
+        using var deadline = new CancellationTokenSource(Timeout);
+        while (true)
+        {
+            using var pending = new TcpClient();
+            await pending.ConnectAsync(IPAddress.Loopback, server.Port, deadline.Token);
+            Task closed = WaitForTcpCloseAsync(pending, deadline.Token);
+            await Task.Delay(50, deadline.Token);
+            if (closed.IsCompleted)
+            {
+                await closed;
+                continue;
+            }
+
+            await AssertRefusedBeforeCertificateAsync(server.Port);
+            Assert.False(closed.IsCompleted);
+            await closed;
+            break;
+        }
+
+        await using var next = await ConnectAfterReleaseAsync(server.Port);
+        Assert.Equal(OtherPlayer, (await next.SignInAsync(OtherPlayer)).SteamId);
+        Assert.Equal(2, server.Verifier.Calls);
+    }
+
+    [Fact]
+    public async Task Cancelling_a_handshake_frees_its_address_before_timeout()
+    {
+        await using var server = await TestServer.StartAsync(configure: o => o.MaxTcpConnectionsPerAddress = 1);
+        using (var pending = new TcpClient())
+        {
+            await pending.ConnectAsync(IPAddress.Loopback, server.Port).WaitAsync(Timeout);
+            await using var other = await RawRankedClient.ConnectAsync(server.Port, IPAddress.Parse("127.0.0.2"));
+            Assert.Equal(OtherPlayer, (await other.SignInAsync(OtherPlayer)).SteamId);
+            await AssertRefusedBeforeCertificateAsync(server.Port);
+        }
+
+        // The default 10 s handshake deadline exceeds the 5 s recovery budget.
+        await using var next = await ConnectAfterReleaseAsync(server.Port);
+        Assert.Equal(Player, (await next.SignInAsync(Player)).SteamId);
+    }
+
+    [Fact]
+    public async Task A_failed_upgrade_frees_its_TCP_slot_on_close()
+    {
+        await using var server = await TestServer.StartAsync(configure: o => o.MaxTcpConnections = 1);
+        using (var handler = new HttpClientHandler { ServerCertificateCustomValidationCallback = (_, _, _, _) => true })
+        using (var http = new HttpClient(handler) { Timeout = Timeout })
+        {
+            // The upgrade is missing the WebSocket key. The HTTP connection remains open after the 400.
+            http.DefaultRequestHeaders.Connection.Add("Upgrade");
+            http.DefaultRequestHeaders.Upgrade.ParseAdd("websocket");
+            using var response = await http.GetAsync(new Uri($"https://127.0.0.1:{server.Port}{RankedProtocol.Path}"));
+            Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+            await AssertRefusedBeforeCertificateAsync(server.Port);
+        }
+
+        await using var next = await ConnectAfterReleaseAsync(server.Port);
+        Assert.Equal(Player, (await next.SignInAsync(Player)).SteamId);
+    }
 
     [Fact]
     public async Task A_fifth_connection_from_one_address_is_refused_with_busy()
@@ -297,6 +416,53 @@ public class LimitsTests
         Assert.Equal(WebSocketCloseStatus.PolicyViolation, await client.WaitForCloseAsync(Timeout));
         await WaitForStoredRoundAsync(server);
         Assert.Equal("protocolViolation", server.Store.Snapshot().Single().Envelope.End.AbortReason);
+    }
+
+    private static async Task AssertRefusedBeforeCertificateAsync(int port)
+    {
+        using var deadline = new CancellationTokenSource(Timeout);
+        using var tcp = new TcpClient();
+        await tcp.ConnectAsync(IPAddress.Loopback, port, deadline.Token);
+        bool certificateSeen = false;
+        using var tls = new SslStream(tcp.GetStream(), false, (_, certificate, _, _) =>
+        {
+            certificateSeen = certificate is not null;
+            return true;
+        });
+        var options = new SslClientAuthenticationOptions { TargetHost = "localhost", AllowTlsResume = false };
+        var failure = await Record.ExceptionAsync(() => tls.AuthenticateAsClientAsync(options, deadline.Token));
+
+        Assert.False(certificateSeen);
+        Assert.True(failure is IOException or SocketException or AuthenticationException, $"Expected TLS refusal, got {failure}");
+    }
+
+    private static async Task WaitForTcpCloseAsync(TcpClient tcp, CancellationToken cancellationToken)
+    {
+        try
+        {
+            Assert.Equal(0, await tcp.GetStream().ReadAsync(new byte[1], cancellationToken));
+        }
+        catch (IOException e) when (e.InnerException is SocketException { SocketErrorCode: SocketError.ConnectionReset })
+        {
+            // An aborted handshake can end with a reset instead of EOF.
+        }
+    }
+
+    private static async Task<RawRankedClient> ConnectAfterReleaseAsync(int port)
+    {
+        var watch = Stopwatch.StartNew();
+        while (true)
+        {
+            try
+            {
+                return await RawRankedClient.ConnectAsync(port);
+            }
+            catch (WebSocketException) when (watch.Elapsed < Timeout)
+            {
+                // A peer can observe the close just before the server unwinds its connection pipeline.
+                await Task.Delay(20);
+            }
+        }
     }
 
     private static ShotMessage Shot(long roundId, int sequence) =>

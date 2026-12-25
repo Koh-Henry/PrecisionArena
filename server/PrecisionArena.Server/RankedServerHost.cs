@@ -77,19 +77,45 @@ public static class RankedServerHost
             throw new ArgumentOutOfRangeException(nameof(options), options.ChannelMaxUnverifiedPerAddressPerSecond, "Ranked:ChannelMaxUnverifiedPerAddressPerSecond must be at least 1.");
         }
 
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(options.MaxTcpConnections);
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(options.MaxTcpConnectionsPerAddress);
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(options.TlsHandshakeTimeoutMs);
         ArgumentOutOfRangeException.ThrowIfNegative(options.MinFreeDiskMb);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(options.StoreWatchIntervalMs);
         var startLimiter = new RoundStartLimiter(options.RoundStartBurst, options.RoundStartIntervalMs);
 
         // Built now, so a cap below one fails the build rather than the first connection.
         var registry = new ConnectionRegistry<PlayerConnection>(maxConnections: options.MaxConnections, maxConnectionsPerAddress: options.MaxConnectionsPerAddress, maxRounds: options.MaxRounds);
+        var tcp = new TcpAdmission(options.MaxTcpConnections, options.MaxTcpConnectionsPerAddress);
         var address = IPAddress.Parse(options.ListenAddress);
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions { ContentRootPath = AppContext.BaseDirectory });
-        builder.WebHost.ConfigureKestrel(kestrel => kestrel.Listen(address, options.Port, listen =>
+        builder.WebHost.ConfigureKestrel(kestrel =>
         {
-            listen.Protocols = HttpProtocols.Http1;
-            listen.UseHttps(certificate, https => https.SslProtocols = SslProtocols.Tls12 | SslProtocols.Tls13);
-        }));
+            kestrel.Limits.RequestHeadersTimeout = TimeSpan.FromSeconds(15);
+            kestrel.Limits.KeepAliveTimeout = TimeSpan.FromSeconds(15);
+            kestrel.Listen(address, options.Port, listen =>
+            {
+                listen.Protocols = HttpProtocols.Http1;
+
+                // Count the socket before TLS and keep its place through any WebSocket upgrade.
+                listen.Use(next => async connection =>
+                {
+                    using var lease = tcp.TryAcquire((connection.RemoteEndPoint as IPEndPoint)?.Address);
+                    if (lease is null)
+                    {
+                        connection.Abort();
+                        return;
+                    }
+
+                    await next(connection);
+                });
+                listen.UseHttps(certificate, https =>
+                {
+                    https.SslProtocols = SslProtocols.Tls12 | SslProtocols.Tls13;
+                    https.HandshakeTimeout = TimeSpan.FromMilliseconds(options.TlsHandshakeTimeoutMs);
+                });
+            });
+        });
         builder.Services.AddSingleton(options);
         builder.Services.AddSingleton(verifier);
         builder.Services.AddSingleton(store);
