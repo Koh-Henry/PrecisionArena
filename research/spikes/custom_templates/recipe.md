@@ -52,7 +52,9 @@ The script copies `bin/godot.windows.template_*.x86_64.mono.exe` to `artifacts/s
    - `custom_template/debug` and `custom_template/release` set to the built templates
    - `encrypt_directory` set to `false`, then `true`
 3. Export each setting twice with the pinned editor: once with the template's key, once with the wrong key.
-4. Run each export as `PrecisionArena.exe --headless -- --m0-smoke` and look for `M2 OK`.
+   A third export with `encrypt_directory=true` and `dotnet/embed_build_outputs=true` puts the .NET files inside the encrypted pack. Godot unpacks them at launch into `%LOCALAPPDATA%`, which the script points inside the run folder.
+4. Run each export as `PrecisionArena.exe --headless -- --m0-smoke` and look for `M2 OK`. With a wrong key, Godot opens a message box and waits, so the script closes it after 20 seconds.
+   For the embedded export, add one byte to the unpacked `PrecisionArena.Simulation.dll` and run it again.
 5. Inventory each export with `DevTools inventory`.
 
 Godot 4.7.2 exits 0 even when the export's `dotnet publish` fails, so the script also counts `ERROR:` lines in each `export.log`.

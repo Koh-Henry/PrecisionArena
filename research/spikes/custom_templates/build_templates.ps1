@@ -44,6 +44,25 @@ function Invoke-Vc([string]$command, [string]$key) {
     Write-Output "took $([int]$timer.Elapsed.TotalMinutes) min: $command"
 }
 
+# Runs an export's smoke check and returns its exit code, first error line and whether it printed "M2 OK".
+# A game that can't read its pack opens a message box and waits, even headless, so it is closed after 20 s.
+function Invoke-Smoke([string]$exe, [string]$log, [string]$cache) {
+    $psi = [Diagnostics.ProcessStartInfo]::new($exe)
+    foreach ($a in '--headless', '--log-file', $log, '--', '--m0-smoke') { $psi.ArgumentList.Add($a) }
+    $psi.UseShellExecute = $false
+    $psi.RedirectStandardError = $true
+    $psi.Environment['LOCALAPPDATA'] = $cache
+    $p = [Diagnostics.Process]::Start($psi)
+    $stderr = $p.StandardError.ReadToEndAsync()
+    $hung = -not $p.WaitForExit(20000)
+    if ($hung) { $p.Kill($true); $null = $p.WaitForExit(5000) }
+    return [pscustomobject]@{
+        Exit  = $hung ? 'closed after 20 s' : $p.ExitCode
+        M2Ok  = (Test-Path $log) -and ((Get-Content $log -Raw) -match 'M2 OK')
+        Error = $stderr.Result -split "`r?`n" | Where-Object { $_ -match '^(USER )?ERROR:' } | Select-Object -First 1
+    }
+}
+
 # 1. Engine source at the pinned tag.
 if (-not (Test-Path -LiteralPath $src)) { git clone --depth 1 --branch 4.7.2-stable https://github.com/godotengine/godot.git $src }
 # E: records no file ownership, so git calls this checkout "dubious"; trust it for this one command only.
@@ -75,7 +94,8 @@ else {
     if (-not $key) { throw "no key in $spikes/keys matches the saved templates" }
 }
 
-# 4. Export matrix on a copy of the client: encrypt_directory off/on, each exported with the template's key and with a wrong key.
+# 4. Export matrix on a copy of the client: encrypt_directory off/on, each exported with the template's key and with a wrong key,
+# then the .NET files embedded in the encrypted pack. Godot unpacks those at launch, into a cache folder kept inside the run.
 # The client references ../shared/*, so the copy mirrors client/, shared/ and the root build files side by side.
 $mirror = Join-Path $run 'src'
 New-Item -ItemType Directory -Force -Path $mirror | Out-Null
@@ -89,11 +109,13 @@ $release = (Join-Path $templates 'godot.windows.template_release.x86_64.mono.exe
 $debug = (Join-Path $templates 'godot.windows.template_debug.x86_64.mono.exe').Replace('\', '/')
 $results = @()
 foreach ($dir in 'false', 'true') {
-    foreach ($case in @(@{ Name = 'right'; Key = $key }, @{ Name = 'wrong'; Key = $wrong })) {
+    foreach ($case in @(@{ Name = 'right'; Key = $key }, @{ Name = 'wrong'; Key = $wrong }, @{ Name = 'right-embedded'; Key = $key; Embed = $true })) {
+        if ($case.Embed -and $dir -eq 'false') { continue }
         $preset = (Get-Content (Join-Path $root 'client/export_presets.cfg') -Raw) `
             -replace 'encrypt_pck=false', 'encrypt_pck=true' `
             -replace 'encrypt_directory=false', "encrypt_directory=$dir" `
             -replace 'encryption_include_filters=""', 'encryption_include_filters="*"' `
+            -replace 'dotnet/embed_build_outputs=false', "dotnet/embed_build_outputs=$($case.Embed ? 'true' : 'false')" `
             -replace 'custom_template/debug=""', "custom_template/debug=`"$debug`"" `
             -replace 'custom_template/release=""', "custom_template/release=`"$release`""
         Set-Content -LiteralPath (Join-Path $client 'export_presets.cfg') -Value $preset -NoNewline
@@ -101,32 +123,51 @@ foreach ($dir in 'false', 'true') {
         New-Item -ItemType Directory -Force -Path $out | Out-Null
         $env:GODOT_SCRIPT_ENCRYPTION_KEY = $case.Key.Hex
         & $godot --headless --path $client --import 2>&1 | Out-Null
-        & $godot --headless --path $client --export-release 'Windows Desktop' (Join-Path $out 'PrecisionArena.exe') --log-file (Join-Path $out 'export.log') 2>&1 | Out-Null
+        & $godot --headless --path $client --export-release 'Windows Desktop' (Join-Path $out 'PrecisionArena.exe') --log-file "$out.export.log" 2>&1 | Out-Null
         Remove-Item Env:GODOT_SCRIPT_ENCRYPTION_KEY
         # Godot exits 0 even when its dotnet publish fails, so the export log's ERROR lines are counted too.
-        $exportErrors = @(Select-String -LiteralPath (Join-Path $out 'export.log') -Pattern '^ERROR:').Count
-        $smoke = Join-Path $out 'smoke.log'
-        $p = Start-Process -FilePath (Join-Path $out 'PrecisionArena.exe') -ArgumentList '--headless', '--log-file', "`"$smoke`"", '--', '--m0-smoke' -PassThru
-        $null = $p.Handle
-        if (-not $p.WaitForExit(60000)) { $p.Kill($true); $null = $p.WaitForExit(5000) }
+        $exportErrors = @(Select-String -LiteralPath "$out.export.log" -Pattern '^ERROR:').Count
+        # Logs and the unpacked files stay beside the export folder, so the inventory counts only what was exported.
+        $cache = "$out-cache"
+        New-Item -ItemType Directory -Force -Path $cache | Out-Null
+        $exe = Join-Path $out 'PrecisionArena.exe'
+        $smoke = Invoke-Smoke $exe "$out.smoke.log" $cache
+        $unpacked = @(Get-ChildItem -LiteralPath $cache -Recurse -File -Filter 'PrecisionArena*.dll')
+        $changedDllRan = $null
+        if ($case.Embed) {
+            # Add one byte to the end of an unpacked DLL: does the next launch notice, or replace the file?
+            $dll = ($unpacked | Where-Object Name -eq 'PrecisionArena.Simulation.dll').FullName
+            [IO.File]::AppendAllText($dll, 'x')
+            $changed = (Get-FileHash -LiteralPath $dll).Hash
+            $again = Invoke-Smoke $exe "$out.changed.smoke.log" $cache
+            $changedDllRan = $again.M2Ok -and (Get-FileHash -LiteralPath $dll).Hash -eq $changed
+        }
         dotnet run --project (Join-Path $root 'tools/DevTools') -c Release -- inventory $out --config release --build-id "templates-$runId" --out "$out.inventory.json" | Out-Null
         $inventory = Get-Content "$out.inventory.json" -Raw | ConvertFrom-Json
         $results += [pscustomobject]@{
             EncryptDirectory = $dir
             Key              = $case.Name
             ExportErrors     = $exportErrors
-            SmokeExit        = $p.ExitCode
-            M2Ok             = (Test-Path $smoke) -and ((Get-Content $smoke -Raw) -match 'M2 OK')
+            SmokeExit        = $smoke.Exit
+            M2Ok             = $smoke.M2Ok
+            SmokeError       = $smoke.Error
             PckEntries       = $inventory.pck.entryCount
             EncryptedEntries = @($inventory.pck.entries | Where-Object encrypted).Count
             PckError         = $inventory.pckError
             OutsidePck       = $inventory.fileCount - 1
+            UnpackedDlls     = $unpacked.Count
+            ChangedDllRan    = $changedDllRan
         }
     }
 }
 
-# 5. Summary: fingerprints only, never key material.
-$summary = [ordered]@{ runId = $runId; tag = $tag; templateKeySha256 = $key.Fingerprint; wrongKeySha256 = $wrong.Fingerprint; results = $results }
+# 5. Is the key in the exported game as 32 plain bytes?
+$latin1 = [Text.Encoding]::Latin1
+$plainKey = $latin1.GetString([IO.File]::ReadAllBytes((Join-Path $run 'dir-true-right/PrecisionArena.exe'))).Contains($latin1.GetString([Convert]::FromHexString($key.Hex)), [StringComparison]::Ordinal)
+
+# 6. Summary: fingerprints only, never key material.
+$summary = [ordered]@{ runId = $runId; tag = $tag; templateKeySha256 = $key.Fingerprint; wrongKeySha256 = $wrong.Fingerprint; keyIsPlainInExe = $plainKey; results = $results }
 $summary | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $run 'summary.json')
-$results | Format-Table -AutoSize | Out-String | Write-Output
-Write-Output "Files outside the PCK (executable and every data_* file, managed DLLs included) are never encrypted; see each *.inventory.json."
+$results | Select-Object * -ExcludeProperty SmokeError, PckError | Format-Table -AutoSize | Out-String -Width 220 | Write-Output
+Write-Output "key present as plain bytes in the exported PrecisionArena.exe: $plainKey"
+Write-Output "Files outside the PCK (the executable, and every data_* file unless embedded) are never encrypted; see each *.inventory.json."
