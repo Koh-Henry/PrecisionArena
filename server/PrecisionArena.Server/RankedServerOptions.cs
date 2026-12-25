@@ -9,6 +9,8 @@ public sealed class RankedServerOptions
     public string? CertificatePassword { get; set; }
     /// <summary>Absolute path to the ranked SQLite file shared by the server and local admin commands.</summary>
     public string DatabasePath { get; set; } = "";
+    /// <summary>Refuse startup if the ranked database is missing or uninitialized.</summary>
+    public bool RequireExistingDatabase { get; set; }
     public int HelloTimeoutMs { get; set; } = 5000;
     public int VerifyTimeoutMs { get; set; } = 10000;
     public int PongTimeoutMs { get; set; } = 3000;

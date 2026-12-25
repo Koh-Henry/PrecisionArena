@@ -8,6 +8,8 @@ Set `Ranked:DatabasePath` or its environment override `Ranked__DatabasePath` to 
 
 Only normal server startup can initialize a database. It takes the exclusive maintenance lock before opening the file and holds it through shutdown. A missing setting, relative path, busy lock or failed initialization stops startup with exit code `1`. Check the path, permissions, running server and schema before retrying. The server never falls back to in-memory results. Admin commands refuse missing files and unknown schemas.
 
+For development and explicit first setup, the default `Ranked:RequireExistingDatabase=false` allows startup to initialize a missing or zero-byte file. Set `Ranked__RequireExistingDatabase=true` on every hosted service start, including after a reboot. A missing file, zero-byte file or unrecognized schema stops startup before the server loads its certificate, starts Steam or listens for connections. An initialized board with zero players can reopen. If startup fails, check the configured path and restore a verified backup if necessary. Keep the guard enabled during recovery.
+
 Restrict the database directory, backups and restore directories to the service account and trusted operators. On Linux the server creates owner-only files and tightens the permissions on a recognized database and its SQLite sidecars at startup. A verified backup is also owner-only. They contain Steam IDs, private decisions and replays with round keys. Use a single path for each database, including its adjacent lock and SQLite files. Avoid hard links. Keep credentials and personal details out of reasons. Shell history and process listings can capture arguments.
 
 This PowerShell example uses an existing database and runs from the publish directory.
