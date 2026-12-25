@@ -51,10 +51,22 @@ Files are kept in `~/godot-dl/`. Templates installed to `~/Library/Application S
 
 ## Projects
 
-- `shared/Simulation/PrecisionArena.Simulation.csproj` — `Microsoft.NET.Sdk`, no Godot reference, no packages. Contains only `M0Probe` (replaced by real rules in M2).
-- `shared/Protocol/PrecisionArena.Protocol.csproj` (M1): `Microsoft.NET.Sdk`, no packages, a stub with `ProtocolVersion.Current = 1` and `IsSupported`.
-- `tests/Simulation.Tests`, `tests/Protocol.Tests` (M1): xUnit test projects, each with an architecture test.
-- `client/PrecisionArena.Client.csproj` — `Godot.NET.Sdk/4.7.2`, with `ProjectReference`s to Simulation and Protocol (Protocol added in M1). `Main.cs` has an `[Export]` property, a `[Signal]`, and calls `M0Probe.Add`.
+`PrecisionArena.sln` holds the projects below. All use `Microsoft.NET.Sdk` and `net10.0` unless noted. Package versions are the exact pins in each `.csproj`.
+
+- `shared/Simulation` — the engine-free rules, targets, scoring and replays. No packages.
+- `shared/Protocol` — the engine-free session and ranked messages. No packages.
+- `shared/ClientCore` — the game's engine-free session, settings, persistence and ranked client logic. References Simulation and Protocol.
+- `shared/ClientCore.Channel` — the game's side of the round channel. References ClientCore and Protocol; `BouncyCastle.Cryptography` 2.7.0.
+- `shared/ClientCore.Steam` — the game's Steam adapter. References ClientCore; `Steamworks.NET.AnyCPU` 2026.165.3.
+- `client/PrecisionArena.Client.csproj` — `Godot.NET.Sdk/4.7.2`, referencing the five `shared/` libraries.
+- `server/PrecisionArena.Ranked` — engine-free ranked rounds, board and replay audit. References Simulation.
+- `server/PrecisionArena.Server` — the ranked server, `Microsoft.NET.Sdk.Web`. References Ranked and Protocol; `BouncyCastle.Cryptography` 2.7.0, `Microsoft.Data.Sqlite` 10.0.16, `Steamworks.NET.AnyCPU` 2026.165.3.
+- `tools/DevTools` — command-line export checks, inspection, benchmark and baseline report.
+- `tools/RankedBot` — a bot that plays ranked rounds. `tools/RankedDevClient` — a command-line client that plays them through Steam.
+- `tests/Simulation.Tests`, `tests/Protocol.Tests`, `tests/ClientCore.Tests`, `tests/ClientCore.Steam.Tests`, `tests/DevTools.Tests`, `tests/Ranked.Tests`, `tests/Server.Tests`, `tests/Ranked.IntegrationTests` — xUnit test projects, each with the four packages listed under "M1 packages".
+- `tests/Ranked.TestSupport` (shared ranked test helpers), `tests/Ranked.NetworkGate` (the network gate run), `tests/DevTools.Fixtures/FakeClient` and `FakeGodotSharp` (stand-in assemblies for the DevTools tests).
+
+`research/spikes/steam_check/SteamCheck.csproj` is a research spike outside the solution.
 
 ## Results (macOS)
 

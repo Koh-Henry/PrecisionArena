@@ -7,6 +7,16 @@
 - [Piece B spec](docs/superpowers/specs/2026-11-17-phase1-client-spec.md) and [plan](docs/superpowers/plans/2026-11-17-phase1-client.md) — Godot practice loop, local session adapter, persistence and hardening (M4–M5).
 - [Piece C spec](docs/superpowers/specs/2026-11-19-phase1-export-acceptance-spec.md) and [plan](docs/superpowers/plans/2026-11-22-phase1-export-acceptance.md) — Windows exports and their checks, clean-machine run, instrumentation and performance baseline, R0/R1 research spikes, acceptance and P2/P3 handoff (M6–M7).
 - [Phase 1 test checklist](docs/phase_1_test_checklist.md) — manual play, focus, display, input and persistence checks with the hardware used.
+- [Ranked foundation spec](docs/superpowers/specs/2026-11-27-ranked-foundation-design.md) and [plan](docs/superpowers/plans/2026-11-28-ranked-round-and-network-gate.md) — Phase 2 design, the server-run ranked round and the network gate.
+- [Ranked round channel spec](docs/superpowers/specs/2026-11-29-ranked-round-channel-design.md) and [plan](docs/superpowers/plans/2026-11-29-ranked-round-channel.md) — DTLS over UDP for round messages, with WSS as the fallback.
+- [Ranked Steam login spec](docs/superpowers/specs/2026-12-11-ranked-steam-login-and-hardening-design.md) and [plan](docs/superpowers/plans/2026-12-11-ranked-steam-login-and-hardening.md) — Steam sign-in and server hardening.
+- [Ranked storage and board spec](docs/superpowers/specs/2026-12-21-ranked-storage-and-board-design.md) and [plan](docs/superpowers/plans/2026-12-21-ranked-storage-and-board.md) — stored results, the leaderboard and local administration.
+- [Ranked Godot client spec](docs/superpowers/specs/2026-12-21-ranked-godot-design.md) and [plan](docs/superpowers/plans/2026-12-21-ranked-godot.md) — Ranked Chaos in the game.
+- [Live Steam rounds spec](docs/superpowers/specs/2026-12-24-live-steam-rounds-design.md) and [plan](docs/superpowers/plans/2026-12-24-live-steam-rounds.md) — hosting and live acceptance of Ranked Chaos.
+- [Phase 2 test checklist](docs/phase_2_test_checklist.md) — manual ranked checks: Steam sign-in, storage, the game client and live acceptance.
+- [Product](PRODUCT.md) — users, purpose and product principles.
+- [Design](DESIGN.md) — the Neon Arcade UI tokens and rules.
+- [Glossary](GLOSSARY.md) — the project's terms.
 
 ## Ranked server development
 

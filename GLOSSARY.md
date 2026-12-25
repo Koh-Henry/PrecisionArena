@@ -11,11 +11,11 @@ The only kind of play in Phase 1: offline, fully client-controlled and explicitl
 _Avoid_: Verified, official, ranked (for any Phase 1 result)
 
 **Ranked**:
-Server-owned play (workstream P2) whose results the server produces and persists. Its rounds run over WSS and the **Round channel**. It is built in P2 and doesn't exist in Phase 1.
+Server-owned play (workstream P2), not part of Phase 1: the player signs in with Steam, plays Chaos v1 rounds that the server runs, judges and stores, and sees Top 100 and Friends standings from the **Board**. A round runs over the **Round channel**, or over WSS when the channel can't be bound.
 _Avoid_: Competitive, online (as synonyms for ranked)
 
 **Mode**:
-The kind of target behaviour in a round: Static Click or Moving Click.
+The kind of target behaviour in a round: Static Click, Moving Click, Moving: any direction or Chaos.
 _Avoid_: Game type, level
 
 **Static Click**:
@@ -23,6 +23,12 @@ The mode where each target stays still for its lifetime.
 
 **Moving Click**:
 The mode where each target moves horizontally at constant speed and reflects off the edges of its legal area.
+
+**Moving: any direction**:
+The mode where each target moves in a straight line at constant speed, on a heading drawn when it spawns, and reflects off the edges of its legal area.
+
+**Chaos**:
+The mode where the target stays until it is hit, keeps changing its speed and direction, and reflects off the edges of its legal area. It is the mode ranked rounds use.
 
 **Session**:
 The player's ongoing practice context that starts rounds, accepts shots and reports state, results and errors. One session runs many rounds.
@@ -142,10 +148,10 @@ The frozen set of outcome-affecting values for a round: mode, tick rate, duratio
 _Avoid_: Settings, config (settings are player preferences)
 
 **Preset**:
-One of the built-in rulesets: Static Click v1 or Moving Click v1.
+One of the four built-in rulesets: Static Click v1, Moving Click v1, Moving: any direction v1 or Chaos v1.
 
 **Custom practice**:
-A ruleset derived from a preset with a player-chosen target radius or lifetime. It has its own rules hash and its own personal bests.
+A ruleset derived from a preset with a player-chosen target radius or lifetime; Chaos changes only the radius. It has its own rules hash and its own personal bests.
 
 **Rules hash**:
 The identifier of a ruleset's exact values. It identifies a configuration and gives no tamper resistance.
@@ -164,7 +170,7 @@ The starting value that determines a round's target spawns. A practice seed neve
 The random identifier of one round, unique across launches.
 
 **Settings**:
-The player's saved preferences: default mode, custom radius and lifetime, fullscreen, volume and whether to save replays.
+The player's saved preferences: default mode, custom radius and lifetime, sensitivity, cursor look, size and trail, fullscreen, volume and whether to save replays.
 _Avoid_: Ruleset, options
 
 **History**:
