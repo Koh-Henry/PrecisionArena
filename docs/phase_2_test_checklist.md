@@ -64,6 +64,13 @@ Start with the local candidate. Rental, installation, deployment and distributio
 | L5 · Compare | [ ] | After both saves, both players refresh **Top 100** and **Friends**. Retry with a lower score, then improve. Play while one friend is offline. Restart the server cleanly, reconnect both players and refresh again. | Scores, misses, global ranks and personal summaries agree. Friends excludes self and retains global ranks. The lower retry keeps the best, the improvement replaces it and the offline friend's best stays visible. Both bests survive restart, practice history is unchanged and `admin verify all` reports zero failures. | |
 | L6 · Isolation | [ ] | Configure a separate, empty disposable board. Drop one active connection while the other player finishes. Check `admin stats` and `admin verify all`. In a separate trial lose a completion acknowledgement, then reconnect without resubmitting. | One abort, one completion and both replays verified. The lost acknowledgement leaves the result unconfirmed with no official award. Reconnect to the lobby. Check the round ID privately for at most one stored round. | |
 
+**L1 follow-up · 2026-12-25 UTC · `20261225T040243Z-6095b3d`**
+
+Windows passed 1,955 tests and Ubuntu WSL passed 1,822 across seven Linux CI projects with locked restores from an offline cache and NuGet audit disabled. Each had 0 failures and 2 intentional fixture-writer skips. `SMOKE PASS` with 2 ObjectDB instances leaked at exit. Debug and Release exports, packaging, simulated SSH deployment, local publish and staging passed. 345/345 files matched the same clean commit. The startup guard and backup rotation passed, as did simulated activation, rollback and reboots during moderation and erasure. Isolated restores verified 2, 2 and 1 replays with 0 failures.
+
+- Preserved Windows Release zip (local) SHA-256 `f5539e101570363c2f51c2a95b9425601675058698b9285011414918d5a0328b`
+- Linux `release.json` SHA-256 `fe2b006522818fb93ab3d2a9db20052ffbc9f7207ffcb0adc68bac044872767b`
+
 Complete S2, S3, S5, S10–S12 and G1–G7 only with their own evidence. Leave the unlicensed S8 case open unless observed.
 
 Record only build ID, checksum, date, transport, approximate ping, stalls or input symptoms, anonymized score comparisons and verification totals. Pause rollout for unexplained sign-in or standings differences, failed replay checks or an unverified release.
