@@ -2,6 +2,8 @@
 
 This guide covers one privately shared Ranked Chaos build and one owner-operated Ubuntu host. Rental, installation, deployment and distribution each need separate owner approval. The local checks below require none of those actions. Never forward a home port, migrate a local board or upload a development certificate.
 
+Use the [Live Steam acceptance checklist](phase_2_test_checklist.md#live-steam-acceptance) to record local checks and the later internet session separately. Keep the same preserved build ID across the release rehearsals and the [hosted package](../tools/playtest/README.md#hosted-ranked-playtest).
+
 ## Match the Windows export and Linux publish
 
 From a clean checkout on Windows, follow the [toolchain manifest](toolchain-manifest.md). Use PowerShell 7, the pinned .NET SDK and Godot editor, and set `PRECISION_ARENA_STEAMWORKS` to the Steamworks SDK 1.65 `redistributable_bin` directory. Stop on any nonzero exit.
@@ -160,7 +162,7 @@ Keep one writer. `systemctl stop precisionarena.service` allows 120 seconds for 
 ## Activate or roll back
 
 1. Install the checked service unit and reload systemd as above. On a fresh host complete the isolated initialization once. On upgrades first confirm the [backup service](#daily-backups) is installed, the protected off-host copy is current and no recovery or moderation is underway. Pause the backup timer and wait for running jobs to finish. Keep backups available for the manual pre-switch run.
-2. Prepare the matching Windows package with the approved host and the public pin. Run `pwsh tools/package_playtest.ps1 -BuildId $build -Ranked -Hosted -ServerHost $serverHost -ServerPort 7443 -ServerPin $pin`. Check its checksum and extract it locally. If the hosted key changes, recheck the pin on the host, rebuild the matching package for every release still in use and repeat sign-in. Preserve old archives privately before replacing a hosted package with `-Force`. Never bypass a pin failure.
+2. Prepare the matching Windows package with the approved host (`$dns`) and the public pin (`$pin`). Run `pwsh tools/package_playtest.ps1 -BuildId $build -Ranked -Hosted -ServerHost $dns -ServerPort 7443 -ServerPin $pin`. Check its checksum and extract it locally. If the hosted key changes, recheck the pin on the host, rebuild the matching package for every release still in use and repeat sign-in. Preserve old archives privately before replacing a hosted package with `-Force`. Never bypass a pin failure.
 3. Restrict TCP and UDP 7443 at both firewalls to the operator. Ensure existing players have finished. In a stable operator session with working sudo credentials for the duration, run the commands below. Type `restricted` only after confirming the rules. The helper uses noninteractive sudo and never changes firewall rules. After refreshing credentials, use the permission check below to confirm the operator can reset the start limit on the named unit for recovery. Stop if it fails.
 
 ~~~bash

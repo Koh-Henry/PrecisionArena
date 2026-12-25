@@ -27,6 +27,8 @@ Keep the local Ranked build for the [owner checks](../../docs/phase_2_test_check
 
 ## Hosted Ranked playtest
 
+Follow the [server runbook](../../docs/ranked-server-runbook.md#activate-or-roll-back) for restricted operator sign-in. Record results in the [Live Steam acceptance checklist](../../docs/phase_2_test_checklist.md#live-steam-acceptance). Wait for owner approval before sharing the zip.
+
 Use the same SDK setup and set `$build` to the preserved Windows Release ID from the server's clean commit. Set `$dns` to the server's approved DNS name or IPv4 address and `$pin` to its public key pin. Keep the server's private key, database and logs out of the package.
 
 ```powershell
@@ -38,6 +40,8 @@ The zip is `artifacts/hosted-playtest/<buildId>/PrecisionArena-Hosted-<sha7>.zip
 Before extracting, run `Get-FileHash <zip> -Algorithm SHA256` in PowerShell and compare the hash with the organizer's checksum. Stop on a mismatch. Use **Extract All**, sign in to Steam and launch `PrecisionArena.exe`. Choose **Ranked** → **Play Ranked Chaos**. After an official result, **Refresh** the board and compare **Top 100** and **Friends**. Other players can see standings. The host retains Steam IDs, results and replays.
 
 ## Package checks
+
+For an offline rehearsal use the preserved release ID and run `pwsh tools/test_ranked_package.ps1 -BuildId $build -ServerPin ('a' * 64)`. Require `RANKED REHEARSAL PASS`. Use that test pin only for the rehearsal.
 
 The rehearsal builds all three modes inside a disposable copy. It replaces local Ranked and then hosted Ranked, checking that the other zips stay intact. The hosted fixture uses `arena.example.test`. Packaging launches the game headless without signing in or playing a round.
 
