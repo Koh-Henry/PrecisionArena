@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <RootNamespace>PrecisionArena.Research.NativeAotLibs</RootNamespace>
+    <PublishAot>true</PublishAot>
+    <TrimmerSingleWarn>false</TrimmerSingleWarn>
+    <InvariantGlobalization>true</InvariantGlobalization>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../../shared/ClientCore.Channel/PrecisionArena.ClientCore.Channel.csproj" />
+    <ProjectReference Include="../../../shared/ClientCore.Steam/PrecisionArena.ClientCore.Steam.csproj" />
+  </ItemGroup>
+  <!-- The other end of the handshake: the server's own DTLS code and the tests' in-memory pipe and certificate, unchanged. -->
+  <ItemGroup>
+    <Compile Include="../../../server/PrecisionArena.Server/Channel/ChannelCredentials.cs" Link="Linked/ChannelCredentials.cs" />
+    <Compile Include="../../../server/PrecisionArena.Server/Channel/ChannelDtlsServer.cs" Link="Linked/ChannelDtlsServer.cs" />
+    <Compile Include="../../../tests/Ranked.TestSupport/DatagramPipe.cs" Link="Linked/DatagramPipe.cs" />
+    <Compile Include="../../../tests/Ranked.TestSupport/TestCertificates.cs" Link="Linked/TestCertificates.cs" />
+  </ItemGroup>
+</Project>
