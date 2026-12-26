@@ -1,8 +1,8 @@
 # Phase 3 · Client protection research
 
-**Option C selected · Design draft for owner review · 2026-12-25**
+**Option C selected · Step 1A passed · Step 1B accepted · Step 2 authorized and implemented for research · 2026-12-26**
 
-Phase 3 takes the [P3 workstream](../../../Precision_Arena_Development_Plan_v0.1.md) through **R4**. The owner selected research into the custom VM, staged loading and variation as part of the scope. Which layers ship depends on the results. [Both live 1A runs passed](../../../research/nativeaot_steam_signin.md). The owner accepted [Step 1B](../../../research/nativeaot_client.md) on 2026-12-26 with the reported failures and outstanding checks recorded. NativeAOT remains opt-in. [Step 2](#step-2--package-integrity-and-the-native-baseline) is the next proposal for review.
+Phase 3 takes the [P3 workstream](../../../Precision_Arena_Development_Plan_v0.1.md) through **R4**. The owner selected research into the custom VM, staged loading and variation as part of the scope. Which layers ship depends on the results. [Both live 1A runs passed](../../../research/nativeaot_steam_signin.md). The owner accepted [Step 1B](../../../research/nativeaot_client.md) on 2026-12-26 with the reported failures and outstanding checks recorded. NativeAOT remains opt-in. The [Step 2 report](../../../research/package_integrity.md) covers the signed research packages and native comparator. Production signing and release selection remain open.
 
 ## Problem and outcome
 
@@ -41,9 +41,9 @@ The step 3 comparison sets the baseline for R2. Even if the fixed VM shows no be
 
 **Warn and recover.** If files differ, show “Some game files are missing or changed. Extract a fresh copy into an empty folder. You can still practice.” If the check could not finish, say “The game couldn't check its files. You can still practice.” Surface the message once in the menu, defer it during play and keep existing save errors visible. A fresh launch checks again. Never delete, repair or upload files automatically. The game cannot display a warning when Windows or Godot cannot start. Test those cases with the package checker and recovery instructions.
 
-**Sign in.** [Main](../../../client/app/Main.cs) currently passes the provider name once when constructing the coordinator. Replace that startup snapshot with a read of the current coarse status for each sign-in attempt. Only opening Ranked starts Steam. Keep the existing `hello.protectionStatus` contract of 1–32 printable ASCII characters. A sign-in never waits for an optional check.
+**Sign in.** [Main](../../../client/app/Main.cs) supplies the current claim to [RankedCoordinator](../../../shared/ClientCore/Ranked/RankedCoordinator.cs) on each open. The worker checks the parsed host, port, pin and build against the embedded selection before requesting a Steam identity. Only opening Ranked starts Steam. The existing `hello.protectionStatus` contract allows 1–32 printable ASCII characters. Sign-in never waits for the background check.
 
-| Proposed claim | Meaning at sign-in |
+| Advisory claim | Meaning at sign-in |
 | --- | --- |
 | `none` | Ordinary or AOT-only export without a checker |
 | `checking` | Work still in progress |
@@ -60,6 +60,8 @@ Preserve [ADR-0003](../../decisions/0003-ranked-server-dotnet-round-channel.md),
 **Example.** If the optional protection library is missing, skip loading it and show the generic repair warning. A player who signs in after the check sends `files_changed`. A player already signed in with `checking` keeps that claim until reconnecting. Both can complete a Ranked round with the same eligibility. Neither case writes to practice History.
 
 ## Step 2 · Package integrity and the native baseline
+
+The [research runner](../../../tools/package_integrity.ps1) generates one transient ECDSA P-256 signer per export. Offline, loopback and hosted packages each have their own embedded public key and identity. The [bootstrap](../../../shared/ClientCore/Protection/PackageInspection.cs) authenticates a fixed inventory, then holds the verified library open through the native recommendation. Only the main menu consumes warnings. [Reproduction and recovery](../../../research/package_integrity.md) cover the tested profile and the remaining limits.
 
 ### What the signature covers
 

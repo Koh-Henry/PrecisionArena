@@ -2,7 +2,7 @@
 
 **[Phase 3 Step 1B](../docs/superpowers/specs/2026-12-25-nativeaot-client-design.md#step-1b-real-game-candidate) · Tested 2026-12-25 · Accepted by the owner 2026-12-26**
 
-The owner accepted Step 1B with the results below. **The ordinary release remains the default.** NativeAOT remains an opt-in Windows x64 candidate. Release selection and Step 2 are separate decisions.
+The owner accepted Step 1B with the results below. **The ordinary release remains the default.** NativeAOT remains an opt-in Windows x64 candidate. The [Step 2 research build](package_integrity.md) adds package integrity separately. Release selection remains open.
 
 Both exports now open existing History, finish practice and play live Steam Ranked Chaos on both transports. All four completed replays verified after restart. Two checks failed. On Steam exit both games aborted without an award, but the server recorded `connectionLost` instead of `steamInvalid`. With VSync off, NativeAOT frame P99 rose 20% against a 5% limit. The [remaining checks](#remaining-checks) include clean Windows, physical input and Ranked timing.
 

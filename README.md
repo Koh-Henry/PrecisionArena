@@ -14,7 +14,7 @@
 - [Ranked Godot client spec](docs/superpowers/specs/2026-12-21-ranked-godot-design.md) and [plan](docs/superpowers/plans/2026-12-21-ranked-godot.md) — Ranked Chaos in the game.
 - [Live Steam rounds spec](docs/superpowers/specs/2026-12-24-live-steam-rounds-design.md) and [plan](docs/superpowers/plans/2026-12-24-live-steam-rounds.md) — hosting and live acceptance of Ranked Chaos.
 - [Phase 2 test checklist](docs/phase_2_test_checklist.md) — manual ranked checks: Steam sign-in, storage, the game client and live acceptance.
-- [Phase 3 scope and R1 findings](research/r1_summary.md) · [Protection research design](docs/superpowers/specs/2026-12-25-phase3-protection-design.md) · [NativeAOT client design](docs/superpowers/specs/2026-12-25-nativeaot-client-design.md) · [Step 1B game results](research/nativeaot_client.md) — NativeAOT is opt-in for Windows x64 research. The ordinary release remains the default.
+- [Phase 3 scope and R1 findings](research/r1_summary.md) · [Protection research design](docs/superpowers/specs/2026-12-25-phase3-protection-design.md) · [Step 1B game results](research/nativeaot_client.md) · [Step 2 signed packages and native policy](research/package_integrity.md). Both Windows x64 candidates are opt-in. The ordinary release remains the default.
 - [Product](PRODUCT.md) — users, purpose and product principles.
 - [Design](DESIGN.md) — the Neon Arcade UI tokens and rules.
 - [Glossary](GLOSSARY.md) — the project's terms.

@@ -253,7 +253,7 @@ _Avoid_: Build (on its own, "build" is ambiguous with compiling)
 A Windows environment with no editor, SDK or .NET runtime installed, used to prove an export runs on its own.
 
 **Protection status**:
-The state reported by the protection seam. In Phase 1 it is always unprotected, and it is never evidence of trust.
+At sign-in, the game reports one advisory claim from its current protection session. Ordinary and AOT-only builds report `none`. The signed research client can report `checking`, `files_match`, `files_changed` or `check_unavailable`. The server records the claim for audit. A player can forge it, so it has no role in official decisions.
 
 **Diagnostics**:
 Opt-in, local-only timing and input measurements recorded for a round. They never affect scoring.

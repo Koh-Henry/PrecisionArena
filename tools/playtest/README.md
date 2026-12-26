@@ -20,6 +20,27 @@ pwsh tools/package_playtest.ps1 -BuildId $build
 
 Use this same `$build` with the Ranked commands below. The native and ordinary exports have separate output folders. Keep the publish log, symbols, managed linker inputs and build record private. Recheck a native export with `tools/inventory_export.ps1 -Path artifacts/windows-x64-nativeaot -Configuration NativeAot -BuildId $build -NativeInputs "artifacts/baselines/$build/symbols/native-inputs"`. For rollback, select the compatible ordinary release ID.
 
+## Signed research packages
+
+The [Step 2 report](../../research/package_integrity.md) describes the fixed Windows x64 layout and the limits of this check. Use a clean research checkout and the same prerequisites as for NativeAOT. Each command exports a separate build. The signing key exists in the running PowerShell process only. Keep these private test packages separate from release distribution.
+
+~~~powershell
+pwsh tools/package_integrity.ps1
+pwsh tools/package_integrity.ps1 -Ranked -ServerHost 127.0.0.1 -ServerPort 7443 -ServerPin $pin
+pwsh tools/package_integrity.ps1 -Ranked -Hosted -ServerHost arena.example.test -ServerPort 7443 -ServerPin $pin
+~~~
+
+For Ranked use the SDK and public certificate pin described below. The reserved hosted example tests packaging without a live service. Use only the approved host and matching pin for an actual playtest. Select a package by the build ID printed after `PLAYTEST PASS`. Archives include the manifest and detached signature. The neighbouring SHA-256 file covers the completed archive.
+
+~~~powershell
+pwsh tools/test_policy.ps1
+pwsh tools/test_integrity_package.ps1 -BuildId $build
+~~~
+
+The first command builds local test libraries and exercises the client loader. It requires a PowerShell runtime that can load .NET 10 assemblies. The second checks a locally built signed archive, rehearses a rejected rebuild, changes disposable copies and verifies menu startup and recovery. It uses the DevTools Release build left by packaging. Keep the corresponding baseline and SDK available.
+
+If the game reports changed files, verify the organizer's archive checksum and extract the entire known-good ZIP into a new empty directory. Preserve History and settings. When the executable cannot start, use the same recovery process. To change the endpoint, signer or a shipped file, export a new build. Roll back using a complete compatible package.
+
 ## Local Ranked playtest
 
 Use a matching game and server build. Set `PRECISION_ARENA_STEAMWORKS` to the [pinned Valve SDK](../../docs/toolchain-manifest.md#steamworks) `redistributable_bin` directory. Reuse the public pin for the server's existing development certificate. Keep the PFX, database and logs private.

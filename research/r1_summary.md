@@ -8,6 +8,7 @@
 | --- | --- | --- |
 | [NativeAOT](nativeaot_feasibility.md) | The small project passed. The game exported and passed the binding probe, then stopped before the menu with existing history. | [Step 1B](nativeaot_client.md) fixed the four JSON paths and added a normal launch check. |
 | [Native bridge](native_bridge.md) | The versioned C interface worked. The `/MD` case on a clean PC remains untested. | Use a small `/MT` library for the native comparison. |
+| [Signed files and native policy](package_integrity.md) | Three Windows x64 package kinds passed. Changed and unavailable files gave separate feedback. All 216 policy inputs matched the reference. | Use this build as the native control for Step 3. Keep the claims advisory. |
 | [Custom templates and PCK encryption](custom_template_pck_coverage.md) | The templates and encryption worked. The game code stayed outside the pack. | Keep stock .NET templates and include the PCK in the integrity check. |
 
 The small project's file count fell from 194 to 3 and its median headless start-to-exit time from 461 to 176 ms. The real game's results are separate. [R0](export_inventory.md) found that changed files could pass the startup probe without warning.
@@ -19,7 +20,7 @@ Build and evaluate the custom VM, staged loading and variation. The simpler nati
 | Order | Work | Evidence to bring back | Person-weeks |
 | --- | --- | --- | ---: |
 | 1 | [NativeAOT client](../docs/superpowers/specs/2026-12-25-nativeaot-client-design.md) | 1A passed. Both 1B exports completed practice and Ranked Chaos on both transports. Both aborted on Steam exit with the wrong reason. The [fullscreen comparison](nativeaot_performance.md) met 144 FPS. VSync-off frame P99 rose 20%. Clean Windows remains open. | 1–2 |
-| 2 | Finish R1 distribution work | Signed package inventory and a working native policy. Report changes and missing files without penalizing play. | 2–3 |
+| 2 | [Finish R1 distribution work](package_integrity.md) | Research candidate implemented and tested. A disposable signer binds each build to one package kind. | 2–3 |
 | 3 | Compare ordinary, AOT and native builds | Repeatable tasks, costs and a native baseline for R2 | 1–2 |
 | R2 | Custom VM and module loader | Same policy, validated interpreter, signed and encrypted module, comparison with native | Included below |
 | R3 | Staged loading and variation | Session lifetime, bounded decoding, build and runtime variants measured separately | Included below |
@@ -29,9 +30,9 @@ Build and evaluate the custom VM, staged loading and variation. The simpler nati
 
 ## Decisions still to make
 
-- **Next review.** [Step 2](../docs/superpowers/specs/2026-12-25-phase3-protection-design.md#step-2--package-integrity-and-the-native-baseline) proposes a signed package inventory and a native policy.
+- **Next review.** Evaluate the [Step 2 evidence](package_integrity.md) and agree on the Step 3 workload before comparing costs or moving to R2.
 - **Step 1B follow-up.** Track the shared Steam exit classification, the VSync-off regression and the [remaining checks](nativeaot_client.md#remaining-checks) for clean Windows, physical input and Ranked timing.
-- **Before signing.** Name the key custodian and agree on backup, recovery and rotation. The proposal uses the owner's release machine, outside Git and CI.
+- **Before production signing.** Name the key custodian and agree on backup, recovery and rotation. The proposal uses the owner's release machine, outside Git and CI.
 - **Before distribution.** Decide which measured layers to retain. The server continues to own all official results. A client can misreport its status. External aim automation remains a separate detection problem under P5.
 
 PCK encryption, custom export templates, engine changes and self-modifying code stay out of scope. The original observations and build IDs remain in the [experiment log](experiment_log.md).
