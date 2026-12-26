@@ -35,6 +35,48 @@ public sealed class PackageIntegrityTests : IDisposable
 
     private ProtectionStatus Check() => PackageInspection.Check(_directory.FullName, Trust, CancellationToken.None);
 
+    [Theory]
+    [InlineData("PrecisionArena.pck")]
+    [InlineData(PackageManifest.Client)]
+    [InlineData("Run with diagnostics.bat")]
+    [InlineData(PackageManifest.Policy)]
+    public void A_known_difference_beats_an_unreadable_file_and_unrelated_user_data_is_ignored(string name)
+    {
+        Stage(Trust);
+        using var denyRead = File.Open(PathOf("HOW-TO-PLAYTEST.txt"), FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+        using var policy = name == PackageManifest.Policy ? null :
+            File.Open(PathOf(PackageManifest.Policy), FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+        File.WriteAllText(PathOf("practice_history_v1.json"), "ignored");
+        Directory.CreateDirectory(PathOf("saves"));
+        File.WriteAllText(PathOf("saves/ignored.exe"), "ignored");
+        if (policy is not null) Assert.Equal("check_unavailable", Check().Claim);
+        File.WriteAllText(PathOf(name), new string('x', name.Length));
+        var check = Check();
+        Assert.Equal("files_changed", check.Claim);
+        Assert.Null(check.Repair);
+    }
+
+    [Theory]
+    [InlineData("extra.exe")]
+    [InlineData(PackageManifest.Library + "/OTHER.DLL")]
+    public void Unexpected_executables_are_only_checked_in_controlled_directories(string path)
+    {
+        Stage(Trust);
+        using var policy = File.Open(PathOf(PackageManifest.Policy), FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+        File.WriteAllText(PathOf(path), "unknown");
+        Assert.Equal("files_changed", Check().Claim);
+    }
+
+    [Fact]
+    public void A_different_signed_build_never_activates_its_module()
+    {
+        Stage(Trust with { BuildId = "build-2" });
+        var check = Check();
+        Assert.Equal("files_changed", check.Claim);
+        Assert.Equal("wrong_version", check.Detail);
+        Assert.Null(check.Repair);
+    }
+
     private sealed class FixedSession(ProtectionStatus status) : IProtectionSession
     {
         public ProtectionStatus Status => status;
