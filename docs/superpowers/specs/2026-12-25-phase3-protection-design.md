@@ -116,7 +116,9 @@ Change one factor per comparison. Keep the same policy, inputs, output and gener
 
 ### Matched comparison
 
-The owner accepted [Step 2](../../../research/package_integrity.md) and authorized Step 3 on 2026-12-26. The [frozen workload](../../../research/step3_protocol.md) separates automated reviewers, independent people and the foreground run.
+The owner accepted [Step 2](../../../research/package_integrity.md) and authorized Step 3 on 2026-12-26. The [frozen workload](../../../research/step3_protocol.md) separates automated reviewers, independent people and the foreground run. The [background results](../../../research/step3_baseline.md) cover two automated sessions and headless checks. The owner deferred desktop use. Preserve this baseline for review before starting R2.
+
+Internal review exports expose synthetic decisions only to their headless study command. Separate cost copies attach timing diagnostics to the existing Ranked session, save only a timing report for the matching official result and restrict the endpoint to the disposable loopback host. Ranked continues to own its result and replay. No study command, automatic input or Ranked timing capture is enabled in ordinary builds.
 
 1. Measure the ordinary and AOT-only game exports without adding the checker. For the timed policy tasks, build separate internal copies of both with the same reference policy and fixtures. Compare these with AOT plus the native library, the fixed VM, the staged VM and each variation. Report the unmodified exports separately because they lack the routine being timed.
 2. On the project's own isolated builds, time how long it takes to locate the policy, correctly predict held-out cases and demonstrate a changed local recommendation on a synthetic damaged package. Also measure time to observe usable policy data during execution and how much work carries over to a second build. Record successful shortcuts, failures and whether the independent package warning survives. No live service or third-party binaries are targets.

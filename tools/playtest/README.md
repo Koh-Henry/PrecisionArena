@@ -85,3 +85,7 @@ Ranked adds only `steam_api64.dll`, `steam_appid.txt` (480) and `ranked_server.j
 All modes require a clean release with a passing export report and matching archive SHA-256. The required files sit at the zip root so Explorer's “Extract All” creates just one folder. The deepest extracted path under Downloads must fit in 220 characters with a 20-character Windows user name.
 
 The packaged game must start headless without errors and print `M2 OK`. The script exits nonzero on failure and prints `PLAYTEST PASS <buildId>` on success.
+
+## Internal Step 3 packages
+
+The [comparison runner](../../research/spikes/step3/README.md) explicitly selects preserved study copies. These go to separate `internal-playtest` and `internal-ranked-playtest` directories with an `INTERNAL-` filename prefix. Review copies are offline. Ranked cost copies are restricted to the disposable host at `127.0.0.1:7443`. Keep them out of playtester distribution. Normal packaging and the default release stay unchanged.
