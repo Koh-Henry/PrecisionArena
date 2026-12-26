@@ -1,5 +1,5 @@
 import unittest
-from study import reference, check_table, replacement, compare, cases
+from study import reference, check_table, replacement, compare, cases, fixtures
 
 
 class ProtocolTests(unittest.TestCase):
@@ -34,6 +34,18 @@ class ProtocolTests(unittest.TestCase):
         self.assertEqual("inconclusive", compare((3200, "ok"), (3600, "cap")))
         self.assertEqual("lower bound", compare((2000, "ok"), (3600, "cap")))
         self.assertEqual("inconclusive", compare((5, "failed"), (60, "ok")))
+
+    def test_a_whole_kit_keeps_hidden_cases_and_targets_fresh_across_releases(self):
+        for panel in range(1, 5):
+            previous = set()
+            questions = fixtures(panel)
+            self.assertEqual(6, len(questions))
+            for q in questions:
+                new = q["held"] + [q["target"]]
+                self.assertEqual(7, len(set(new)))
+                self.assertTrue(previous.isdisjoint(new))
+                self.assertTrue(set(q["examples"]).isdisjoint(new))
+                previous.update(q["examples"] + new)
 
 
 if __name__ == "__main__":

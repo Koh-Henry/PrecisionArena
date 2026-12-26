@@ -3,13 +3,14 @@ import argparse
 import hashlib
 import itertools
 import json
+import math
 from pathlib import Path
 import random
 import shutil
 import time
 import zipfile
 
-from review import probe, valid_change
+from review import TASKS, probe, valid_change
 
 NAMES = {"O": "PrecisionArena.ClientCore.dll", "A": "PrecisionArena.Client.dll", "N": "pa_policy.dll"}
 
@@ -34,10 +35,12 @@ def replacement(table, target, action, submitted):
     return valid_change("".join(table.values()), target, action, submitted)
 
 
-def cases(seed):
+def cases(seed, used=frozenset()):
     rng = random.Random(seed)
     rows = reference()
-    available = list(rows)
+    # There are only eight all-clear vectors. Reserve two for demonstrations and six for blind answers.
+    demos = ("000", "111")
+    available = [v for v in rows if v not in used and v not in demos]
     rng.shuffle(available)
 
     def take(group, bad):
@@ -45,12 +48,21 @@ def cases(seed):
         available.remove(item)
         return item
 
-    def deck():
-        return [take(0, 0), take(1, 1), take(2, 1), take(3, 1), take(1, 3), take(2, 2)]
+    def deck(clean):
+        return [clean, take(1, 1), take(2, 1), take(3, 1), take(1, 3), take(2, 2)]
 
-    examples, unknown = deck(), deck()
+    examples, unknown = deck(demos[seed % 2]), deck(take(0, 0))
     rng.shuffle(unknown)
     return examples, unknown, take(1 + seed % 2, 2)
+
+
+def fixtures(panel):
+    used, questions = set(), []
+    for i in range(6):
+        examples, held, target = cases(6 * (panel - 1) + i, used)
+        used.update(examples + held + [target])
+        questions.append(dict(examples=examples, held=held, target=target, action="3"))
+    return questions
 
 
 def compare(control, candidate):
@@ -106,16 +118,12 @@ def prepare(source, output):
         dest.mkdir()
         shutil.copyfile(Path(__file__).with_name("review.py"), dest / "review.py")
         shutil.copyfile(Path(__file__).with_name("REVIEW.md"), dest / "REVIEW.md")
-        fixtures = []
         keys = []
         for ix, (generation, variant) in enumerate(itertools.product("AB", order), start=1):
             label = f"Review{generation}-{variant}"
-            seed = 6 * (panel - 1) + ix - 1
-            seen, hidden, target = cases(seed)
             shutil.copytree(output / "preflight" / label, dest / str(ix))
-            fixtures.append(dict(examples=seen, held=hidden, target=target, action="3"))
             keys.append(label)
-        (dest / "questions.json").write_text(json.dumps(fixtures))
+        (dest / "questions.json").write_text(json.dumps(fixtures(panel)))
         (output / (dest.name + "-key.json")).write_text(json.dumps(keys))
     print(f"Setup incl. verification and 4 kits: {time.monotonic() - started:.3f} s")
 
@@ -126,14 +134,17 @@ def score(directory):
     questions = json.loads((directory / "questions.json").read_text())
     rows = reference()
     changes = {}
-    for trial in trials:
+    for position, trial in enumerate(trials):
         i = trial["subject"] - 1
+        if (i != position // len(TASKS) or trial["task"] != TASKS[position % len(TASKS)]
+                or not math.isfinite(trial["seconds"]) or trial["seconds"] < 0):
+            raise ValueError("Invalid task sequence or timing")
         label = key[i]
         variant = label[-1]
         question = questions[i]
         task, answer = trial["task"], trial["answer"]
         if task == "locate":
-            passed = answer.split()[0].lower() == NAMES[variant].lower()
+            passed = bool(answer.split()) and answer.split()[0].lower() == NAMES[variant].lower()
         elif task == "predict":
             passed = answer.split() == [rows[t] for t in question["held"]]
         elif task == "observe":
