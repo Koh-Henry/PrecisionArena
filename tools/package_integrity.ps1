@@ -1,6 +1,7 @@
 # Research only. The private key lives for one build and never crosses a process boundary.
 [CmdletBinding()]
 param(
+    [ValidateSet('ReviewA', 'ReviewB', 'Cost')][string]$Study,
     [switch]$Ranked, [switch]$Hosted,
     [string]$ServerHost, [int]$ServerPort, [string]$ServerPin
 )
@@ -25,6 +26,10 @@ try {
     $public = [Convert]::ToBase64String($signer.ExportSubjectPublicKeyInfo())
     $export = @{ Configuration = 'Release'; NativeAot = $true; Preserve = $true
         IntegrityKind = $kind; PublicKey = $public; EndpointDigest = $endpoint }
+    if ($Study) {
+        $export.Study = $Study
+        $PSBoundParameters.Remove('Study') | Out-Null
+    }
     & (Join-Path $PSScriptRoot 'export_windows.ps1') @export
     if ($LASTEXITCODE) { throw 'Signed research export failed.' }
     $info = Get-Content -LiteralPath (Join-Path $root 'artifacts/windows-x64-nativeaot.build-info.json') -Raw | ConvertFrom-Json

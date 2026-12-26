@@ -74,6 +74,19 @@ public partial class Main : Node
             return;
         }
 
+        PackageTrust? package = null;
+        ConfigurePackage(ref package);
+#if PA_REVIEW
+        if (OS.HasFeature("headless") || DisplayServer.GetName() == "headless")
+        {
+            if (Array.IndexOf(OS.GetCmdlineUserArgs(), "--review-table") >= 0)
+            {
+                GD.Print(ReviewTable.Collect(OS.GetExecutablePath().GetBaseDir(), package));
+                GetTree().Quit();
+                return;
+            }
+        }
+#endif
         LaunchOptions options = LaunchOptionsOverride ?? LaunchOptions.Parse(OS.GetCmdlineUserArgs());
         foreach (string warning in options.Warnings)
         {
@@ -86,8 +99,6 @@ public partial class Main : Node
         MoveChild(GetChild(GetChildCount() - 1), 0);
 
         InputActions.EnsureRegistered();
-        PackageTrust? package = null;
-        ConfigurePackage(ref package);
         Services = new AppServices(
             ClockOverride ?? new MonotonicSessionClock(),
             EntropyOverride ?? new CryptoSessionEntropy(),

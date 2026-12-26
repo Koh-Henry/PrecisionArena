@@ -84,6 +84,9 @@ $info = Get-Content -LiteralPath $infoPath -Raw | ConvertFrom-Json
 if ($info.config -ne 'release' -or $info.buildId -cne $BuildId -or $info.commit -cnotmatch '\A[0-9a-f]{40}\z') { Fail "invalid release build info for $BuildId" 2 }
 if ($info.dirty -isnot [bool] -or $info.dirty) { Fail "build $BuildId was exported with uncommitted changes, so feedback couldn't be matched to a commit" 2 }
 $signed = $null -ne $info.integrity
+if ($info.study -and ($Hosted -or ($Ranked -and ($info.study -cne 'Cost' -or $ServerHost -cne '127.0.0.1')))) {
+    Fail 'internal study copies only support offline review or loopback cost measurement' 2
+}
 if ($signed -ne ($null -ne $ResearchKey)) { Fail 'signed baselines require their original research signer and cannot be packaged as unsigned' 2 }
 if ($signed) {
     $kind = $Hosted ? 'hosted' : ($Ranked ? 'loopback' : 'offline')
@@ -121,6 +124,10 @@ elseif ($Ranked) {
 else {
     $mode = 'playtest'
     $name = "PrecisionArena-Playtest-$short"
+}
+if ($info.study) {
+    $mode = "internal-$mode"
+    $name = "INTERNAL-$name"
 }
 $modeRoot = Get-PlaytestDirectory $artifacts $mode
 $outDir = Get-PlaytestDirectory $modeRoot $BuildId

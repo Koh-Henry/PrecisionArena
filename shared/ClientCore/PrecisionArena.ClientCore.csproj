@@ -8,4 +8,13 @@
     <ProjectReference Include="../Simulation/PrecisionArena.Simulation.csproj" />
     <ProjectReference Include="../Protocol/PrecisionArena.Protocol.csproj" />
   </ItemGroup>
+  <ItemGroup Condition="'$(Configuration)' == 'ExportRelease' and ('$(PA_STUDY)' == 'ReviewA' or '$(PA_STUDY)' == 'ReviewB')">
+    <Compile Include="../../research/spikes/step3/ReviewTable.cs" Link="ReviewTable.cs" />
+  </ItemGroup>
+  <PropertyGroup Condition="'$(PA_STUDY)' == 'ReviewB'">
+    <DefineConstants>$(DefineConstants);PA_SECOND_EXPORT</DefineConstants>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(PA_PACKAGE_TRUST)' != ''">
+    <DefineConstants>$(DefineConstants);PA_NATIVE_COMPARATOR</DefineConstants>
+  </PropertyGroup>
 </Project>

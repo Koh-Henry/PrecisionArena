@@ -5,8 +5,11 @@ using System.Threading;
 
 namespace PrecisionArena.ClientCore;
 
-internal static class NativePolicy
+internal static partial class NativePolicy
 {
+    // Erased by the compiler outside the internal headless comparison copies.
+    static partial void Review(Recommend recommend);
+
     private static readonly object Gate = new();
 
     [StructLayout(LayoutKind.Sequential)]
@@ -50,6 +53,7 @@ internal static class NativePolicy
                     result.Group > RepairGroup.Protection || result.Reason > Observation.Missing ||
                     result.Action > RepairAction.ExtractMatchingPackage) return null;
                 health = Observation.Match;
+                Review(recommend);
                 return new(result.Group, result.Reason, result.Action);
             }
             finally { NativeLibrary.Free(module); }

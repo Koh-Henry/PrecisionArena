@@ -2,6 +2,7 @@
 param(
     [Parameter(Mandatory)][ValidateSet('Debug', 'Release')][string]$Configuration,
     [switch]$NativeAot,
+    [ValidateSet('ReviewA', 'ReviewB', 'Cost')][string]$Study,
     [ValidateSet('offline', 'loopback', 'hosted')][string]$IntegrityKind,
     [string]$PublicKey,
     [string]$EndpointDigest,
@@ -38,6 +39,10 @@ if (-not $godot -or -not (Test-Path -LiteralPath $godot -PathType Leaf)) {
 $commit = (git -C $root rev-parse HEAD).Trim()
 $dirty = [bool](git -C $root status --porcelain)
 if ($LASTEXITCODE -ne 0) { Fail 'could not check the source tree' }
+if ($Study -and ($cfg -ne 'release' -or !$Preserve -or $dirty -or
+        $Study -cnotin 'ReviewA','ReviewB','Cost' -or ($Study -like 'Review*' -and $IntegrityKind -and $IntegrityKind -ne 'offline'))) {
+    Fail 'study copies require a clean preserved release and offline review cases' 2
+}
 $buildId = [DateTime]::UtcNow.ToString("yyyyMMdd'T'HHmmss'Z'", [Globalization.CultureInfo]::InvariantCulture) + '-' + $commit.Substring(0, 7) + ($dirty ? '-dirty' : '')
 $trustSource = $null
 $integrity = $null
@@ -93,7 +98,9 @@ $started = [datetime]::UtcNow
 $oldPath = $env:PATH
 $previous = $env:PA_NATIVEAOT
 $previousTrust = $env:PA_PACKAGE_TRUST
+$previousStudy = $env:PA_STUDY
 try {
+    $env:PA_STUDY = $Study
     $env:PA_PACKAGE_TRUST = $trustSource
     $env:PA_NATIVEAOT = $NativeAot ? '1' : '0'
     if ($NativeAot) { $env:PATH = "$vs;$oldPath" }
@@ -105,6 +112,7 @@ finally {
     $env:PATH = $oldPath
     $env:PA_NATIVEAOT = $previous
     $env:PA_PACKAGE_TRUST = $previousTrust
+    $env:PA_STUDY = $previousStudy
 }
 
 # 4. The exporter can exit 0 without building (M0 saw it with no solution file), so check the log and the outputs too.
@@ -144,6 +152,7 @@ $info = [ordered]@{
     dirty        = $dirty
     config       = $cfg
     profile      = $profileName
+    study        = $Study
     integrity    = $integrity
     godotVersion = (& $godot --version | Select-Object -Last 1).Trim()
     dotnetSdk    = (dotnet --version).Trim()
