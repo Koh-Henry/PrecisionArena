@@ -14,6 +14,22 @@ public class RankedAuditTests
 
     private static RankedRoundRecord Completed => RankedScenarios.CompletedWithCharges();
 
+    [Fact]
+    public void The_advisory_claim_never_changes_targets_shots_charges_or_results()
+    {
+        var baseline = Completed;
+        foreach (string claim in new[] { "none", "checking", "files_match", "files_changed", "check_unavailable", "future claim" })
+        {
+            var actual = RankedScenarios.Completed(40, 30, claim);
+            Assert.Empty(RankedAudit.Verify(actual).Mismatches);
+            var expected = baseline with
+            {
+                Envelope = baseline.Envelope with { Claims = baseline.Envelope.Claims with { ProtectionStatus = claim } },
+            };
+            Assert.Equal(RankedRecordSerializer.Serialize(expected), RankedRecordSerializer.Serialize(actual));
+        }
+    }
+
     [Theory, MemberData(nameof(Scenarios))]
     public void Every_scenario_verifies(string name) => Assert.Empty(RankedAudit.Verify(RankedScenarios.Get(name)).Mismatches);
 

@@ -25,7 +25,7 @@ public sealed class RankedGameTests : IDisposable
         await WithHostAsync(GatedOperation.Save, async (server, store) =>
         {
             var environment = new LoopbackRankedEnvironment(server, Player);
-            await using var app = new RankedCoordinator(environment, new StopwatchClock(), "none");
+            await using var app = new RankedCoordinator(environment, new StopwatchClock(), () => "check_unavailable");
             long roundId = await PlayWithoutInputAsync(app, environment);
 
             await PumpUntilAsync(app, () => store.Entered.IsCompleted && app.Round.Waiting, timeoutSeconds: 120);
@@ -63,6 +63,11 @@ public sealed class RankedGameTests : IDisposable
             await CheckTopAsync(app);
         });
         VerifyRecords(completed: 1, aborted: 0);
+        using var db = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={DatabasePath};Mode=ReadOnly;Pooling=False");
+        db.Open();
+        using var command = db.CreateCommand();
+        command.CommandText = "SELECT protection_status FROM rounds";
+        Assert.Equal("check_unavailable", command.ExecuteScalar());
     }
 
     [Fact(Timeout = 150_000)]

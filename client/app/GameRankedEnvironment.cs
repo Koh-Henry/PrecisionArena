@@ -17,12 +17,9 @@ internal sealed class GameRankedEnvironment(PackageTrust? package = null) : IRan
     private const string? _editorCertificateDirectory = null;
 #endif
 
-    public RankedConfig ReadConfig()
-    {
-        var config = RankedConfig.Read(_executableDirectory, _editorCertificateDirectory);
-        package?.RequireEndpoint(config);
-        return config;
-    }
+    public RankedConfig ReadConfig() => package is null
+        ? RankedConfig.Read(_executableDirectory, _editorCertificateDirectory)
+        : RankedConfig.ReadPinned(_executableDirectory, package);
 
     public IRankedIdentity StartIdentity() => SteamworksIdentity.StartRanked();
 

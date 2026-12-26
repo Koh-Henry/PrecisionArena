@@ -303,7 +303,7 @@ public partial class SmokeTest
     private IEnumerable<bool> ProtectionLifecycle()
     {
         _scenario = "S12";
-        var spy = new SpyProtection();
+        var spy = new SpyProtection { Status = new(ProtectionState.Initializing, "signed", null) };
         Launch(protection: spy);
         foreach (bool s in StartRound())
         {
@@ -311,6 +311,9 @@ public partial class SmokeTest
         }
 
         long round = Screen<PracticeScreen>().RoundId;
+        spy.Status = new(ProtectionState.Degraded, "signed", "missing") { Claim = "files_changed" };
+        yield return true;
+        Check(Router.Current is PracticeScreen, "package warning interrupted practice");
         Key(Godot.Key.Escape);
         foreach (bool s in WaitFor<MainMenu>())
         {
@@ -318,6 +321,7 @@ public partial class SmokeTest
         }
 
         yield return true;
+        Check(Screen<MainMenu>().Message?.Contains("You can still practice.") == true, "deferred package warning missing");
         Click(Ui.Centre(Screen<MainMenu>().StartButton));
         foreach (bool s in WaitFor<PracticeScreen>())
         {
@@ -333,6 +337,16 @@ public partial class SmokeTest
 
         yield return true;
         Check(string.Join(",", spy.Calls) == $"init,begin {round},end {round}", $"calls were {string.Join(",", spy.Calls)}");
+        Check(Screen<MainMenu>().Message?.Contains("You can still practice.") != true, "package warning repeated");
+
+        var delayed = new SpyProtection { Status = new(ProtectionState.Initializing, "signed", null) };
+        Launch(protection: delayed);
+        Router.ShowMenu("Save unconfirmed.");
+        for (int i = 0; i < 4; i++) yield return true;
+        delayed.Status = new(ProtectionState.Failed, "signed", "timeout");
+        for (int i = 0; i < 90 && Screen<MainMenu>().Message == "Save unconfirmed."; i++) yield return true;
+        Check(Screen<MainMenu>().MessageLabel?.Text == "Save unconfirmed.\nThe game couldn't check its files. You can still practice.",
+            "file check lost an existing save warning");
 
         Launch(protection: new SpyProtection { ThrowOnBegin = true });
         foreach (bool s in StartRound())
@@ -715,7 +729,7 @@ public partial class SmokeTest
 
         public List<string> Calls { get; } = new();
 
-        public ProtectionStatus Status { get; } = new(ProtectionState.Active, "spy", null);
+        public ProtectionStatus Status { get; set; } = new(ProtectionState.Active, "spy", null) { Claim = "none" };
 
         public void Initialize() => Calls.Add("init");
 

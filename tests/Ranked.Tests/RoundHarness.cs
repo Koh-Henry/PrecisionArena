@@ -17,7 +17,7 @@ internal sealed class RoundHarness
 
     private int _nextSequence;
 
-    public RoundHarness()
+    public RoundHarness(string protection = "none")
     {
         var pings = Enumerable.Range(0, 8)
             .Select(i => new PingSample(StartUs - 2_000_000 + (i * 250_000), StartUs - 2_000_000 + (i * 250_000) + 30_000))
@@ -28,7 +28,7 @@ internal sealed class RoundHarness
             76561198000000001UL,
             RankedBoard.CurrentId,
             TimingRules.V1,
-            new ClientClaims("test-build", "none", 2),
+            new ClientClaims("test-build", protection, 2),
             pings,
             RankedTransports.Wss);
         Round = new RankedRound(Setup, StartUs);
@@ -42,9 +42,9 @@ internal sealed class RoundHarness
     public long NowUs { get; private set; }
 
     /// <summary>A harness whose round has just spawned target 0.</summary>
-    public static RoundHarness Running()
+    public static RoundHarness Running(string protection = "none")
     {
-        var h = new RoundHarness();
+        var h = new RoundHarness(protection);
         h.Advance(StartUs + RankedRound.CountdownUs);
         return h;
     }

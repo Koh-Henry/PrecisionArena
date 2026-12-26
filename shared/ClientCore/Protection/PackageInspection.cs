@@ -46,7 +46,6 @@ public static class PackageInspection
     {
         var core = Observation.Match;
         var ranked = kind == "offline" ? Observation.NotApplicable : Observation.Match;
-        var protection = Observation.Match;
         var library = Observe(() => { root.HoldLibrary(); return Observation.Match; });
         var policy = manifest.Files.Single(f => f.Path == PackageManifest.Policy);
         byte[] buffer = new byte[128 * 1024];
@@ -71,18 +70,18 @@ public static class PackageInspection
             core = Worst(core, Observe(() => Unexpected(root.Root, PackageManifest.Library, manifest, token)));
 
         RepairRecommendation? repair = null;
-        protection = Observe(() =>
+        var protection = Observe(() =>
         {
             using var locked = root.Read(policy.Path);
             var observed = Compare(policy, locked, buffer, token);
             if (observed != Observation.Match) return observed;
             token.ThrowIfCancellationRequested();
             // The handle denies writes and deletion until the fixed, verified module has been released.
-            repair = NativePolicy.Evaluate(Path.Combine(root.Root, PackageManifest.Policy), core, ranked);
-            return repair is null ? Observation.Unreadable : Observation.Match;
+            repair = NativePolicy.Evaluate(Path.Combine(root.Root, PackageManifest.Policy), core, ranked, out var health);
+            return health;
         });
 
-        var worst = Worst(core, Worst(ranked, protection));
+        var worst = Worst(core, ranked == Observation.NotApplicable ? protection : Worst(ranked, protection));
         string claim = worst switch
         {
             Observation.Match or Observation.NotApplicable => "files_match",

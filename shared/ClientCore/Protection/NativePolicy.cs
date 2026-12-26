@@ -23,31 +23,42 @@ internal static class NativePolicy
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
     private delegate int Recommend(uint abi, Observation core, Observation ranked, Observation protection, out Result result, uint size);
 
-    public static RepairRecommendation? Evaluate(string path, Observation core, Observation ranked)
+    public static RepairRecommendation? Evaluate(string path, Observation core, Observation ranked, out Observation health)
     {
+        health = Observation.Unreadable;
         if (!OperatingSystem.IsWindows() || RuntimeInformation.ProcessArchitecture != Architecture.X64 || !Monitor.TryEnter(Gate))
             return null;
         try
         {
             const uint searchSystem32 = 0x800;
-            if (GetModuleHandleW(PackageManifest.Policy) != 0 || File.Exists(Environment.ProcessPath + ".local"))
+            string redirect = Environment.ProcessPath + ".local";
+            if (GetModuleHandleW(PackageManifest.Policy) != 0 || File.Exists(redirect) || Directory.Exists(redirect))
                 return null;
             nint module = LoadLibraryExW(path, 0, searchSystem32);
             if (module == 0) return null;
             try
             {
-                if (!NativeLibrary.TryGetExport(module, "pa_policy_version", out var version)
-                    || Marshal.GetDelegateForFunctionPointer<Version>(version)() != 1
-                    || !NativeLibrary.TryGetExport(module, "pa_recommend", out var entry)) return null;
+                if (!NativeLibrary.TryGetExport(module, "pa_policy_version", out var version)) return null;
+                if (Marshal.GetDelegateForFunctionPointer<Version>(version)() != 1)
+                {
+                    health = Observation.WrongVersion;
+                    return null;
+                }
+                if (!NativeLibrary.TryGetExport(module, "pa_recommend", out var entry)) return null;
                 var recommend = Marshal.GetDelegateForFunctionPointer<Recommend>(entry);
                 if (recommend(1, core, ranked, Observation.Match, out var result, 12) != 0 ||
                     result.Group > RepairGroup.Protection || result.Reason > Observation.Missing ||
                     result.Action > RepairAction.ExtractMatchingPackage) return null;
+                health = Observation.Match;
                 return new(result.Group, result.Reason, result.Action);
             }
             finally { NativeLibrary.Free(module); }
         }
-        catch (Exception e) when (e is not OutOfMemoryException) { return null; }
+        catch (Exception e) when (e is not OutOfMemoryException)
+        {
+            health = Observation.Unreadable;
+            return null;
+        }
         finally { Monitor.Exit(Gate); }
     }
 

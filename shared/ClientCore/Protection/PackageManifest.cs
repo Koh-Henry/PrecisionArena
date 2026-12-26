@@ -11,7 +11,7 @@ namespace PrecisionArena.ClientCore;
 /// <summary>Public constants compiled into one export. The install cannot select its own key or destination.</summary>
 public sealed record PackageTrust(string BuildId, string Kind, string PublicKey, string EndpointDigest)
 {
-    public void RequireEndpoint(RankedConfig config)
+    internal void RequireEndpoint(RankedConfig config)
     {
         var address = config.Endpoint;
         var text = FormattableString.Invariant($"{address.Host}|{address.Port}|{address.CertificatePin}");

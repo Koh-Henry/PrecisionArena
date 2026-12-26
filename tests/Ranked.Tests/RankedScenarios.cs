@@ -34,9 +34,9 @@ internal static class RankedScenarios
     /// </summary>
     public static RankedRoundRecord SparseCompletedWithCharges() => Completed(hitTick: 600, missTick: 500);
 
-    private static RankedRoundRecord Completed(int hitTick, int missTick)
+    internal static RankedRoundRecord Completed(int hitTick, int missTick, string protection = "none")
     {
-        var h = RoundHarness.Running();
+        var h = RoundHarness.Running(protection);
         var pings = new PingFeed(h.Round);
         int k = 0;
         int roundTick = 0;

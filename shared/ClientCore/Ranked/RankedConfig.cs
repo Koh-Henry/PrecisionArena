@@ -32,6 +32,20 @@ public sealed partial record RankedConfig(RankedServerEndpoint Endpoint, string 
     {
         var path = Path.Combine(editorCertificateDirectory ?? executableDirectory, "ranked_server.json");
         using var file = File.OpenRead(path);
+        return ReadStream(file);
+    }
+
+    public static RankedConfig ReadPinned(string executableDirectory, PackageTrust trust)
+    {
+        using var directory = new PackageDirectory(executableDirectory);
+        using var file = directory.Read("ranked_server.json");
+        var config = ReadStream(file);
+        trust.RequireEndpoint(config);
+        return config;
+    }
+
+    private static RankedConfig ReadStream(Stream file)
+    {
         Span<byte> bytes = stackalloc byte[MaxBytes + 1];
         int count = file.ReadAtLeast(bytes, bytes.Length, throwOnEndOfStream: false);
         return Parse(bytes[..count]);

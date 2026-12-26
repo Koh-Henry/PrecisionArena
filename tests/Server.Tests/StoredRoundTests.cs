@@ -2,6 +2,7 @@ using System;
 using System.Buffers.Binary;
 using System.IO;
 using System.IO.Compression;
+using System.Linq;
 using System.Security.Cryptography;
 using System.Text;
 using Microsoft.Data.Sqlite;
@@ -16,6 +17,33 @@ public sealed class StoredRoundTests
     private const string Aborted = "aborted_in_countdown";
     private const string Completed = "completed_with_charges";
     private static readonly DateTimeOffset Finished = DateTimeOffset.FromUnixTimeMilliseconds(123456789);
+
+    [Fact]
+    public void Opaque_claims_survive_audit_without_changing_eligibility_or_breaking_ties()
+    {
+        using var file = new RankedFileFixture();
+        var store = new RankedStore(file.Database);
+        var round = RankedFileFixture.Read(Completed);
+        string[] claims = ["files_changed", "check_unavailable", "none", "future claim", "checking", "files_match"];
+        for (int i = 0; i < claims.Length; i++)
+        {
+            ulong player = (ulong)(100 - i);
+            long id = i + 1;
+            var envelope = round.Envelope with
+            {
+                SteamId = player, RoundId = id,
+                Shots = round.Envelope.Shots.Select(s => s with { ClaimedRoundId = id }).ToArray(),
+                Claims = round.Envelope.Claims with { ProtectionStatus = claims[i] },
+            };
+            Assert.False(store.CheckIn(player, Finished).Blocked);
+            Assert.Equal(new SaveReceipt(true, i + 1), store.Save(round with { Envelope = envelope }, Finished));
+            using var db = file.Database.Open(true);
+            Assert.Empty(StoredAudit.Check(db, id));
+            Assert.Equal(claims[i], Scalar(db, "SELECT protection_status FROM rounds ORDER BY seq DESC LIMIT 1"));
+        }
+        var board = store.ReadBoard(100, null);
+        Assert.Equal(Enumerable.Range(0, claims.Length).Select(i => (ulong)(100 - i)), board.Entries.Select(e => e.SteamId));
+    }
 
     [Theory]
     [InlineData(Aborted, "aborted", "restart", null, null)]

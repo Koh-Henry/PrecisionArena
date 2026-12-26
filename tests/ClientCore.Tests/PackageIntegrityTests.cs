@@ -94,11 +94,17 @@ public sealed class PackageIntegrityTests : IDisposable
         string digest = Convert.ToHexStringLower(SHA256.HashData(Encoding.ASCII.GetBytes($"127.0.0.1|7443|{pin}")));
         var trust = Trust with { Kind = "loopback", EndpointDigest = digest };
         var config = new RankedConfig(new("127.0.0.1", 7443, pin), Trust.BuildId);
-        trust.RequireEndpoint(config);
-        Assert.Throws<InvalidDataException>(() => Trust.RequireEndpoint(config));
-        Assert.Throws<InvalidDataException>(() => trust.RequireEndpoint(config with { BuildId = "other" }));
-        Assert.Throws<InvalidDataException>(() => trust.RequireEndpoint(config with { Endpoint = new("127.0.0.2", 7443, pin) }));
-        Assert.Throws<InvalidDataException>(() => trust.RequireEndpoint(config with { Endpoint = new("127.0.0.1", 7443, new string('b', 64)) }));
+        string path = PathOf("ranked_server.json");
+        string json = $$"""{"host":"127.0.0.1","port":7443,"pin":"{{pin}}","buildId":"build-1"}""";
+        File.WriteAllText(path, json);
+        Assert.Equal(config, RankedConfig.ReadPinned(_directory.FullName, trust));
+        Assert.Throws<InvalidDataException>(() => RankedConfig.ReadPinned(_directory.FullName, Trust));
+        foreach (string changed in new[] { json.Replace("build-1", "other"), json.Replace("127.0.0.1", "127.0.0.2"),
+                     json.Replace("7443", "8443"), json.Replace(pin, new string('b', 64)) })
+        {
+            File.WriteAllText(path, changed);
+            Assert.Throws<InvalidDataException>(() => RankedConfig.ReadPinned(_directory.FullName, trust));
+        }
     }
 
     public void Dispose()
