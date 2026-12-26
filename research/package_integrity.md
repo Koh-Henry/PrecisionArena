@@ -29,7 +29,7 @@ All seven offline files are covered, including the executable, game library, pac
 | [Policy comparison](../tests/NativePolicy.Tests/policy_test.cpp) | MSVC x64 `/MT`, only KERNEL32.dll listed by dumpbin. All 216 vectors matched. Rejected unsupported ABI, invalid values, null and short output. |
 | [Windows loader](../tools/test_policy.ps1) | Rejected a different ABI and handled an explicit error. Changed Ranked and core files selected the appropriate action. A missing core file took precedence. A junction yielded unavailable. Restoring the original directory recovered a match. |
 | [Client](../tests/ClientCore.Tests/PackageIntegrityTests.cs) and [ZIP](../tests/DevTools.Tests/SignedPackageTests.cs) | Wrong signer, altered bytes, mismatched build, unsupported versions, unsafe or duplicate names, invalid sizes, locked files, extra executables, changed DLL and PCK, policy and SDK digest mismatches, endpoint changes, timeout and late completion covered. |
-| [Packaged game](../tools/test_integrity_package.ps1) | Disposable loopback copies launched from an unrelated directory with existing History. Bad signature gave unavailable. Removed or changed policy gave changed with no recommendation. Changed notices selected ExtractGame and changed config selected RestoreRanked. Restoring all files recovered a match. A forced rebuild with another key failed and preserved the previous ZIP hash. |
+| [Packaged game](../tools/test_integrity_package.ps1) | All three profiles launched from an unrelated directory with existing History. Bad signatures gave `check_unavailable`. Removed or changed policies gave `files_changed` with no recommendation. Changed notices selected ExtractGame and changed Ranked configs selected RestoreRanked. Restoring all files recovered a match. Forced rebuilds with another key failed and preserved the previous ZIP hashes. |
 | [Godot smoke](../client/diagnostics/SmokeTest.Practice.cs) | A change during play appeared once on returning to the menu. Another practice round started. A delayed failure preserved a save warning. |
 | [Ranked replay](../tests/Ranked.Tests/RankedAuditTests.cs) and [storage](../tests/Server.Tests/StoredRoundTests.cs) | Identical deterministic rounds for all five claims and an unknown value differed only in the claim. An asserted match had no advantage. Ties retained insertion order and all six records passed audit. |
 | [Full round](../tests/Ranked.IntegrationTests/RankedGameTests.cs) | The loopback test identity completed a channel round with `check_unavailable`, received an official result after commit, recovered its best after host restart and passed audit. The database contained the original claim. |
@@ -41,11 +41,11 @@ Each row identifies the exact clean export. The hosted rehearsal used the reserv
 
 | Kind | Build ID | ZIP bytes | SHA-256 |
 | --- | --- | ---: | --- |
-| Offline | `20261226T085911Z-653e298` | 50,671,516 | `318ed11cded88d743babbd1f17d411fab66f8e4fde700eccb7aace095af235bd` |
+| Offline | `20261226T091522Z-baae397` | 50,671,720 | `61f35908e4cb934e286efbd38ed6452788ce51430aaf30669737e221968d38d6` |
 | Loopback | `20261226T090400Z-247ce96` | 50,826,032 | `633c73bf9e0ec089d203d75cb8cce840d27f106294e2a4da6c473a18d82172e1` |
 | Hosted rehearsal | `20261226T090607Z-1993673` | 50,826,195 | `31c3acfb4d8caf25b055598e956d8a2706f9dbb0d91f1f91f4c0a69d82acbd65` |
 
-The first offline build predates the pinned reader refinement and distinct wrong-ABI reason. Ordinary `20261226T090916Z-fae4280` and AOT-only `20261226T091012Z-fae4280` exports both reported `none` after the signed builds. Local logs are under `artifacts/spikes/step2/` and the preserved inputs under `artifacts/baselines/<buildId>/`.
+The table uses the final offline rebuild. The three revisions have identical client, shared library and native policy sources. Ordinary `20261226T090916Z-fae4280` and AOT-only `20261226T091012Z-fae4280` exports both reported `none` after the signed builds. Local logs are under `artifacts/spikes/step2/` and the preserved inputs under `artifacts/baselines/<buildId>/`.
 
 ## Limits and next decision
 
