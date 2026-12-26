@@ -10,19 +10,23 @@ using PrecisionArena.Protocol;
 namespace PrecisionArena.ClientCore;
 
 /// <summary>The endpoint and build identity selected before requesting a Steam ticket.</summary>
-public sealed record RankedConfig(RankedServerEndpoint Endpoint, string BuildId)
+public sealed partial record RankedConfig(RankedServerEndpoint Endpoint, string BuildId)
 {
     private const int MaxBytes = 4096;
     private sealed record ConfigFile(string Host, int Port, string Pin, string BuildId);
 
-    private static readonly JsonSerializerOptions Options = new()
+    [JsonSourceGenerationOptions(GenerationMode = JsonSourceGenerationMode.Metadata)]
+    [JsonSerializable(typeof(ConfigFile))]
+    private sealed partial class ConfigJsonContext : JsonSerializerContext;
+
+    private static readonly ConfigJsonContext Json = new(new JsonSerializerOptions
     {
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
         AllowDuplicateProperties = false,
         UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow,
         RespectRequiredConstructorParameters = true,
         RespectNullableAnnotations = true,
-    };
+    });
 
     public static RankedConfig Read(string executableDirectory, string? editorCertificateDirectory)
     {
@@ -43,7 +47,7 @@ public sealed record RankedConfig(RankedServerEndpoint Endpoint, string BuildId)
         ConfigFile? config;
         try
         {
-            config = JsonSerializer.Deserialize<ConfigFile>(utf8, Options);
+            config = JsonSerializer.Deserialize(utf8, Json.ConfigFile);
         }
         catch (JsonException)
         {

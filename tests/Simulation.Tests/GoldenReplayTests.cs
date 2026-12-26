@@ -1,6 +1,8 @@
 using System;
 using System.IO;
 using System.Linq;
+using System.Text;
+using System.Text.Json;
 using PrecisionArena.Simulation;
 using Xunit;
 
@@ -53,11 +55,21 @@ public class GoldenReplayTests
     [MemberData(nameof(RoundFixtureNames))]
     public void Golden_round_replays_with_zero_mismatches(string name)
     {
-        ReplayRecord record = ReplaySerializer.Deserialize(ReadFixture(name));
+        byte[] fixture = ReadFixture(name);
+        ReplayRecord record = ReplaySerializer.Deserialize(fixture);
 
         ReplayReport report = ReplayRunner.Run(record);
 
         Assert.True(report.Passed, $"{name}: {string.Join(" | ", report.Mismatches)}");
+        // Four independent fixtures have compact array entries. Normalize whitespace
+        // without going through the replay model, preserving property order and token types.
+        using var stream = new MemoryStream();
+        using (var writer = new Utf8JsonWriter(stream, new JsonWriterOptions { Indented = true, NewLine = "\n" }))
+        {
+            JsonElement.Parse(fixture).WriteTo(writer);
+        }
+
+        Assert.Equal(Encoding.UTF8.GetString(stream.ToArray()), ReplaySerializer.Serialize(record));
     }
 
     [Fact]

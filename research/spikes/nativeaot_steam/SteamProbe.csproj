@@ -1,0 +1,16 @@
+<Project Sdk="Godot.NET.Sdk/4.7.2">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <EnableDynamicLoading>true</EnableDynamicLoading>
+    <RootNamespace>PrecisionArena.Research.SteamProbe</RootNamespace>
+    <PublishAot Condition="'$(PA_PROBE_AOT)' == '1'">true</PublishAot>
+    <TrimmerSingleWarn>false</TrimmerSingleWarn>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../../shared/ClientCore.Steam/PrecisionArena.ClientCore.Steam.csproj" />
+    <ProjectReference Include="../../../shared/ClientCore.Channel/PrecisionArena.ClientCore.Channel.csproj" />
+    <Compile Include="../../../client/session/MonotonicSessionClock.cs" Link="MonotonicSessionClock.cs" />
+    <TrimmerRootAssembly Include="GodotSharp" />
+    <TrimmerRootAssembly Include="$(TargetName)" />
+  </ItemGroup>
+</Project>

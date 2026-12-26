@@ -8,6 +8,18 @@
 
 The practice zip is `artifacts/playtest/<buildId>/PrecisionArena-Playtest-<sha7>.zip`. Each mode leaves a `.sha256` checksum and an extracted copy beside the zip.
 
+## Opt-in NativeAOT research build
+
+The ordinary release remains the default. For [Step 1B](../../research/nativeaot_client.md), install the MSVC x64 build tools and Windows SDK. Use the preserved Windows x64 Release build ID for both package modes.
+
+```powershell
+pwsh tools/export_windows.ps1 -Configuration Release -NativeAot -Preserve
+$build = (Get-Content artifacts/windows-x64-nativeaot.build-info.json -Raw | ConvertFrom-Json).buildId
+pwsh tools/package_playtest.ps1 -BuildId $build
+```
+
+Use this same `$build` with the Ranked commands below. The native and ordinary exports have separate output folders. Keep the publish log, symbols, managed linker inputs and build record private. Recheck a native export with `tools/inventory_export.ps1 -Path artifacts/windows-x64-nativeaot -Configuration NativeAot -BuildId $build -NativeInputs "artifacts/baselines/$build/symbols/native-inputs"`. For rollback, select the compatible ordinary release ID.
+
 ## Local Ranked playtest
 
 Use a matching game and server build. Set `PRECISION_ARENA_STEAMWORKS` to the [pinned Valve SDK](../../docs/toolchain-manifest.md#steamworks) `redistributable_bin` directory. Reuse the public pin for the server's existing development certificate. Keep the PFX, database and logs private.

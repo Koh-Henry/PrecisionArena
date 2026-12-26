@@ -76,7 +76,7 @@ public sealed record MemorySection(MemorySnapshot Start, MemorySnapshot End);
 
 public sealed record RenderSection(HistogramSummary CpuUs, HistogramSummary GpuUs);
 
-/// <summary>Schema v1. Holds nothing that is not already in history or the replay, apart from the input samples.</summary>
+/// <summary>Schema v2 local report with optional input samples.</summary>
 public sealed record DiagnosticsReport(
     int SchemaVersion,
     long RoundId,
@@ -94,13 +94,17 @@ public sealed record DiagnosticsReport(
     RenderSection? Render,
     IReadOnlyList<double[]>? Samples);
 
+[JsonSourceGenerationOptions(GenerationMode = JsonSourceGenerationMode.Metadata)]
+[JsonSerializable(typeof(DiagnosticsReport))]
+internal sealed partial class DiagnosticsJsonContext : JsonSerializerContext;
+
 /// <summary>Strict JSON for diagnostics reports, read back as untrusted input (size limit first).</summary>
 public static class DiagnosticsSerializer
 {
     public const int SchemaVersion = 2;
     public const int MaxBytes = 8 * 1024 * 1024;
 
-    private static readonly JsonSerializerOptions Options = new()
+    private static readonly DiagnosticsJsonContext Json = new(new JsonSerializerOptions
     {
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
         WriteIndented = true,
@@ -111,9 +115,9 @@ public static class DiagnosticsSerializer
         RespectRequiredConstructorParameters = true,
         MaxDepth = 8,
         AllowDuplicateProperties = false,
-    };
+    });
 
-    public static byte[] Serialize(DiagnosticsReport report) => JsonSerializer.SerializeToUtf8Bytes(report, Options);
+    public static byte[] Serialize(DiagnosticsReport report) => JsonSerializer.SerializeToUtf8Bytes(report, Json.DiagnosticsReport);
 
     /// <summary>Throws <see cref="InvalidDataException"/> for anything that is not a current-schema report within the size limit.</summary>
     public static DiagnosticsReport Parse(byte[] utf8)
@@ -127,7 +131,7 @@ public static class DiagnosticsSerializer
         DiagnosticsReport? report;
         try
         {
-            report = JsonSerializer.Deserialize<DiagnosticsReport>(utf8, Options);
+            report = JsonSerializer.Deserialize(utf8, Json.DiagnosticsReport);
         }
         catch (JsonException ex)
         {

@@ -93,6 +93,31 @@ public class ChannelRoundTests
         Assert.Empty(StoredRounds.AuditFailures(server.Store));
     }
 
+    [Theory]
+    [InlineData(true, "steamInvalid")]
+    [InlineData(false, "connectionLost")]
+    public async Task Closing_wss_mid_channel_round_preserves_the_server_observed_reason(bool withdrawn, string expectedReason)
+    {
+        await using var server = await TestServer.StartAsync();
+        await using var game = await ChannelGame.StartAsync(server);
+        var round = await ChannelRound.StartAsync(game.Channel);
+        await round.NextAsync<TargetSpawnedMessage>();
+
+        // Only the server's verifier can establish that Steam withdrew the ticket before the socket closed.
+        if (withdrawn)
+        {
+            server.Verifier.Withdraw(Player, "AuthTicketCanceled");
+        }
+
+        await game.Wss.DisposeAsync();
+
+        var record = await StoredRecordAsync(server, Timeout);
+        var envelope = record.Envelope;
+        Assert.Equal((round.Id, RankedTransports.Channel), (envelope.RoundId, envelope.Transport));
+        Assert.Equal((Simulation.RoundState.Aborted, expectedReason), (envelope.End.Terminal, envelope.End.AbortReason));
+        Assert.Empty(StoredRounds.AuditFailures(server.Store));
+    }
+
     [Fact]
     public async Task Channel_silence_aborts_the_round_as_connection_lost()
     {

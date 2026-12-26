@@ -1,0 +1,15 @@
+config_version=5
+
+[application]
+
+config/name="PrecisionArena Steam probe"
+run/main_scene="res://main.tscn"
+config/features=PackedStringArray("4.7", "C#", "GL Compatibility")
+
+[dotnet]
+
+project/assembly_name="SteamProbe"
+
+[rendering]
+
+renderer/rendering_method="gl_compatibility"

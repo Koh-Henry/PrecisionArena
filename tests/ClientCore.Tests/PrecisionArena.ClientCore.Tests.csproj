@@ -3,6 +3,8 @@
     <TargetFramework>net10.0</TargetFramework>
     <IsPackable>false</IsPackable>
     <IsTestProject>true</IsTestProject>
+    <!-- Exercise the same JSON paths as the NativeAOT game, even on the regular test runner. -->
+    <JsonSerializerIsReflectionEnabledByDefault>false</JsonSerializerIsReflectionEnabledByDefault>
     <!-- Only the test projects consume packages, so only they lock (see the Simulation.Tests csproj). -->
     <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
     <RootNamespace>PrecisionArena.ClientCore.Tests</RootNamespace>

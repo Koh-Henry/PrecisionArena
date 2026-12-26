@@ -432,6 +432,7 @@
     ],
     "release": [
       "**/*.pdb",
+      "**/*.map",
       "PrecisionArena.console.exe"
     ]
   },
@@ -473,6 +474,15 @@
   "pck": {
     "denied": [
       "res://diagnostics/**",
+      "**/tests/**",
+      "**/fixtures/**",
+      "**/*.dll",
+      "**/*.pdb",
+      "**/*.map",
+      "**/*.pfx",
+      "**/*.key",
+      "**/steam_appid.txt",
+      "**/ranked_server.json",
       "**/*.csproj",
       "**/*.sln",
       "res://export_presets.cfg",

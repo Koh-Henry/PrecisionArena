@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using PrecisionArena.ClientCore;
 
 namespace PrecisionArena.DevTools;
 
@@ -14,9 +15,9 @@ public static class Cli
 
     public const string Usage = """
         usage:
-          devtools inventory <dir> --config debug|release --out <file> [--build-id <id>]
-          devtools check-export <dir> --config debug|release --allowlist <file> --out <file> [--build-id <id>]
-          devtools check-ranked-package <archive> --baseline <zip> --build-id <id>
+          devtools inventory <dir> --config debug|release|nativeaot --out <file> [--build-id <id>]
+          devtools check-export <dir> --config debug|release|nativeaot --allowlist <file> --out <file> [--build-id <id>] [--native-inputs <dir>]
+          devtools check-ranked-package <archive> --baseline <zip> --build-id <id> [--host <host> --port <port> --pin <pin>]
           devtools allowlist-update <dir> --config debug|release --allowlist <file>
           devtools inspect <assembly.dll>
           devtools bench [--rounds <n>] [--warmup <n>] [--out <file>] [--build-id <id>]
@@ -75,13 +76,13 @@ public static class Cli
 
     private static int CheckExport(CliArgs args, TextWriter output)
     {
-        args.Allow("config", "allowlist", "out", "build-id");
+        args.Allow("config", "allowlist", "out", "build-id", "native-inputs");
         string dir = args.Single("<dir>");
         string config = args.Config();
         string outPath = args.Required("out");
         ExportAllowlist allowlist = ExportAllowlist.Load(args.Required("allowlist"));
         ExportInventory inventory = ExportInventory.Build(dir, config, args.Optional("build-id") ?? "unknown");
-        ExportCheckReport report = ExportChecker.Check(dir, inventory, allowlist);
+        ExportCheckReport report = ExportChecker.Check(dir, inventory, allowlist, args.Optional("native-inputs"));
         DevJson.Write(outPath, report);
         foreach (Violation v in report.Violations)
         {
@@ -94,8 +95,16 @@ public static class Cli
 
     private static int CheckRankedPackage(CliArgs args, TextWriter output)
     {
-        args.Allow("baseline", "build-id");
-        var violations = RankedPackage.Check(args.Single("<archive>"), args.Required("baseline"), args.Required("build-id"));
+        args.Allow("baseline", "build-id", "host", "port", "pin");
+        RankedServerEndpoint? endpoint = null;
+        if (args.Optional("host") is not null || args.Optional("port") is not null || args.Optional("pin") is not null)
+        {
+            if (!int.TryParse(args.Required("port"), out int port) || port is < 1 or > 65535)
+                throw new UsageException("invalid --port");
+            endpoint = new RankedServerEndpoint(args.Required("host"), port, args.Required("pin"));
+        }
+
+        var violations = RankedPackage.Check(args.Single("<archive>"), args.Required("baseline"), args.Required("build-id"), endpoint);
         foreach (Violation v in violations)
         {
             output.WriteLine($"VIOLATION {v.Rule} {v.Path}: {v.Detail}");
@@ -259,6 +268,6 @@ public sealed class CliArgs
     public string Config()
     {
         string config = Required("config");
-        return ExportConfigs.IsValid(config) ? config : throw new UsageException($"--config must be debug or release, got '{config}'");
+        return ExportConfigs.IsValid(config) ? config : throw new UsageException($"--config must be debug, release or nativeaot, got '{config}'");
     }
 }

@@ -9,6 +9,10 @@ namespace PrecisionArena.ClientCore;
 
 public sealed record HistoryDocument(int SchemaVersion, IReadOnlyList<PracticeSummary> Summaries);
 
+[JsonSourceGenerationOptions(GenerationMode = JsonSourceGenerationMode.Metadata)]
+[JsonSerializable(typeof(HistoryDocument))]
+internal sealed partial class HistoryJsonContext : JsonSerializerContext;
+
 public enum HistoryParseKind { Valid, NewerSchema, Invalid }
 
 public sealed record HistoryParse(HistoryParseKind Kind, IReadOnlyList<PracticeSummary> Summaries, string? Error)
@@ -23,7 +27,7 @@ public static class HistoryJson
     public const int MaxBytes = 2 * 1024 * 1024;
     public const int MaxCount = 3_601_024;
 
-    private static readonly JsonSerializerOptions Options = new()
+    private static readonly HistoryJsonContext Json = new(new JsonSerializerOptions
     {
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
         WriteIndented = true,
@@ -34,7 +38,7 @@ public static class HistoryJson
         RespectRequiredConstructorParameters = true,
         MaxDepth = 8,
         AllowDuplicateProperties = false,
-    };
+    });
 
     private static readonly HashSet<string> AbortReasons = new(StringComparer.Ordinal)
     {
@@ -47,7 +51,7 @@ public static class HistoryJson
     };
 
     public static byte[] Serialize(IReadOnlyList<PracticeSummary> summaries) =>
-        JsonSerializer.SerializeToUtf8Bytes(new HistoryDocument(SchemaVersion, summaries), Options);
+        JsonSerializer.SerializeToUtf8Bytes(new HistoryDocument(SchemaVersion, summaries), Json.HistoryDocument);
 
     public static HistoryParse Parse(byte[] utf8)
     {
@@ -65,7 +69,7 @@ public static class HistoryJson
                 return new HistoryParse(HistoryParseKind.NewerSchema, Array.Empty<PracticeSummary>(), null);
             }
 
-            document = JsonSerializer.Deserialize<HistoryDocument>(utf8, Options);
+            document = JsonSerializer.Deserialize(utf8, Json.HistoryDocument);
         }
         catch (JsonException ex)
         {

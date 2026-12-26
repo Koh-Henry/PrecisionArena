@@ -239,6 +239,17 @@ public class DiagnosticsSerializationTests
     }
 
     [Fact]
+    public void Timing_report_without_samples_preserves_null_and_rejects_duplicate_properties()
+    {
+        byte[] bytes = DiagnosticsSerializer.Serialize(Report(0) with { Samples = null, Render = null });
+        DiagnosticsReport decoded = DiagnosticsSerializer.Parse(bytes);
+        Assert.Null(decoded.Samples);
+        Assert.Equal(bytes, DiagnosticsSerializer.Serialize(decoded));
+        string duplicate = Encoding.UTF8.GetString(bytes).Insert(1, "\"schemaVersion\":2,");
+        Assert.Throws<InvalidDataException>(() => DiagnosticsSerializer.Parse(Encoding.UTF8.GetBytes(duplicate)));
+    }
+
+    [Fact]
     public void A_full_sample_buffer_stays_under_the_size_limit()
     {
         byte[] bytes = DiagnosticsSerializer.Serialize(Report(BoundedInputRecorder.DefaultCapacity));

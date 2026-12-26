@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Reflection.PortableExecutable;
 
 namespace PrecisionArena.DevTools;
 
@@ -20,17 +21,24 @@ public static class ExportChecker
 
     private static readonly Glob ProjectAssembly = new("data_*/PrecisionArena.*.dll");
 
-    public static ExportCheckReport Check(string directory, ExportInventory inventory, ExportAllowlist allowlist)
+    public static ExportCheckReport Check(string directory, ExportInventory inventory, ExportAllowlist allowlist, string? nativeInputs = null)
     {
         ArgumentNullException.ThrowIfNull(inventory);
         ArgumentNullException.ThrowIfNull(allowlist);
         string root = Path.GetFullPath(directory);
         string config = inventory.Config;
-        bool release = config == ExportConfigs.Release;
         var violations = new List<Violation>();
         CheckFiles(inventory, allowlist, config, violations);
         HashSet<string>? pckPaths = CheckPck(inventory, allowlist, violations);
-        CheckAssemblies(root, inventory, allowlist, release, pckPaths, violations);
+        if (config == ExportConfigs.NativeAot)
+        {
+            CheckNative(root, inventory, allowlist, nativeInputs, pckPaths, violations);
+        }
+        else
+        {
+            var assemblies = inventory.Files.Where(f => ProjectAssembly.IsMatch(f.Path));
+            CheckAssemblies(root, assemblies, allowlist, config == ExportConfigs.Release, pckPaths, violations);
+        }
         return new ExportCheckReport(ExportCheckReport.CurrentSchema, inventory.BuildId, config, violations.Count == 0, violations);
     }
 
@@ -83,14 +91,63 @@ public static class ExportChecker
         return new HashSet<string>(pck.Entries.Select(e => e.Path), StringComparer.Ordinal);
     }
 
-    private static void CheckAssemblies(string root, ExportInventory inventory, ExportAllowlist allowlist, bool release, HashSet<string>? pckPaths, List<Violation> violations)
+    // The published library has no CLR metadata. Inspect its exact managed linker inputs
+    // from the private build archive, including the ordinary release-only checks.
+    private sealed record NativeBuild(string BuildId, Dictionary<string, string> Outputs, Dictionary<string, string> Inputs);
+
+    private static void CheckNative(string root, ExportInventory inventory, ExportAllowlist allowlist, string? inputs,
+        HashSet<string>? pckPaths, List<Violation> violations)
+    {
+        foreach (var file in inventory.Files.Where(f => f.Path is "PrecisionArena.exe" or ExportConfigs.NativeLibrary))
+        {
+            try
+            {
+                using var stream = File.OpenRead(Path.Combine(root, file.Path));
+                using var pe = new PEReader(stream);
+                var header = pe.PEHeaders.CoffHeader;
+                bool dll = file.Path == ExportConfigs.NativeLibrary;
+                if (pe.PEHeaders.PEHeader is null || header.Machine != Machine.Amd64 || pe.HasMetadata
+                    || pe.PEHeaders.CorHeader is not null || !header.Characteristics.HasFlag(Characteristics.ExecutableImage)
+                    || header.Characteristics.HasFlag(Characteristics.Dll) != dll)
+                {
+                    violations.Add(new Violation("native.image", file.Path, "expected a native Windows x64 image of the correct kind"));
+                }
+            }
+            catch (BadImageFormatException ex)
+            {
+                violations.Add(new Violation("native.image", file.Path, ex.Message));
+            }
+        }
+
+        if (inputs is null || !File.Exists(Path.Combine(inputs, "native-build.json")))
+        {
+            violations.Add(new Violation("native.evidence", inventory.BuildId, "missing private build record or linker inputs"));
+            return;
+        }
+
+        NativeBuild build = DevJson.Read<NativeBuild>(Path.Combine(inputs, "native-build.json"), 64 * 1024);
+        var assemblies = Directory.EnumerateFiles(inputs, "PrecisionArena.*.dll")
+            .Select(path => new InventoryFile(Path.GetFileName(path), new FileInfo(path).Length, ExportInventory.Sha256Of(path))).ToList();
+        static bool Match(IReadOnlyList<InventoryFile> files, Dictionary<string, string> hashes) =>
+            files.Count == hashes.Count && files.All(f => hashes.TryGetValue(f.Path, out string? hash) && hash == f.Sha256);
+
+        if (string.IsNullOrWhiteSpace(build.BuildId) || build.BuildId == "unknown" || build.BuildId != inventory.BuildId
+            || !Match(inventory.Files, build.Outputs) || !Match(assemblies, build.Inputs))
+        {
+            violations.Add(new Violation("native.evidence", inventory.BuildId, "build ID, release files or linker inputs differ from the build record"));
+        }
+
+        CheckAssemblies(inputs, assemblies, allowlist, true, pckPaths, violations);
+    }
+
+    private static void CheckAssemblies(string root, IEnumerable<InventoryFile> assemblies, ExportAllowlist allowlist, bool release, HashSet<string>? pckPaths, List<Violation> violations)
     {
         AllowlistAssemblies rules = allowlist.Assemblies;
         IReadOnlyList<Glob> deniedReferences = Glob.All(rules.DeniedReferences);
         var deniedTypes = new HashSet<string>(rules.ReleaseDeniedTypes, StringComparer.Ordinal);
         var engineFree = new HashSet<string>(rules.EngineFree, StringComparer.Ordinal);
         var found = new HashSet<string>(StringComparer.Ordinal);
-        foreach (InventoryFile file in inventory.Files.Where(f => ProjectAssembly.IsMatch(f.Path)))
+        foreach (InventoryFile file in assemblies)
         {
             AssemblyFacts facts;
             try

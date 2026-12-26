@@ -1,7 +1,8 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][string]$Path,
-    [Parameter(Mandatory)][ValidateSet('Debug', 'Release')][string]$Configuration,
+    [Parameter(Mandatory)][ValidateSet('Debug', 'Release', 'NativeAot')][string]$Configuration,
+    [string]$NativeInputs,
     [string]$BuildId = 'unknown'
 )
 $ErrorActionPreference = 'Stop'
@@ -16,5 +17,7 @@ $devtools = Join-Path $root 'tools/DevTools/bin/Release/net10.0/PrecisionArena.D
 dotnet $devtools inventory $folder --config $cfg --build-id $BuildId --out "$folder.inventory.json"
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-dotnet $devtools check-export $folder --config $cfg --build-id $BuildId --allowlist (Join-Path $root 'tools/export_allowlist.json') --out "$folder.check.json"
+$extra = @()
+if ($cfg -eq 'nativeaot') { $extra = @('--native-inputs', $NativeInputs) }
+dotnet $devtools check-export $folder --config $cfg --build-id $BuildId --allowlist (Join-Path $root 'tools/export_allowlist.json') --out "$folder.check.json" @extra
 exit $LASTEXITCODE

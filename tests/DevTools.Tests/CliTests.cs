@@ -24,7 +24,7 @@ public class CliTests
     [InlineData(new[] { "inventory", "dir", "--config", "debug", "--color", "x" }, "unknown option '--color'")]
     [InlineData(new[] { "inventory", "--config", "debug", "--out", "x" }, "expected exactly one <dir>, got 0")]
     [InlineData(new[] { "inventory", "a", "b", "--config", "debug", "--out", "x" }, "expected exactly one <dir>, got 2")]
-    [InlineData(new[] { "inventory", "dir", "--config", "Debug", "--out", "x" }, "--config must be debug or release, got 'Debug'")]
+    [InlineData(new[] { "inventory", "dir", "--config", "Debug", "--out", "x" }, "--config must be debug, release or nativeaot, got 'Debug'")]
     [InlineData(new[] { "inventory", "dir", "--config", "debug" }, "missing --out")]
     public void Usage_errors_exit_2_with_the_reason(string[] args, string reason)
     {

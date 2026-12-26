@@ -6,16 +6,20 @@ using System.Text.Json.Serialization;
 
 namespace PrecisionArena.Simulation;
 
+[JsonSourceGenerationOptions(GenerationMode = JsonSourceGenerationMode.Metadata)]
+[JsonSerializable(typeof(ReplayRecord))]
+internal sealed partial class ReplayJsonContext : JsonSerializerContext;
+
 public static class ReplaySerializer
 {
     public const int MaxBytes = 4 * 1024 * 1024;
 
-    private static readonly JsonSerializerOptions Options = CreateOptions();
+    private static readonly ReplayJsonContext Json = new(CreateOptions());
 
     public static string Serialize(ReplayRecord record)
     {
         ArgumentNullException.ThrowIfNull(record);
-        return JsonSerializer.Serialize(record, Options);
+        return JsonSerializer.Serialize(record, Json.ReplayRecord);
     }
 
     public static ReplayRecord Deserialize(ReadOnlySpan<byte> utf8)
@@ -25,7 +29,7 @@ public static class ReplaySerializer
             throw new InvalidReplayException($"replay: input is {utf8.Length} bytes, the limit is {MaxBytes}");
         }
 
-        return JsonSerializer.Deserialize<ReplayRecord>(utf8, Options)
+        return JsonSerializer.Deserialize(utf8, Json.ReplayRecord)
             ?? throw new JsonException("replay: the payload is null");
     }
 
@@ -56,7 +60,13 @@ public static class ReplaySerializer
             MaxDepth = 16,
             AllowDuplicateProperties = false,
         };
-        options.Converters.Add(new JsonStringEnumConverter(JsonNamingPolicy.CamelCase, allowIntegerValues: false));
+        // The server also uses these options for its larger RankedRoundRecord. Bind the
+        // generated context only on our private instance so the server can resolve its own types.
+        options.Converters.Add(new JsonStringEnumConverter<ShotStatus>(JsonNamingPolicy.CamelCase, allowIntegerValues: false));
+        options.Converters.Add(new JsonStringEnumConverter<RejectReason>(JsonNamingPolicy.CamelCase, allowIntegerValues: false));
+        options.Converters.Add(new JsonStringEnumConverter<AbortReason>(JsonNamingPolicy.CamelCase, allowIntegerValues: false));
+        options.Converters.Add(new JsonStringEnumConverter<RoundState>(JsonNamingPolicy.CamelCase, allowIntegerValues: false));
+        options.Converters.Add(new JsonStringEnumConverter<TargetMode>(JsonNamingPolicy.CamelCase, allowIntegerValues: false));
         options.Converters.Add(new SeedConverter());
         return options;
     }

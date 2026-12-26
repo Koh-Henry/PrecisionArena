@@ -16,4 +16,15 @@
   <ItemGroup Condition="'$(Configuration)' == 'ExportRelease'">
     <Compile Remove="diagnostics/**" />
   </ItemGroup>
+  <!-- Set only by export_windows.ps1 for the opt-in Windows release. -->
+  <PropertyGroup Condition="'$(PA_NATIVEAOT)' == '1' and '$(Configuration)' == 'ExportRelease' and '$(RuntimeIdentifier)' == 'win-x64'">
+    <PublishAot>true</PublishAot>
+    <TrimmerSingleWarn>false</TrimmerSingleWarn>
+    <!-- Keep the R1 diagnostics visible. The exporter also checks their originating methods. -->
+    <WarningsNotAsErrors>$(WarningsNotAsErrors);IL2026;IL2055;IL2059;IL2067;IL2070;IL2072;IL2075;IL2091;IL3000;IL3050</WarningsNotAsErrors>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(PublishAot)' == 'true'">
+    <TrimmerRootAssembly Include="GodotSharp" />
+    <TrimmerRootAssembly Include="$(TargetName)" />
+  </ItemGroup>
 </Project>

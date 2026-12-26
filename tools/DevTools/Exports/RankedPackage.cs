@@ -16,10 +16,10 @@ public static class RankedPackage
     private static readonly string[] Additions =
         ["HOW-TO-PLAYTEST.txt", "Run with diagnostics.bat", "steam_api64.dll", "steam_appid.txt", "ranked_server.json"];
 
-    public static IReadOnlyList<Violation> Check(string archive, string baseline, string buildId) =>
-        Check(archive, baseline, buildId, SteamApiSha256);
+    public static IReadOnlyList<Violation> Check(string archive, string baseline, string buildId, RankedServerEndpoint? expected = null) =>
+        Check(archive, baseline, buildId, SteamApiSha256, expected);
 
-    internal static IReadOnlyList<Violation> Check(string archive, string baseline, string buildId, string steamApiSha256)
+    internal static IReadOnlyList<Violation> Check(string archive, string baseline, string buildId, string steamApiSha256, RankedServerEndpoint? expected = null)
     {
         using var source = ZipFile.OpenRead(baseline);
         using var package = ZipFile.OpenRead(archive);
@@ -51,7 +51,13 @@ public static class RankedPackage
             {
                 try
                 {
-                    if (RankedConfig.Parse(ReadText(entry)).BuildId != buildId)
+                    RankedConfig config = RankedConfig.Parse(ReadText(entry));
+                    if (expected is not null && config.Endpoint != expected)
+                    {
+                        violations.Add(new Violation("ranked.endpoint", path, "does not match the approved endpoint"));
+                    }
+
+                    if (config.BuildId != buildId)
                     {
                         violations.Add(new Violation("ranked.buildId", path, "does not match the preserved build"));
                     }

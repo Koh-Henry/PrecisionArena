@@ -13,6 +13,62 @@ public class ExportCheckerTests
     private static List<string> Rules(ExportCheckReport report) => report.Violations.Select(v => $"{v.Rule} {v.Path}").ToList();
 
     [Fact]
+    public void Native_export_rejects_managed_substitution_private_material_and_missing_build_evidence()
+    {
+        using var dir = new TempDir();
+        FakeExport.Create(dir, FakeExport.DefaultPck()
+            .Add("diagnostics/SmokeTest.Ranked.cs", "\n")
+            .Add("private.map", "map")
+            .Add("tests/fixture.json", "{}"), withPdb: true);
+        dir.File("private.map", "map");
+        dir.File("server.pfx", "secret");
+
+        List<string> rules = Rules(Check(dir, "nativeaot", FakeExport.DefaultAllowlist()));
+
+        Assert.Contains($"native.image {FakeExport.Data}/PrecisionArena.Client.dll", rules);
+        Assert.Contains("native.image PrecisionArena.exe", rules);
+        Assert.Contains("native.evidence test", rules);
+        Assert.Contains($"files.unexpected {FakeExport.Data}/PrecisionArena.Simulation.dll", rules);
+        Assert.Contains($"files.denied {FakeExport.Data}/PrecisionArena.Client.pdb", rules);
+        Assert.Contains("files.denied private.map", rules);
+        Assert.Contains("files.denied server.pfx", rules);
+        Assert.Contains("pck.denied res://diagnostics/SmokeTest.Ranked.cs", rules);
+        Assert.Contains("pck.denied res://private.map", rules);
+        Assert.Contains("pck.denied res://tests/fixture.json", rules);
+    }
+
+    [Fact]
+    public void Native_build_binds_all_inputs_and_applies_the_release_checks_before_linking()
+    {
+        using var dir = new TempDir();
+        using var inputs = new TempDir();
+        FakeExport.Create(dir);
+        foreach (string source in Directory.GetFiles(Path.Combine(dir.Path, FakeExport.Data), "PrecisionArena.*.dll"))
+        {
+            File.Copy(source, Path.Combine(inputs.Path, Path.GetFileName(source)));
+        }
+
+        var inventory = ExportInventory.Build(dir.Path, "nativeaot", "test");
+        var rules = FakeExport.DefaultAllowlist();
+        var outputs = inventory.Files.ToDictionary(f => f.Path, f => f.Sha256);
+        var hashes = Directory.GetFiles(inputs.Path).ToDictionary(p => Path.GetFileName(p), ExportInventory.Sha256Of);
+        DevJson.Write(Path.Combine(inputs.Path, "native-build.json"), new { buildId = "test", outputs, inputs = hashes });
+
+        // The fixture is deliberately managed, with a smoke type and a wrong-case scene path.
+        var result = ExportChecker.Check(dir.Path, inventory, rules, inputs.Path);
+        Assert.DoesNotContain(result.Violations, v => v.Rule == "native.evidence");
+        Assert.Contains(result.Violations, v => v.Rule == "assemblies.deniedType");
+        Assert.Contains(result.Violations, v => v.Rule == "assemblies.resourcePath");
+        Assert.Contains(ExportChecker.Check(dir.Path, inventory with { BuildId = "wrong" }, rules, inputs.Path).Violations,
+            v => v.Rule == "native.evidence");
+
+        File.Delete(Path.Combine(inputs.Path, "PrecisionArena.Protocol.dll"));
+        var incomplete = ExportChecker.Check(dir.Path, inventory, rules, inputs.Path);
+        Assert.Contains(incomplete.Violations, v => v.Rule == "native.evidence");
+        Assert.Contains(incomplete.Violations, v => v.Rule == "assemblies.set" && v.Path == "PrecisionArena.Protocol");
+    }
+
+    [Fact]
     public void A_debug_export_matching_its_allowlist_passes()
     {
         using var dir = new TempDir();

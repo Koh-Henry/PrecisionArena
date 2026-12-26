@@ -80,6 +80,18 @@ public sealed class RankedPackageTests : IDisposable
     }
 
     [Fact]
+    public void An_approved_build_id_cannot_authorize_a_different_endpoint()
+    {
+        string json = _files.Single(f => f.Path == Config).Text;
+        var expected = new PrecisionArena.ClientCore.RankedServerEndpoint("127.0.0.1", 7443, Pin);
+        foreach (string changed in new[] { json.Replace("7443", "8443"), json.Replace("127.0.0.1", "127.0.0.2"), json.Replace(Pin, new string('b', 64)) })
+        {
+            var violations = RankedPackage.Check(Zip(Replace(Config, changed)), Zip(Game), Build, FakeDigest, expected);
+            Assert.Contains(violations, v => v.Rule == "ranked.endpoint");
+        }
+    }
+
+    [Fact]
     public void Endpoint_build_and_app_id_must_match()
     {
         string json = _files.Single(f => f.Path == Config).Text;
@@ -98,6 +110,11 @@ public sealed class RankedPackageTests : IDisposable
         Assert.Equal(Cli.UsageOrIo, Cli.Run(args[..4], TextWriter.Null, TextWriter.Null));
         Assert.Equal(Cli.UsageOrIo, Cli.Run([.. args[..2], .. args[4..]], TextWriter.Null, TextWriter.Null));
         Assert.Equal(Cli.UsageOrIo, Cli.Run([.. args, "--digest", FakeDigest], TextWriter.Null, TextWriter.Null));
+        Assert.Equal(Cli.UsageOrIo, Cli.Run([.. args, "--host", "127.0.0.1"], TextWriter.Null, TextWriter.Null));
+        Assert.Equal(Cli.UsageOrIo, Cli.Run([.. args, "--port", "65536"], TextWriter.Null, TextWriter.Null));
+        using var mismatch = new StringWriter();
+        Assert.Equal(Cli.CheckFailed, Cli.Run([.. args, "--host", "127.0.0.1", "--port", "7444", "--pin", Pin], mismatch, TextWriter.Null));
+        Assert.Contains("ranked.endpoint", mismatch.ToString(), StringComparison.Ordinal);
     }
 
     private IEnumerable<(string, string)> Replace(string path, string text) =>

@@ -80,7 +80,8 @@ $info = Get-Content -LiteralPath $infoPath -Raw | ConvertFrom-Json
 if ($info.config -ne 'release' -or $info.buildId -cne $BuildId -or $info.commit -cnotmatch '\A[0-9a-f]{40}\z') { Fail "invalid release build info for $BuildId" 2 }
 if ($info.dirty -isnot [bool] -or $info.dirty) { Fail "build $BuildId was exported with uncommitted changes, so feedback couldn't be matched to a commit" 2 }
 $check = Get-Content -LiteralPath (Join-Path $baseline 'windows-x64-release.check.json') -Raw | ConvertFrom-Json
-if ($check.passed -isnot [bool] -or -not $check.passed -or $check.buildId -cne $BuildId -or $check.config -ne 'release') {
+$profileName = $info.profile ?? 'release'
+if ($profileName -cnotin 'release', 'nativeaot' -or $check.passed -isnot [bool] -or -not $check.passed -or $check.buildId -cne $BuildId -or $check.config -cne $profileName) {
     Fail "build $BuildId has no passing release export check" 2
 }
 if ($info.zip.file -cne "PrecisionArena-$BuildId-win-x64-release.zip") { Fail "build $BuildId has no matching export zip" 2 }
@@ -164,7 +165,7 @@ beside PrecisionArena.exe.
 
     # 3. Check the finished archive, including the native digest, before running the game.
     if ($Ranked) {
-        dotnet $devtools check-ranked-package $zip --baseline $exportZip --build-id $BuildId
+        dotnet $devtools check-ranked-package $zip --baseline $exportZip --build-id $BuildId --host $ServerHost --port $ServerPort --pin $ServerPin
         if ($LASTEXITCODE -ne 0) { Fail 'ranked archive validation failed' }
     }
     $archive = [IO.Compression.ZipFile]::OpenRead($zip)
@@ -187,13 +188,7 @@ beside PrecisionArena.exe.
     if ($extracted.Length -gt $maxExtractedPath) { Fail "after Extract All the deepest path is $($extracted.Length) characters (limit $maxExtractedPath): $deepest" }
 
     $launchLog = Join-Path $logs "$mode-launch.log"
-    if (Test-Path -LiteralPath $launchLog) { Remove-Item -LiteralPath $launchLog }
-    & (Join-Path $stage 'PrecisionArena.exe') --headless --quit-after 120 --log-file $launchLog | Out-Null
-    $launchExit = $LASTEXITCODE
-    $launchText = if (Test-Path -LiteralPath $launchLog) { Get-Content -LiteralPath $launchLog -Raw } else { '' }
-    if ($launchExit -ne 0 -or $launchText -notmatch 'M2 OK' -or $launchText -match 'SCRIPT ERROR|(?m)^ERROR:') {
-        Fail "the packaged game didn't start cleanly (exit $launchExit); see $launchLog"
-    }
+    & (Join-Path $templates 'Test-GameStartup.ps1') -Game (Join-Path $stage 'PrecisionArena.exe') -Log $launchLog
 
     # 4. Record the checksum and publish only to the selected local folder.
     $sha = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant()

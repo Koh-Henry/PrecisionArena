@@ -1,6 +1,7 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][ValidateSet('Debug', 'Release')][string]$Configuration,
+    [switch]$NativeAot,
     [switch]$Zip,
     # Keeps the zip, inventory, check report, build info and symbols under artifacts/baselines/<buildId>/ (implies -Zip).
     [switch]$Preserve
@@ -12,12 +13,18 @@ $logs = Join-Path $artifacts 'logs'
 New-Item -ItemType Directory -Force -Path $logs | Out-Null
 $client = Join-Path $root 'client'
 $cfg = $Configuration.ToLowerInvariant()
+$profileName = $NativeAot ? 'nativeaot' : $cfg
 
 function Fail([string]$message, [int]$code = 1) {
     [Console]::Error.WriteLine("EXPORT FAIL ${cfg}: $message")
     exit $code
 }
 
+if ($NativeAot) {
+    if ($cfg -ne 'release') { Fail '-NativeAot requires Release' 2 }
+    . (Join-Path $PSScriptRoot 'nativeaot_export.ps1')
+    $vs = Get-NativeToolPath
+}
 $godot = $env:PRECISION_ARENA_GODOT
 if (-not $godot -or -not (Test-Path -LiteralPath $godot -PathType Leaf)) {
     [Console]::Error.WriteLine('Set PRECISION_ARENA_GODOT to the Godot 4.7.2 .NET console executable.')
@@ -30,7 +37,7 @@ $dirty = [bool](git -C $root status --porcelain)
 $buildId = [DateTime]::UtcNow.ToString("yyyyMMdd'T'HHmmss'Z'", [Globalization.CultureInfo]::InvariantCulture) + '-' + $commit.Substring(0, 7) + ($dirty ? '-dirty' : '')
 
 # 2. A fresh output folder, deleted only after checking it is inside artifacts/.
-$out = [IO.Path]::GetFullPath((Join-Path $artifacts "windows-x64-$cfg"))
+$out = [IO.Path]::GetFullPath((Join-Path $artifacts "windows-x64-$profileName"))
 if (-not $out.StartsWith([IO.Path]::GetFullPath($artifacts) + [IO.Path]::DirectorySeparatorChar, [StringComparison]::OrdinalIgnoreCase)) {
     Fail "output folder $out is outside artifacts/" 2
 }
@@ -45,13 +52,29 @@ if ($cfg -eq 'release') {
 }
 
 # 3. Import, then export with the pinned preset.
-& $godot --headless --path $client --import 2>&1 | Tee-Object -FilePath (Join-Path $logs "export-import-$cfg.log")
+& $godot --headless --path $client --import 2>&1 | Tee-Object -FilePath (Join-Path $logs "export-import-$profileName.log")
 if ($LASTEXITCODE -ne 0) { Fail "import exited $LASTEXITCODE" }
-$exportLog = Join-Path $logs "export-$cfg.log"
-& $godot --headless --path $client "--export-$cfg" 'Windows Desktop' (Join-Path $out 'PrecisionArena.exe') --log-file $exportLog 2>&1 | Out-Host
-$exportCode = $LASTEXITCODE
+$exportLog = Join-Path $logs "export-$profileName.log"
+$started = [datetime]::UtcNow
+$oldPath = $env:PATH
+$previous = $env:PA_NATIVEAOT
+try {
+    $env:PA_NATIVEAOT = $NativeAot ? '1' : '0'
+    if ($NativeAot) { $env:PATH = "$vs;$oldPath" }
+    # Close stdin so the console wrapper cannot wait for a key on a failed publish.
+    '' | & $godot --headless --path $client "--export-$cfg" 'Windows Desktop' (Join-Path $out 'PrecisionArena.exe') --log-file $exportLog 2>&1 | Out-Host
+    $exportCode = $LASTEXITCODE
+}
+finally {
+    $env:PATH = $oldPath
+    $env:PA_NATIVEAOT = $previous
+}
 
 # 4. The exporter can exit 0 without building (M0 saw it with no solution file), so check the log and the outputs too.
+if ($NativeAot) {
+    $publishLog = Join-Path $logs "$buildId-nativeaot-publish.log"
+    Confirm-NativePublish $client $started $publishLog
+}
 if ($exportCode -ne 0) { Fail "export exited $exportCode" }
 $bad = Select-String -LiteralPath $exportLog -Pattern 'ERROR:', 'Build failed' -SimpleMatch | Select-Object -First 1
 if ($bad) { Fail "export log line $($bad.LineNumber): $($bad.Line)" }
@@ -70,12 +93,20 @@ if ($cfg -eq 'release') {
     }
 }
 
+$nativeInputs = $null
+if ($NativeAot) {
+    $nativeInputs = Join-Path $symbols 'native-inputs'
+    Save-NativeBuild $client $out $buildId $nativeInputs
+    Copy-Item -LiteralPath $publishLog -Destination $symbols
+}
+
 # 6. Build record, then inventory and checks; a violation fails the export.
 $info = [ordered]@{
     buildId      = $buildId
     commit       = $commit
     dirty        = $dirty
     config       = $cfg
+    profile      = $profileName
     godotVersion = (& $godot --version | Select-Object -Last 1).Trim()
     dotnetSdk    = (dotnet --version).Trim()
     createdUtc   = [DateTime]::UtcNow.ToString('o', [Globalization.CultureInfo]::InvariantCulture)
@@ -84,17 +115,18 @@ $info = [ordered]@{
 }
 $infoPath = "$out.build-info.json"
 $info | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $infoPath -Encoding utf8NoBOM
-& (Join-Path $PSScriptRoot 'inventory_export.ps1') -Path $out -Configuration $Configuration -BuildId $buildId
+& (Join-Path $PSScriptRoot 'inventory_export.ps1') -Path $out -Configuration $profileName -BuildId $buildId -NativeInputs $nativeInputs
 if ($LASTEXITCODE -ne 0) { Fail "export checks failed (see $out.check.json)" }
 
 # 7. Exported smoke: the shipped executable, headless, honours the user arguments after --.
 $exe = Join-Path $out ($cfg -eq 'debug' ? 'PrecisionArena.console.exe' : 'PrecisionArena.exe')
-$smokeLog = Join-Path $logs "export-smoke-$cfg.log"
+$smokeLog = Join-Path $logs "export-smoke-$profileName.log"
 if (Test-Path -LiteralPath $smokeLog) { Remove-Item -LiteralPath $smokeLog }
 $psi = [Diagnostics.ProcessStartInfo]::new($exe)
 foreach ($a in '--headless', '--log-file', $smokeLog, '--', '--m0-smoke') { $psi.ArgumentList.Add($a) }
 $psi.UseShellExecute = $false
 $psi.WorkingDirectory = $out
+$psi.Environment['APPDATA'] = Join-Path $artifacts "profiles/$buildId"
 $process = [Diagnostics.Process]::Start($psi)
 if (-not $process.WaitForExit(60000)) {
     $process.Kill($true)
@@ -105,6 +137,10 @@ if (-not (Test-Path -LiteralPath $smokeLog -PathType Leaf)) { Fail "exported smo
 $smoke = Get-Content -LiteralPath $smokeLog -Raw
 if ($smoke -notmatch 'M2 OK') { Fail 'exported smoke did not print M2 OK' }
 if ($smoke -match 'SCRIPT ERROR|ERROR:') { Fail 'exported smoke logged an error' }
+
+if ($cfg -eq 'release') {
+    & (Join-Path $PSScriptRoot 'playtest/Test-GameStartup.ps1') -Game $exe -Log (Join-Path $logs "export-menu-$profileName.log")
+}
 
 # 8. Optional zip and preserved baseline.
 if ($Zip -or $Preserve) {
@@ -117,9 +153,12 @@ if ($Zip -or $Preserve) {
     if ($Preserve) {
         $keep = Join-Path $artifacts "baselines/$buildId"
         New-Item -ItemType Directory -Force -Path $keep | Out-Null
-        Copy-Item -LiteralPath $zipPath, $infoPath, "$out.inventory.json", "$out.check.json" -Destination $keep
+        Copy-Item -LiteralPath $zipPath -Destination $keep
+        foreach ($suffix in 'build-info.json', 'inventory.json', 'check.json') {
+            Copy-Item -LiteralPath "$out.$suffix" -Destination (Join-Path $keep "windows-x64-$cfg.$suffix")
+        }
         if ($symbols -and (Test-Path -LiteralPath $symbols)) { Copy-Item -LiteralPath $symbols -Destination (Join-Path $keep 'symbols') -Recurse }
     }
 }
 
-Write-Output "EXPORT PASS $cfg $buildId"
+Write-Output "EXPORT PASS $profileName $buildId"

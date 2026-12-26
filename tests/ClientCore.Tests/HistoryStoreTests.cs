@@ -10,6 +10,15 @@ namespace PrecisionArena.ClientCore.Tests;
 
 public class HistoryJsonTests
 {
+    [Fact]
+    public void Existing_v1_history_loads_at_startup_without_reflection()
+    {
+        HistoryParse parsed = HistoryJson.Parse("""{"schemaVersion":1,"summaries":[]}"""u8.ToArray());
+
+        Assert.Equal(HistoryParseKind.Valid, parsed.Kind);
+        Assert.Empty(parsed.Summaries);
+    }
+
     public static IEnumerable<object[]> InvalidSummaries() => new (string, Func<PracticeSummary, PracticeSummary>)[]
     {
         ("negative roundId", s => s with { RoundId = -1 }),
@@ -86,6 +95,8 @@ public class HistoryJsonTests
     [Theory]
     [InlineData("""{"schemaVersion": 1, "summaries": [""")]
     [InlineData("""{"schemaVersion": 1, "summaries": [], "extra": 1}""")]
+    [InlineData("""{"schemaVersion": 1, "summaries": [], "summaries": []}""")]
+    [InlineData("""{"schemaVersion": 1, "summaries": null}""")]
     [InlineData("""{"schemaVersion": 1}""")]
     [InlineData("""{"schemaVersion": 0, "summaries": []}""")]
     [InlineData("""{"schemaVersion": "1", "summaries": []}""")]
