@@ -34,6 +34,7 @@ function Get-RehearsalArchive([string]$Mode, [int]$Port, [string]$ExpectedHost =
     $archive = [IO.Compression.ZipFile]::OpenRead($path)
     try {
         $config = $archive.GetEntry('ranked_server.json')
+        if (-not $archive.GetEntry('THIRD-PARTY-NOTICES.txt')) { throw "No third-party notices in the $Mode archive." }
         if ($Port) {
             $reader = [IO.StreamReader]::new($config.Open())
             try { $endpoint = $reader.ReadToEnd() | ConvertFrom-Json } finally { $reader.Dispose() }
@@ -129,6 +130,14 @@ try {
         Invoke-Package $replace 'PRECISION_ARENA_STEAMWORKS'
     }
     finally { $env:PRECISION_ARENA_STEAMWORKS = $sdk }
+
+    $notices = Join-Path $fixture 'tools/playtest/THIRD-PARTY-NOTICES.txt'
+    Move-Item -LiteralPath $notices -Destination "$notices.aside"
+    try {
+        Invoke-Package @('-Force') 'missing.*THIRD-PARTY-NOTICES'
+        Invoke-Package $replace 'missing.*THIRD-PARTY-NOTICES'
+    }
+    finally { Move-Item -LiteralPath "$notices.aside" -Destination $notices }
 
     $infoPath = Join-Path $baseline 'windows-x64-release.build-info.json'
     $info = Get-Content -LiteralPath $infoPath -Raw | ConvertFrom-Json

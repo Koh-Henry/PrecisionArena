@@ -14,7 +14,7 @@ public static class RankedPackage
     // Valve's win64 redistributable in docs/toolchain-manifest.md.
     private const string SteamApiSha256 = "e6d9bafb9a41e42fba7b21553db49f8719027af3f0deb23ff86cfc44d60e776d";
     private static readonly string[] Additions =
-        ["HOW-TO-PLAYTEST.txt", "Run with diagnostics.bat", "steam_api64.dll", "steam_appid.txt", "ranked_server.json"];
+        ["HOW-TO-PLAYTEST.txt", "Run with diagnostics.bat", "steam_api64.dll", "steam_appid.txt", "ranked_server.json", "THIRD-PARTY-NOTICES.txt"];
 
     public static IReadOnlyList<Violation> Check(string archive, string baseline, string buildId, RankedServerEndpoint? expected = null) =>
         Check(archive, baseline, buildId, SteamApiSha256, expected);

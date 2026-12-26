@@ -49,6 +49,8 @@ function Write-WindowsText([string]$source, [string]$destination, [hashtable]$to
 }
 
 if ($Hosted -and -not $Ranked) { Fail '-Hosted requires -Ranked' 2 }
+$notices = Join-Path $templates 'THIRD-PARTY-NOTICES.txt'
+if (-not (Test-Path -LiteralPath $notices -PathType Leaf)) { Fail "missing $notices; every package ships the third-party notices" 2 }
 $artifacts = Get-PlaytestDirectory $root 'artifacts'
 $logs = Get-PlaytestDirectory $artifacts 'logs'
 New-Item -ItemType Directory -Force -Path $logs | Out-Null
@@ -161,6 +163,7 @@ beside PrecisionArena.exe.
         '{{PACKAGE_GUIDE}}' = $guide
     }
     Write-WindowsText (Join-Path $templates 'Run with diagnostics.bat') (Join-Path $stage 'Run with diagnostics.bat')
+    Write-WindowsText $notices (Join-Path $stage 'THIRD-PARTY-NOTICES.txt')
     [IO.Compression.ZipFile]::CreateFromDirectory($stage, $zip, [IO.Compression.CompressionLevel]::Optimal, $false)
 
     # 3. Check the finished archive, including the native digest, before running the game.
@@ -180,7 +183,7 @@ beside PrecisionArena.exe.
     }
     finally { $archive.Dispose() }
 
-    foreach ($required in 'PrecisionArena.exe', 'PrecisionArena.pck', 'HOW-TO-PLAYTEST.txt', 'Run with diagnostics.bat') {
+    foreach ($required in 'PrecisionArena.exe', 'PrecisionArena.pck', 'HOW-TO-PLAYTEST.txt', 'Run with diagnostics.bat', 'THIRD-PARTY-NOTICES.txt') {
         if ($entries -cnotcontains $required) { Fail "$required is not at the root of the zip" }
     }
     $deepest = $entries | Sort-Object Length -Descending | Select-Object -First 1

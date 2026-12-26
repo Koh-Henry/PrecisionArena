@@ -27,6 +27,7 @@ public sealed class RankedPackageTests : IDisposable
         .. Game,
         ("HOW-TO-PLAYTEST.txt", "guide"),
         ("Run with diagnostics.bat", "launcher"),
+        ("THIRD-PARTY-NOTICES.txt", "notices"),
         ("steam_api64.dll", "fake sdk"),
         ("steam_appid.txt", "480"),
         (Config, $$"""{"host":"127.0.0.1","port":7443,"pin":"{{Pin}}","buildId":"{{Build}}"}"""),
@@ -53,6 +54,7 @@ public sealed class RankedPackageTests : IDisposable
     [InlineData("data_game/Game.dll")]
     [InlineData("HOW-TO-PLAYTEST.txt")]
     [InlineData("Run with diagnostics.bat")]
+    [InlineData("THIRD-PARTY-NOTICES.txt")]
     [InlineData("steam_api64.dll")]
     [InlineData("steam_appid.txt")]
     [InlineData(Config)]
