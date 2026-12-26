@@ -7,6 +7,8 @@ param(
     [string]$ServerHost,
     [int]$ServerPort,
     [string]$ServerPin,
+    # Only the in-process research runner supplies the transient signer. Never accepts a key file or secret string.
+    [Security.Cryptography.ECDsa]$ResearchKey,
     # Replace only the selected mode's package for the same build.
     [switch]$Force
 )
@@ -81,6 +83,21 @@ if (-not (Test-Path -LiteralPath $infoPath)) { Fail "no preserved release build 
 $info = Get-Content -LiteralPath $infoPath -Raw | ConvertFrom-Json
 if ($info.config -ne 'release' -or $info.buildId -cne $BuildId -or $info.commit -cnotmatch '\A[0-9a-f]{40}\z') { Fail "invalid release build info for $BuildId" 2 }
 if ($info.dirty -isnot [bool] -or $info.dirty) { Fail "build $BuildId was exported with uncommitted changes, so feedback couldn't be matched to a commit" 2 }
+$signed = $null -ne $info.integrity
+if ($signed -ne ($null -ne $ResearchKey)) { Fail 'signed baselines require their original research signer and cannot be packaged as unsigned' 2 }
+if ($signed) {
+    $kind = $Hosted ? 'hosted' : ($Ranked ? 'loopback' : 'offline')
+    $public = [Convert]::ToBase64String($ResearchKey.ExportSubjectPublicKeyInfo())
+    $endpointDigest = if ($Ranked) {
+        [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::ASCII.GetBytes("$ServerHost|$ServerPort|$ServerPin"))).ToLowerInvariant()
+    } else { '' }
+    $policy = Join-Path $baseline 'symbols/policy/pa_policy.dll'
+    if ($info.profile -cne 'nativeaot' -or $info.integrity.publicKey -cne $public -or $info.integrity.kind -cne $kind -or
+        $info.integrity.endpointDigest -cne $endpointDigest -or
+        $info.integrity.policySha256 -cne (Get-FileHash -LiteralPath $policy).Hash.ToLowerInvariant()) {
+        Fail 'the signer, package kind, endpoint or native policy differs from the preserved build' 2
+    }
+}
 $check = Get-Content -LiteralPath (Join-Path $baseline 'windows-x64-release.check.json') -Raw | ConvertFrom-Json
 $profileName = $info.profile ?? 'release'
 if ($profileName -cnotin 'release', 'nativeaot' -or $check.passed -isnot [bool] -or -not $check.passed -or $check.buildId -cne $BuildId -or $check.config -cne $profileName) {
@@ -111,7 +128,7 @@ if ((Test-Path -LiteralPath $outDir) -and -not $Force) {
     Fail "a package for $BuildId already exists in $outDir; pass -Force to replace it" 2
 }
 
-if ($Ranked) {
+if ($Ranked -or $signed) {
     dotnet build (Join-Path $PSScriptRoot 'DevTools/PrecisionArena.DevTools.csproj') --configuration Release --nologo -v q
     if ($LASTEXITCODE -ne 0) { Fail 'DevTools build failed' 2 }
     $devtools = Join-Path $PSScriptRoot 'DevTools/bin/Release/net10.0/PrecisionArena.DevTools.dll'
@@ -164,12 +181,25 @@ beside PrecisionArena.exe.
     }
     Write-WindowsText (Join-Path $templates 'Run with diagnostics.bat') (Join-Path $stage 'Run with diagnostics.bat')
     Write-WindowsText $notices (Join-Path $stage 'THIRD-PARTY-NOTICES.txt')
+    if ($signed) {
+        Copy-Item -LiteralPath $policy -Destination (Join-Path $stage 'pa_policy.dll')
+        $identity = @('--build-id', $BuildId, '--kind', $kind, '--public-key', $public)
+        dotnet $devtools package-manifest $stage @identity
+        if ($LASTEXITCODE) { Fail 'could not inventory the signed package' }
+        $manifest = [IO.File]::ReadAllBytes((Join-Path $stage 'package.manifest'))
+        $signature = $ResearchKey.SignData($manifest, [Security.Cryptography.HashAlgorithmName]::SHA256,
+            [Security.Cryptography.DSASignatureFormat]::IeeeP1363FixedFieldConcatenation)
+        [IO.File]::WriteAllBytes((Join-Path $stage 'package.sig'), $signature)
+    }
     [IO.Compression.ZipFile]::CreateFromDirectory($stage, $zip, [IO.Compression.CompressionLevel]::Optimal, $false)
 
     # 3. Check the finished archive, including the native digest, before running the game.
-    if ($Ranked) {
-        dotnet $devtools check-ranked-package $zip --baseline $exportZip --build-id $BuildId --host $ServerHost --port $ServerPort --pin $ServerPin
-        if ($LASTEXITCODE -ne 0) { Fail 'ranked archive validation failed' }
+    if ($Ranked -or $signed) {
+        $options = @('--build-id', $BuildId)
+        if ($signed) { $options = $identity + @('--policy-sha256', $info.integrity.policySha256) }
+        if ($Ranked) { $options += @('--host', $ServerHost, '--port', $ServerPort, '--pin', $ServerPin) }
+        dotnet $devtools check-ranked-package $zip --baseline $exportZip @options
+        if ($LASTEXITCODE -ne 0) { Fail 'archive validation failed' }
     }
     $archive = [IO.Compression.ZipFile]::OpenRead($zip)
     try {
@@ -191,14 +221,24 @@ beside PrecisionArena.exe.
     if ($extracted.Length -gt $maxExtractedPath) { Fail "after Extract All the deepest path is $($extracted.Length) characters (limit $maxExtractedPath): $deepest" }
 
     $launchLog = Join-Path $logs "$mode-launch.log"
-    & (Join-Path $templates 'Test-GameStartup.ps1') -Game (Join-Path $stage 'PrecisionArena.exe') -Log $launchLog
+    $expected = $signed ? 'files_match' : 'none'
+    & (Join-Path $templates 'Test-GameStartup.ps1') -Game (Join-Path $stage 'PrecisionArena.exe') -Log $launchLog -ExpectedClaim $expected
 
     # 4. Record the checksum and publish only to the selected local folder.
     $sha = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant()
     [IO.File]::WriteAllText("$zip.sha256", "$sha  $name.zip`n")
     $outDir = Get-PlaytestDirectory $modeRoot $BuildId
-    if ($Force -and (Test-Path -LiteralPath $outDir)) { Remove-Item -LiteralPath $outDir -Recurse -Force }
-    [IO.Directory]::Move($pending, $outDir)
+    $previous = $null
+    if ($Force -and (Test-Path -LiteralPath $outDir)) {
+        $previous = Get-PlaytestDirectory $modeRoot ([IO.Path]::GetRandomFileName())
+        [IO.Directory]::Move($outDir, $previous)
+    }
+    try { [IO.Directory]::Move($pending, $outDir) }
+    catch {
+        if ($previous) { [IO.Directory]::Move($previous, $outDir) }
+        throw
+    }
+    if ($previous) { Remove-Item -LiteralPath $previous -Recurse -Force }
 }
 finally {
     if (Test-Path -LiteralPath $pending) { Remove-Item -LiteralPath $pending -Recurse -Force }

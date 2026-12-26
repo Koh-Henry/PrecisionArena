@@ -1,6 +1,7 @@
 # Run a normal startup from an unrelated working directory with an existing, valid History.
 [CmdletBinding()]
-param([Parameter(Mandatory)][string]$Game, [Parameter(Mandatory)][string]$Log)
+param([Parameter(Mandatory)][string]$Game, [Parameter(Mandatory)][string]$Log,
+    [string]$ExpectedClaim = 'none')
 $ErrorActionPreference = 'Stop'
 $profilePath = [IO.Directory]::CreateTempSubdirectory('pa-startup-').FullName
 try {
@@ -14,7 +15,8 @@ try {
     $info.WorkingDirectory = $profilePath
     $info.Environment['APPDATA'] = $profilePath
     $info.Environment['LOCALAPPDATA'] = $profilePath
-    foreach ($arg in '--headless', '--quit-after', '120', '--log-file', $Log) { $info.ArgumentList.Add($arg) }
+    $frames = $ExpectedClaim -eq 'none' ? '120' : '500'
+    foreach ($arg in '--headless', '--quit-after', $frames, '--log-file', $Log) { $info.ArgumentList.Add($arg) }
     if (Test-Path -LiteralPath $Log) { Remove-Item -LiteralPath $Log }
     $process = [Diagnostics.Process]::Start($info)
     if (!$process.WaitForExit(60000)) {
@@ -23,6 +25,10 @@ try {
         throw 'Game startup timed out'
     }
     $text = Get-Content -LiteralPath $Log -Raw
+    if ($ExpectedClaim -eq 'none' ? $text -notmatch '(?m)^Protection: unprotected \(none\)' :
+        $text -cnotmatch "(?m)^Package check: $ExpectedClaim ") {
+        throw "Expected $ExpectedClaim at the menu. See $Log"
+    }
     if ($process.ExitCode -ne 0 -or $text -notmatch 'M2 OK' -or $text -notmatch '(?m)^Protection: ' -or
         $text -match 'SCRIPT ERROR|ERROR:' -or [IO.File]::ReadAllText($history) -cne $v1) {
         throw "Game failed normal startup with existing History. See $Log"

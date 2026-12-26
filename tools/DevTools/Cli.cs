@@ -17,7 +17,8 @@ public static class Cli
         usage:
           devtools inventory <dir> --config debug|release|nativeaot --out <file> [--build-id <id>]
           devtools check-export <dir> --config debug|release|nativeaot --allowlist <file> --out <file> [--build-id <id>] [--native-inputs <dir>]
-          devtools check-ranked-package <archive> --baseline <zip> --build-id <id> [--host <host> --port <port> --pin <pin>]
+          devtools package-manifest <dir> --build-id <id> --kind offline|loopback|hosted --public-key <spki>
+          devtools check-ranked-package <archive> --baseline <zip> --build-id <id> [--host <host> --port <port> --pin <pin>] [--kind offline|loopback|hosted --public-key <spki> --policy-sha256 <digest>]
           devtools allowlist-update <dir> --config debug|release --allowlist <file>
           devtools inspect <assembly.dll>
           devtools bench [--rounds <n>] [--warmup <n>] [--out <file>] [--build-id <id>]
@@ -42,6 +43,7 @@ public static class Cli
                 "inventory" => Inventory(parsed, output),
                 "check-export" => CheckExport(parsed, output),
                 "check-ranked-package" => CheckRankedPackage(parsed, output),
+                "package-manifest" => CreateManifest(parsed, output),
                 "allowlist-update" => AllowlistUpdate(parsed, output),
                 "inspect" => Inspect(parsed, output),
                 "bench" => Bench(parsed, output),
@@ -93,9 +95,25 @@ public static class Cli
         return report.Passed ? Pass : CheckFailed;
     }
 
+    private static PackageTrust Trust(CliArgs args) =>
+        new(args.Required("build-id"), args.Required("kind"), args.Required("public-key"), "");
+
+    private static int CreateManifest(CliArgs args, TextWriter output)
+    {
+        args.Allow("build-id", "kind", "public-key");
+        string dir = args.Single("<dir>");
+        byte[] bytes;
+        try { bytes = PackageManifest.Create(Trust(args), dir); }
+        catch (FormatException) { throw new UsageException("invalid --public-key"); }
+        using var manifest = File.Open(Path.Combine(dir, PackageManifest.Name), FileMode.CreateNew);
+        manifest.Write(bytes);
+        output.WriteLine($"Created {PackageManifest.Name}");
+        return Pass;
+    }
+
     private static int CheckRankedPackage(CliArgs args, TextWriter output)
     {
-        args.Allow("baseline", "build-id", "host", "port", "pin");
+        args.Allow("baseline", "build-id", "host", "port", "pin", "kind", "public-key", "policy-sha256");
         RankedServerEndpoint? endpoint = null;
         if (args.Optional("host") is not null || args.Optional("port") is not null || args.Optional("pin") is not null)
         {
@@ -104,13 +122,19 @@ public static class Cli
             endpoint = new RankedServerEndpoint(args.Required("host"), port, args.Required("pin"));
         }
 
-        var violations = RankedPackage.Check(args.Single("<archive>"), args.Required("baseline"), args.Required("build-id"), endpoint);
+        bool signed = args.Optional("kind") is not null || args.Optional("public-key") is not null || args.Optional("policy-sha256") is not null;
+        string archive = args.Single("<archive>");
+        string baseline = args.Required("baseline");
+        var violations = signed
+            ? RankedPackage.CheckSigned(archive, baseline, Trust(args), args.Required("policy-sha256"), endpoint)
+            : RankedPackage.Check(archive, baseline, args.Required("build-id"), endpoint);
         foreach (Violation v in violations)
         {
             output.WriteLine($"VIOLATION {v.Rule} {v.Path}: {v.Detail}");
         }
 
-        output.WriteLine(violations.Count == 0 ? "CHECK PASS ranked package" : $"CHECK FAIL ranked package: {violations.Count} violation(s)");
+        string profile = signed ? $"signed {args.Required("kind")}" : "ranked";
+        output.WriteLine(violations.Count == 0 ? $"CHECK PASS {profile} package" : $"CHECK FAIL {profile} package: {violations.Count} violation(s)");
         return violations.Count == 0 ? Pass : CheckFailed;
     }
 

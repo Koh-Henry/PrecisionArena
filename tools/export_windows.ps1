@@ -2,6 +2,9 @@
 param(
     [Parameter(Mandatory)][ValidateSet('Debug', 'Release')][string]$Configuration,
     [switch]$NativeAot,
+    [ValidateSet('offline', 'loopback', 'hosted')][string]$IntegrityKind,
+    [string]$PublicKey,
+    [string]$EndpointDigest,
     [switch]$Zip,
     # Keeps the zip, inventory, check report, build info and symbols under artifacts/baselines/<buildId>/ (implies -Zip).
     [switch]$Preserve
@@ -34,7 +37,38 @@ if (-not $godot -or -not (Test-Path -LiteralPath $godot -PathType Leaf)) {
 # 1. Build ID: UTC time, short commit, and -dirty when the working tree has changes.
 $commit = (git -C $root rev-parse HEAD).Trim()
 $dirty = [bool](git -C $root status --porcelain)
+if ($LASTEXITCODE -ne 0) { Fail 'could not check the source tree' }
 $buildId = [DateTime]::UtcNow.ToString("yyyyMMdd'T'HHmmss'Z'", [Globalization.CultureInfo]::InvariantCulture) + '-' + $commit.Substring(0, 7) + ($dirty ? '-dirty' : '')
+$trustSource = $null
+$integrity = $null
+if ($IntegrityKind -or $PublicKey -or $EndpointDigest) {
+    if (!$NativeAot -or !$Preserve -or $dirty -or $IntegrityKind -cnotin 'offline','loopback','hosted' -or
+        $PublicKey -cnotmatch '\A[A-Za-z0-9+/]{122}==\z' -or
+        ($IntegrityKind -eq 'offline' ? [bool]$EndpointDigest : $EndpointDigest -cnotmatch '\A[0-9a-f]{64}\z')) {
+        Fail 'signed research requires a clean preserved AOT export, package kind, P-256 public key and matching endpoint selection' 2
+    }
+    $private = Join-Path $artifacts "symbols/$buildId"
+    if (Test-Path -LiteralPath $private) { Fail 'build ID already exists' }
+    $policy = Join-Path $private 'policy'
+    & (Join-Path $PSScriptRoot 'build_policy.ps1') -OutputDirectory $policy
+    $integrity = [ordered]@{
+        kind = $IntegrityKind
+        publicKey = $PublicKey
+        endpointDigest = $EndpointDigest
+        policySha256 = (Get-FileHash -LiteralPath (Join-Path $policy 'pa_policy.dll')).Hash.ToLowerInvariant()
+    }
+    $trustSource = Join-Path $private 'EmbeddedPackage.cs'
+    @"
+#nullable enable
+using PrecisionArena.ClientCore;
+namespace PrecisionArena.Client;
+public partial class Main
+{
+    static partial void ConfigurePackage(ref PackageTrust? package) =>
+        package = new("$buildId", "$IntegrityKind", "$PublicKey", "$EndpointDigest");
+}
+"@ | Set-Content -LiteralPath $trustSource -Encoding utf8NoBOM
+}
 
 # 2. A fresh output folder, deleted only after checking it is inside artifacts/.
 $out = [IO.Path]::GetFullPath((Join-Path $artifacts "windows-x64-$profileName"))
@@ -58,7 +92,9 @@ $exportLog = Join-Path $logs "export-$profileName.log"
 $started = [datetime]::UtcNow
 $oldPath = $env:PATH
 $previous = $env:PA_NATIVEAOT
+$previousTrust = $env:PA_PACKAGE_TRUST
 try {
+    $env:PA_PACKAGE_TRUST = $trustSource
     $env:PA_NATIVEAOT = $NativeAot ? '1' : '0'
     if ($NativeAot) { $env:PATH = "$vs;$oldPath" }
     # Close stdin so the console wrapper cannot wait for a key on a failed publish.
@@ -68,6 +104,7 @@ try {
 finally {
     $env:PATH = $oldPath
     $env:PA_NATIVEAOT = $previous
+    $env:PA_PACKAGE_TRUST = $previousTrust
 }
 
 # 4. The exporter can exit 0 without building (M0 saw it with no solution file), so check the log and the outputs too.
@@ -107,6 +144,7 @@ $info = [ordered]@{
     dirty        = $dirty
     config       = $cfg
     profile      = $profileName
+    integrity    = $integrity
     godotVersion = (& $godot --version | Select-Object -Last 1).Trim()
     dotnetSdk    = (dotnet --version).Trim()
     createdUtc   = [DateTime]::UtcNow.ToString('o', [Globalization.CultureInfo]::InvariantCulture)
@@ -139,7 +177,8 @@ if ($smoke -notmatch 'M2 OK') { Fail 'exported smoke did not print M2 OK' }
 if ($smoke -match 'SCRIPT ERROR|ERROR:') { Fail 'exported smoke logged an error' }
 
 if ($cfg -eq 'release') {
-    & (Join-Path $PSScriptRoot 'playtest/Test-GameStartup.ps1') -Game $exe -Log (Join-Path $logs "export-menu-$profileName.log")
+    $expect = $integrity ? 'check_unavailable' : 'none'
+    & (Join-Path $PSScriptRoot 'playtest/Test-GameStartup.ps1') -Game $exe -Log (Join-Path $logs "export-menu-$profileName.log") -ExpectedClaim $expect
 }
 
 # 8. Optional zip and preserved baseline.
