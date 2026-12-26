@@ -9,6 +9,9 @@ namespace PrecisionArena.Client;
 /// <summary>Composition root. Keeps the M0/M2 probe (<c>--m0-smoke</c>), then builds services and shows the menu.</summary>
 public partial class Main : Node
 {
+    // Absent in development, ordinary release and AOT-only builds.
+    static partial void ConfigurePackage(ref PackageTrust? package);
+
     /// <summary>Pinned hash of <see cref="Ruleset.StaticClickV1"/>; see RulesetHashTests.</summary>
     public const string PinnedStaticHash = "ec6769eac7e4aca42f568d5ad8965ac6052bc356fa66706e7fd792cbe1e4056c";
 
@@ -83,15 +86,20 @@ public partial class Main : Node
         MoveChild(GetChild(GetChildCount() - 1), 0);
 
         InputActions.EnsureRegistered();
+        PackageTrust? package = null;
+        ConfigurePackage(ref package);
         Services = new AppServices(
             ClockOverride ?? new MonotonicSessionClock(),
             EntropyOverride ?? new CryptoSessionEntropy(),
             DataDirectoryOverride ?? UserPaths.DataDirectory(),
             options,
-            ProtectionOverride ?? new UnprotectedSession());
+            ProtectionOverride ?? (package is null
+                ? new UnprotectedSession()
+                : new PackageSession(OS.GetExecutablePath().GetBaseDir(), package)));
         ProtectionStatus protection = Services.Protection.Status;
         GD.Print(protection.ToLogLine());
-        Ranked = new RankedCoordinator(RankedEnvironmentOverride ?? new GameRankedEnvironment(), Services.Clock, protection.Provider);
+        Ranked = new RankedCoordinator(RankedEnvironmentOverride ?? new GameRankedEnvironment(package),
+            Services.Clock, () => Services.Protection.Status.Claim);
         _startupPending = options.Diagnostics != DiagnosticsLevel.Off;
         AppServices.Apply(Services.Settings);
         Pointer = new MenuPointer(Services.CustomCursor) { Name = "MenuPointer" };

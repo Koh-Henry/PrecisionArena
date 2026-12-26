@@ -27,4 +27,8 @@
     <TrimmerRootAssembly Include="GodotSharp" />
     <TrimmerRootAssembly Include="$(TargetName)" />
   </ItemGroup>
+  <!-- This source contains public constants only, generated before the signed research export. -->
+  <ItemGroup Condition="'$(PublishAot)' == 'true' and '$(PA_PACKAGE_TRUST)' != ''">
+    <Compile Include="$(PA_PACKAGE_TRUST)" Link="EmbeddedPackage.cs" />
+  </ItemGroup>
 </Project>

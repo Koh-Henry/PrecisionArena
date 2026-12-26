@@ -7,6 +7,14 @@ public enum ProtectionState { Unprotected, Initializing, Active, Degraded, Faile
 /// <summary>What the protection component says about itself. It proves nothing and is never shown as a trust claim.</summary>
 public sealed record ProtectionStatus(ProtectionState State, string Provider, string? Detail)
 {
+    public string Claim { get; init; } = State switch
+    {
+        ProtectionState.Initializing => "checking",
+        ProtectionState.Unprotected => "none",
+        _ => "check_unavailable",
+    };
+    public RepairRecommendation? Repair { get; init; }
+
     /// <summary>The one startup log line, e.g. <c>Protection: unprotected (none)</c>.</summary>
     public string ToLogLine() =>
         $"Protection: {State.ToString().ToLowerInvariant()} ({Provider}){(Detail is null ? string.Empty : ": " + Detail)}";
@@ -61,6 +69,21 @@ public sealed class ProtectionGuard : IDisposable
     private readonly Action<string> _warn;
     private readonly string _provider = "unknown";
     private ProtectionStatus? _failed;
+    private bool _warned;
+
+    /// <summary>Only the visible main menu consumes a warning. A round never polls the checker.</summary>
+    public string? TakeMenuWarning()
+    {
+        if (_warned) return null;
+        string? warning = Status.Claim switch
+        {
+            "files_changed" => "Some game files are missing or changed. Extract a fresh copy into an empty folder. You can still practice.",
+            "check_unavailable" => "The game couldn't check its files. You can still practice.",
+            _ => null,
+        };
+        _warned = warning is not null;
+        return warning;
+    }
 
     public ProtectionGuard(IProtectionSession session, Action<string> warn)
     {

@@ -87,15 +87,45 @@ public partial class MainMenu : Control
         more.AddChild(HistoryButton);
         more.AddChild(SettingsButton);
         more.AddChild(Ui.Button("Quit", _router.Quit));
-        if (Message is not null)
+        if (_services.Protection.Status.State == ProtectionState.Initializing)
+        {
+            var timer = new Timer { WaitTime = 0.1 };
+            AddChild(timer);
+            timer.Timeout += () =>
+            {
+                if (_services.Protection.Status.State == ProtectionState.Initializing) return;
+                timer.Stop();
+                if (!IsQueuedForDeletion()) ShowPackageStatus();
+            };
+            timer.Start();
+        }
+        else ShowPackageStatus();
+        RefreshMessage();
+    }
+
+    private void ShowPackageStatus()
+    {
+        var status = _services.Protection.Status;
+        if (status.Provider == "signed")
+            GD.Print($"Package check: {status.Claim} ({status.Detail}, {status.Repair?.Action.ToString() ?? "no policy"})");
+        if (_services.Protection.TakeMenuWarning() is not { } warning) return;
+        Message = Message is null ? warning : Message + "\n" + warning;
+        RefreshMessage();
+    }
+
+    private void RefreshMessage()
+    {
+        if (Message is null) return;
+        if (MessageLabel is null)
         {
             Label message = Ui.Text(Message, NeonTheme.MutedLabel);
             message.AutowrapMode = TextServer.AutowrapMode.WordSmart;
             message.CustomMinimumSize = new Vector2(900, 0);
             message.SizeFlagsHorizontal = SizeFlags.ShrinkCenter;
             MessageLabel = message;
-            box.AddChild(message);
+            Content.AddChild(message);
         }
+        else MessageLabel.Text = Message;
     }
 
     /// <summary>Shows the custom-practice line for the selected mode, or nothing when the mode runs its preset rules.</summary>

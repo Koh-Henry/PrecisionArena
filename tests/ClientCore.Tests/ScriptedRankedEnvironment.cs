@@ -71,11 +71,11 @@ internal sealed class ScriptedRankedEnvironment : IRankedEnvironment
         return new Transport(this, server);
     }
 
-    public async Task<FakeRankedTransport> NextHelloAsync()
+    public async Task<FakeRankedTransport> NextHelloAsync(string expectedClaim = "none")
     {
         var server = await _servers.Reader.ReadAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(5));
         var hello = Assert.IsType<HelloMessage>(await server.NextSentAsync());
-        Assert.Equal((Player, "test-build", "none"), (hello.SteamId, hello.BuildId, hello.ProtectionStatus));
+        Assert.Equal((Player, "test-build", expectedClaim), (hello.SteamId, hello.BuildId, hello.ProtectionStatus));
         Assert.Equal(Endpoint, ConnectedTo);
         return server;
     }

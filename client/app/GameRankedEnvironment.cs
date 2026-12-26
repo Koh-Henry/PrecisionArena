@@ -6,7 +6,7 @@ using PrecisionArena.ClientCore.Steam;
 namespace PrecisionArena.Client;
 
 /// <summary>Capture Godot paths on the main thread. Only the coordinator's sign-in worker uses the adapters.</summary>
-internal sealed class GameRankedEnvironment : IRankedEnvironment
+internal sealed class GameRankedEnvironment(PackageTrust? package = null) : IRankedEnvironment
 {
     private readonly string _executableDirectory = OS.GetExecutablePath().GetBaseDir();
 #if TOOLS
@@ -17,7 +17,12 @@ internal sealed class GameRankedEnvironment : IRankedEnvironment
     private const string? _editorCertificateDirectory = null;
 #endif
 
-    public RankedConfig ReadConfig() => RankedConfig.Read(_executableDirectory, _editorCertificateDirectory);
+    public RankedConfig ReadConfig()
+    {
+        var config = RankedConfig.Read(_executableDirectory, _editorCertificateDirectory);
+        package?.RequireEndpoint(config);
+        return config;
+    }
 
     public IRankedIdentity StartIdentity() => SteamworksIdentity.StartRanked();
 

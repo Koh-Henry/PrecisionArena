@@ -11,8 +11,11 @@ namespace PrecisionArena.ClientCore;
 /// Application-owned, single frame-loop consumer. Public calls and Changed are on the main thread.
 /// One worker owns each identity and connection until cancellation, even if no further frame runs.
 /// </summary>
-public sealed class RankedCoordinator(IRankedEnvironment environment, ISessionClock clock, string protectionStatus) : IAsyncDisposable
+public sealed class RankedCoordinator(IRankedEnvironment environment, ISessionClock clock, Func<string> currentClaim) : IAsyncDisposable
 {
+    public RankedCoordinator(IRankedEnvironment environment, ISessionClock clock, string protectionStatus)
+        : this(environment, clock, () => protectionStatus) { }
+
     private readonly ConcurrentQueue<Arrival> _arrivals = new();
     private Task _lifetime = Task.CompletedTask;
     private CancellationTokenSource? _stop;
@@ -35,13 +38,14 @@ public sealed class RankedCoordinator(IRankedEnvironment environment, ISessionCl
         if (_disposed) return;
 
         long id = ++AttemptId;
+        string protectionStatus = currentClaim();
         Disconnect();
         var stop = _stop = new CancellationTokenSource();
         Task previous = _lifetime;
         _lifetime = Task.Run(async () =>
         {
             await previous.ConfigureAwait(false);
-            await RunAsync(id, stop.Token).ConfigureAwait(false);
+            await RunAsync(id, protectionStatus, stop.Token).ConfigureAwait(false);
         });
         Show(RankedView.SigningIn);
     }
@@ -205,7 +209,7 @@ public sealed class RankedCoordinator(IRankedEnvironment environment, ISessionCl
         return new ValueTask(_lifetime);
     }
 
-    private async Task RunAsync(long id, CancellationToken token)
+    private async Task RunAsync(long id, string protectionStatus, CancellationToken token)
     {
         if (token.IsCancellationRequested) return;
 

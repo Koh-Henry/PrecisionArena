@@ -11,6 +11,21 @@ namespace PrecisionArena.ClientCore.Tests;
 
 public sealed class RankedCoordinatorTests
 {
+    [Fact]
+    public async Task Each_open_freezes_the_current_claim_before_starting_the_sign_in_worker()
+    {
+        var environment = new ScriptedRankedEnvironment();
+        string claim = "checking";
+        await using var app = new RankedCoordinator(environment, new FakeClock(), () => claim);
+        app.Open();
+        claim = "files_changed";
+        var first = await environment.NextHelloAsync("checking");
+        first.Deliver(Welcome);
+        await PumpUntilAsync(app, RankedView.Lobby);
+        app.Open();
+        await environment.NextHelloAsync("files_changed");
+    }
+
     private const string Raw = "private native path / socket diagnostic / ticket";
     private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(5);
 
