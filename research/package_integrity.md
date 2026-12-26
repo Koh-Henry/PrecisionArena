@@ -1,6 +1,6 @@
 # Step 2 · Signed packages and native repair policy
 
-**Windows x64 research candidate · 2026-12-26**
+**Windows x64 research candidate · Accepted by the owner 2026-12-26**
 
 [Phase 3 design](../docs/superpowers/specs/2026-12-25-phase3-protection-design.md#step-2--package-integrity-and-the-native-baseline) · [Build and recovery commands](../tools/playtest/README.md#signed-research-packages) · [R1 summary](r1_summary.md)
 

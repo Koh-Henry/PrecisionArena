@@ -20,7 +20,7 @@ Build and evaluate the custom VM, staged loading and variation. The simpler nati
 | Order | Work | Evidence to bring back | Person-weeks |
 | --- | --- | --- | ---: |
 | 1 | [NativeAOT client](../docs/superpowers/specs/2026-12-25-nativeaot-client-design.md) | 1A passed. Both 1B exports completed practice and Ranked Chaos on both transports. Both aborted on Steam exit with the wrong reason. The [fullscreen comparison](nativeaot_performance.md) met 144 FPS. VSync-off frame P99 rose 20%. Clean Windows remains open. | 1–2 |
-| 2 | [Finish R1 distribution work](package_integrity.md) | Research candidate implemented and tested. A disposable signer binds each build to one package kind. | 2–3 |
+| 2 | [Finish R1 distribution work](package_integrity.md) | Owner accepted the signed research candidate on 2026-12-26. A disposable signer binds each build to one package kind. | 2–3 |
 | 3 | Compare ordinary, AOT and native builds | Repeatable tasks, costs and a native baseline for R2 | 1–2 |
 | R2 | Custom VM and module loader | Same policy, validated interpreter, signed and encrypted module, comparison with native | Included below |
 | R3 | Staged loading and variation | Session lifetime, bounded decoding, build and runtime variants measured separately | Included below |
@@ -30,7 +30,7 @@ Build and evaluate the custom VM, staged loading and variation. The simpler nati
 
 ## Decisions still to make
 
-- **Next review.** Evaluate the [Step 2 evidence](package_integrity.md) and agree on the Step 3 workload before comparing costs or moving to R2.
+- **Step 3 authorized.** The [frozen workload](step3_protocol.md) defines the comparison against the accepted native baseline. Review the evidence before R2.
 - **Step 1B follow-up.** Track the shared Steam exit classification, the VSync-off regression and the [remaining checks](nativeaot_client.md#remaining-checks) for clean Windows, physical input and Ranked timing.
 - **Before production signing.** Name the key custodian and agree on backup, recovery and rotation. The proposal uses the owner's release machine, outside Git and CI.
 - **Before distribution.** Decide which measured layers to retain. The server continues to own all official results. A client can misreport its status. External aim automation remains a separate detection problem under P5.

@@ -1,6 +1,6 @@
 # Phase 3 · Client protection research
 
-**Option C selected · Step 1A passed · Step 1B accepted · Step 2 authorized and implemented for research · 2026-12-26**
+**Option C selected · Step 1A passed · Steps 1B and 2 accepted · Step 3 authorized for research · 2026-12-26**
 
 Phase 3 takes the [P3 workstream](../../../Precision_Arena_Development_Plan_v0.1.md) through **R4**. The owner selected research into the custom VM, staged loading and variation as part of the scope. Which layers ship depends on the results. [Both live 1A runs passed](../../../research/nativeaot_steam_signin.md). The owner accepted [Step 1B](../../../research/nativeaot_client.md) on 2026-12-26 with the reported failures and outstanding checks recorded. NativeAOT remains opt-in. The [Step 2 report](../../../research/package_integrity.md) covers the signed research packages and native comparator. Production signing and release selection remain open.
 
@@ -115,6 +115,8 @@ Change one factor per comparison. Keep the same policy, inputs, output and gener
 ## Evaluation and release decision
 
 ### Matched comparison
+
+The owner accepted [Step 2](../../../research/package_integrity.md) and authorized Step 3 on 2026-12-26. The [frozen workload](../../../research/step3_protocol.md) separates automated reviewers, independent people and the foreground run.
 
 1. Measure the ordinary and AOT-only game exports without adding the checker. For the timed policy tasks, build separate internal copies of both with the same reference policy and fixtures. Compare these with AOT plus the native library, the fixed VM, the staged VM and each variation. Report the unmodified exports separately because they lack the routine being timed.
 2. On the project's own isolated builds, time how long it takes to locate the policy, correctly predict held-out cases and demonstrate a changed local recommendation on a synthetic damaged package. Also measure time to observe usable policy data during execution and how much work carries over to a second build. Record successful shortcuts, failures and whether the independent package warning survives. No live service or third-party binaries are targets.
