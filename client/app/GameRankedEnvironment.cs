@@ -17,9 +17,17 @@ internal sealed class GameRankedEnvironment(PackageTrust? package = null) : IRan
     private const string? _editorCertificateDirectory = null;
 #endif
 
-    public RankedConfig ReadConfig() => package is null
-        ? RankedConfig.Read(_executableDirectory, _editorCertificateDirectory)
-        : RankedConfig.ReadPinned(_executableDirectory, package);
+    public RankedConfig ReadConfig()
+    {
+        var config = package is null
+            ? RankedConfig.Read(_executableDirectory, _editorCertificateDirectory)
+            : RankedConfig.ReadPinned(_executableDirectory, package);
+#if PA_COST
+        if (config.Endpoint.Host != "127.0.0.1" || config.Endpoint.Port != 7443)
+            throw new System.IO.InvalidDataException("The internal study requires the disposable loopback host.");
+#endif
+        return config;
+    }
 
     public IRankedIdentity StartIdentity() => SteamworksIdentity.StartRanked();
 

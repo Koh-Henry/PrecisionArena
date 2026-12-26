@@ -87,12 +87,18 @@ public partial class MainMenu : Control
         more.AddChild(HistoryButton);
         more.AddChild(SettingsButton);
         more.AddChild(Ui.Button("Quit", _router.Quit));
+#if PA_COST
+        using var menuTiming = CostStudy.Measure("menu");
+#endif
         if (_services.Protection.Status.State == ProtectionState.Initializing)
         {
             var timer = new Timer { WaitTime = 0.1 };
             AddChild(timer);
             timer.Timeout += () =>
             {
+#if PA_COST
+                using var poll = CostStudy.Measure("menu");
+#endif
                 if (_services.Protection.Status.State == ProtectionState.Initializing) return;
                 timer.Stop();
                 if (!IsQueuedForDeletion()) ShowPackageStatus();

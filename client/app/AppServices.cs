@@ -31,8 +31,15 @@ public sealed class AppServices
         string? customMessage = CustomCursor.Load() is null ? null : "Custom cursor image could not be loaded; Clean ring is used.";
         string joined = string.Join(" ", new[] { settingsMessage, loaded.Message, customMessage }.Where(m => m is not null));
         StartupMessage = joined.Length == 0 ? null : joined;
+#if PA_COST
+        var start = CostStudy.Measure("init");
+#endif
         Protection = new ProtectionGuard(protection, GD.PushWarning);
         Protection.Initialize();
+#if PA_COST
+        start.Dispose();
+        CostStudy.Track(protection);
+#endif
         _diagnosticsArchive = new DiagnosticsArchive(files, dataDirectory);
         Diagnostics = options.Diagnostics == DiagnosticsLevel.Off
             ? null
@@ -112,6 +119,9 @@ public sealed class AppServices
             if (snapshot.State == SessionStates.Running && snapshot.RoundId != running)
             {
                 running = snapshot.RoundId;
+#if PA_COST
+                using var timing = CostStudy.Measure("begin");
+#endif
                 Protection.BeginRound(snapshot.RoundId);
             }
         };
@@ -159,6 +169,9 @@ public sealed class AppServices
             GD.PushWarning(message);
         }
 
+#if PA_COST
+        using (CostStudy.Measure("end"))
+#endif
         Protection.EndRound(round.Result.RoundId);
         if (Diagnostics is { } diagnostics && diagnostics.RoundId == round.Result.RoundId)
         {

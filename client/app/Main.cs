@@ -168,6 +168,9 @@ public partial class Main : Node
         SceneTree tree = GetTree();
         if (await CloseForExitAsync())
         {
+#if PA_COST
+            CostStudy.Finish(Services);
+#endif
             tree.Quit();
         }
     }
@@ -221,7 +224,14 @@ public partial class Main : Node
             _rankedFrame = frame;
             MaxRankedPumpsPerFrame = Math.Max(MaxRankedPumpsPerFrame, _rankedPumps);
 #endif
+#if PA_COST
+            long start = Services.Clock.NowMicroseconds;
+#endif
             Ranked.Pump();
+#if PA_COST
+            if (CostStudy.Ranked) Services.Diagnostics?.OnPumped(Services.Clock.NowMicroseconds - start);
+            CostStudy.Frame(this);
+#endif
         }
 
         // Diagnostics measure startup up to the first frame that shows the menu.

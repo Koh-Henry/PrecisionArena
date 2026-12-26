@@ -190,6 +190,24 @@ public class RoundDiagnosticsTests
     }
 
     [Fact]
+    public void Ranked_timings_reject_samples_and_cannot_relabel_another_round()
+    {
+        var result = Driver.Play(roundId: 12).Result;
+        var d = Make(DiagnosticsLevel.Timing);
+        d.OnSnapshot(Snap(12, SessionStates.Running, 0));
+        d.OnFrame(20, 3);
+        d.OnFrame(40, 4);
+        var report = d.BuildRankedTiming(result, DateTimeOffset.UnixEpoch);
+        Assert.Equal(RulesetCatalog.ChaosClickV1Id, report.RulesetId);
+        Assert.Equal(1, report.Frames.IntervalUs.Count);
+        Assert.Null(report.Samples);
+        Assert.Throws<InvalidOperationException>(() => d.BuildRankedTiming(result with { RoundId = 9 }, DateTimeOffset.UnixEpoch));
+        var samples = Make(DiagnosticsLevel.Samples);
+        samples.OnSnapshot(Snap(12, SessionStates.Running, 0));
+        Assert.Throws<InvalidOperationException>(() => samples.BuildRankedTiming(result, DateTimeOffset.UnixEpoch));
+    }
+
+    [Fact]
     public void Build_without_a_captured_round_still_reports()
     {
         DiagnosticsReport report = Make(DiagnosticsLevel.Timing).Build(Driver.Play(roundId: 3, stop: StopReason.Menu), DateTimeOffset.UnixEpoch);

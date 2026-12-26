@@ -210,7 +210,19 @@ public sealed class RoundDiagnostics
     public DiagnosticsReport Build(CompletedRound round, DateTimeOffset recordedAt)
     {
         ArgumentNullException.ThrowIfNull(round);
-        SessionResultDto r = round.Result;
+        return Build(round.Result, round.RulesetId, recordedAt);
+    }
+
+    /// <summary>Local study only. No practice round, replay, input samples or identity fields.</summary>
+    public DiagnosticsReport BuildRankedTiming(SessionResultDto result, DateTimeOffset recordedAt)
+    {
+        if (Level != DiagnosticsLevel.Timing || result.RoundId != RoundId)
+            throw new InvalidOperationException("Expected this ranked round's timing session.");
+        return Build(result, RulesetCatalog.ChaosClickV1Id, recordedAt);
+    }
+
+    private DiagnosticsReport Build(SessionResultDto r, string rulesetId, DateTimeOffset recordedAt)
+    {
         DiagnosticsEnvironment environment = _roundEnvironment ?? _environment();
         MemorySnapshot start = _startMemory ?? _memory();
         List<double[]>? samples = null;
@@ -226,7 +238,7 @@ public sealed class RoundDiagnostics
         return new DiagnosticsReport(
             DiagnosticsSerializer.SchemaVersion,
             r.RoundId,
-            round.RulesetId,
+            rulesetId,
             r.RulesHash,
             r.Terminal,
             r.AbortReason,

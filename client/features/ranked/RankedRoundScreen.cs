@@ -57,7 +57,18 @@ public partial class RankedRoundScreen : Node
         AddChild(pointerLayer);
         Pointer.Init(_services.Settings, _services.Clock, Arena, tap: null, captureOnReady: false);
         pointerLayer.AddChild(Pointer);
-        Router.Init(_round.Session, _services.Clock, Arena, Pointer, Presented, diagnostics: null);
+        RoundDiagnostics? timing = null;
+#if PA_COST
+        if (CostStudy.Ranked && _services.Diagnostics is { Level: DiagnosticsLevel.Timing } study)
+        {
+            timing = study;
+            _round.Session.StateChanged += study.OnSnapshot;
+            var frames = new FrameProbe();
+            frames.Init(study, _services.Clock);
+            AddChild(frames);
+        }
+#endif
+        Router.Init(_round.Session, _services.Clock, Arena, Pointer, Presented, timing);
         AddChild(Router);
         _round.Session.ShotResolved += OnShotResolved;
         Present();
@@ -66,6 +77,9 @@ public partial class RankedRoundScreen : Node
     public override void _ExitTree()
     {
         _round.Session.ShotResolved -= OnShotResolved;
+#if PA_COST
+        if (CostStudy.Ranked && _services.Diagnostics is { } timing) _round.Session.StateChanged -= timing.OnSnapshot;
+#endif
         ReleaseAim();
     }
 
@@ -170,6 +184,9 @@ public partial class RankedRoundScreen : Node
 
     private void OnShotResolved(ShotOutcomeDto outcome)
     {
+#if PA_COST
+        if (CostStudy.Ranked) _services.Diagnostics?.Shots.OnResolved(outcome, _services.Clock.NowMicroseconds);
+#endif
         if (outcome.RoundId != _round.Presented?.RoundId || _round.Stopping) return;
 
         Arena.Feedback.Resolve(outcome.Sequence, outcome.Status);
