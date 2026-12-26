@@ -5,7 +5,7 @@ import tempfile
 import unittest
 
 from cost import schedule, extract_start, summary, compare_frames, validate_reports, validate_display, validate_kit, watch_client
-from report import pooled, work
+from report import pooled, work, launch_gates
 
 
 class Costs(unittest.TestCase):
@@ -35,6 +35,18 @@ class Costs(unittest.TestCase):
         self.assertEqual((True, False), compare_frames(1500, 1800))
         self.assertEqual((False, True), compare_frames(7100, 7000))
         self.assertEqual((True, True), compare_frames(5000, 5250))
+
+    def test_pair_launch_costs_in_execution_blocks_and_keep_peak_and_time_limits_separate(self):
+        rows = [dict(variant=v, test="B1", menuMs=ms, peak=123, steady=99, sessionPeak=peak)
+                for v, ms, peak in [("N", 1100, 50_000_201), ("A", 100, 200), ("O", 99, 201)]]
+        compare = launch_gates(rows)["B1"]
+        self.assertTrue(compare["N/A"]["menuMs"]["passed"])
+        self.assertFalse(compare["N/A"]["sessionPeak"]["passed"])
+        self.assertFalse(compare["N/O"]["menuMs"]["passed"])
+        self.assertTrue(compare["N/O"]["sessionPeak"]["passed"])
+        self.assertRaises(ValueError, launch_gates, rows[1:])
+        second = [dict(r, menuMs=1000) for r in reversed(rows)]
+        self.assertEqual(1000, launch_gates(rows + second)["B1"]["N/A"]["menuMs"]["maxExtra"])
 
     def test_do_not_average_round_percentiles_or_round_up_the_exact_max(self):
         fast = dict(count=99, buckets=[[900, 99]], max=899)

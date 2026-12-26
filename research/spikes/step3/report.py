@@ -46,6 +46,29 @@ def work(rows):
     return {v: {k: summary(xs) for k, xs in group.items()} for v, group in samples.items()}
 
 
+def launch_gates(measured):
+    """Pair every launch with the other variants in its three-launch block, irrespective of order."""
+    limits = {"menuMs": 1000, "peak": 50_000_000, "steady": 50_000_000}
+    if "sessionPeak" in measured[0]:
+        limits["sessionPeak"] = 50_000_000
+    by_test = defaultdict(list)
+    for pos in range(0, len(measured), 3):
+        block = {r["variant"]: r for r in measured[pos:pos+3]}
+        require(set(block) == set("OAN") and len({r["test"] for r in block.values()}) == 1,
+                "Incomplete or mixed launch block")
+        by_test[block["O"]["test"]].append(block)
+    results = {}
+    for test, blocks in by_test.items():
+        results[test] = {}
+        for base, candidate in ("OA", "AN", "ON"):
+            pair = {}
+            for key, limit in limits.items():
+                extra = max(block[candidate][key] - block[base][key] for block in blocks)
+                pair[key] = dict(maxExtra=extra, passed=extra <= limit)
+            results[test][candidate + "/" + base] = pair
+    return results
+
+
 def gameplay(output, rows, mode):
     groups = defaultdict(list)
     seen = set()
@@ -109,6 +132,8 @@ def report(output, mode):
     costs = {v: {k: summary(r[k] for r in measured if r["variant"] == v)
                  for k in metrics if k != "checkUs" or v == "N"} for v in "OAN"}
     result = dict(mode=mode, launches=costs)
+    if mode in ("startup", "foreground"):
+        result["launchGates"] = launch_gates(measured)
     if mode != "control":
         result["workUs"] = work(rows)
         result["within500us"] = {v: {k: stat["p99"] <= 500 for k, stat in stages.items()}
@@ -117,6 +142,15 @@ def report(output, mode):
         result["groups"] = gameplay(output, rows, mode)
     (output / "summary.json").write_text(json.dumps(result, indent=2))
     print(mode, "validated", len(rows), "launches,", len(result.get("groups", {})), "gameplay groups")
+    for test, pairs in result.get("launchGates", {}).items():
+        for name, metrics in pairs.items():
+            for key, stat in metrics.items():
+                if not stat["passed"]:
+                    print(test, name, "over budget", key, stat["maxExtra"])
+    for variant, stages in result.get("within500us", {}).items():
+        for stage, passed in stages.items():
+            if not passed:
+                print(variant, stage, "over 500 us at P99")
     if mode == "foreground":
         for name, group in result["groups"].items():
             print(name, "6.94 ms", group["absolute"], "5% comparisons", group["relative"])
