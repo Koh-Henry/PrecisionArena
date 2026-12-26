@@ -40,7 +40,8 @@ $commit = (git -C $root rev-parse HEAD).Trim()
 $dirty = [bool](git -C $root status --porcelain)
 if ($LASTEXITCODE -ne 0) { Fail 'could not check the source tree' }
 if ($Study -and ($cfg -ne 'release' -or !$Preserve -or $dirty -or
-        $Study -cnotin 'ReviewA','ReviewB','Cost' -or ($Study -like 'Review*' -and $IntegrityKind -and $IntegrityKind -ne 'offline'))) {
+        $Study -cnotin 'ReviewA','ReviewB','Cost' -or $IntegrityKind -eq 'hosted' -or
+        ($Study -like 'Review*' -and $IntegrityKind -and $IntegrityKind -ne 'offline'))) {
     Fail 'study copies require a clean preserved release and offline review cases' 2
 }
 $buildId = [DateTime]::UtcNow.ToString("yyyyMMdd'T'HHmmss'Z'", [Globalization.CultureInfo]::InvariantCulture) + '-' + $commit.Substring(0, 7) + ($dirty ? '-dirty' : '')

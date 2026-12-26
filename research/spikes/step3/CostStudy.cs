@@ -153,10 +153,10 @@ internal static class CostStudy
         main.Router.Quit();
     }
 
-    public static void Finish(AppServices services)
+    // CloseForExitAsync has already freed Main and run its NotificationPredelete cleanup.
+    public static void Finish()
     {
         if (string.IsNullOrEmpty(Run)) return;
-        using (Measure("teardown")) services.Protection.Dispose();
         foreach (var item in Work)
             GD.Print($"STUDY WORK {item.Key.Stage} {item.Key.Frame} {item.Value}");
         GD.Print($"STUDY DONE {_finished}");

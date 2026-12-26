@@ -110,7 +110,13 @@ public partial class Main : Node
         ProtectionStatus protection = Services.Protection.Status;
         GD.Print(protection.ToLogLine());
         Ranked = new RankedCoordinator(RankedEnvironmentOverride ?? new GameRankedEnvironment(package),
-            Services.Clock, () => Services.Protection.Status.Claim);
+            Services.Clock, () =>
+            {
+#if PA_COST
+                using var claim = CostStudy.Measure("signin");
+#endif
+                return Services.Protection.Status.Claim;
+            });
         _startupPending = options.Diagnostics != DiagnosticsLevel.Off;
         AppServices.Apply(Services.Settings);
         Pointer = new MenuPointer(Services.CustomCursor) { Name = "MenuPointer" };
@@ -169,7 +175,7 @@ public partial class Main : Node
         if (await CloseForExitAsync())
         {
 #if PA_COST
-            CostStudy.Finish(Services);
+            CostStudy.Finish();
 #endif
             tree.Quit();
         }
@@ -259,6 +265,9 @@ public partial class Main : Node
         else if (what == NotificationPredelete)
         {
             Input.MouseMode = Input.MouseModeEnum.Visible;
+#if PA_COST
+            using var timing = CostStudy.Measure("teardown");
+#endif
             Services?.Protection.Dispose();
         }
     }
