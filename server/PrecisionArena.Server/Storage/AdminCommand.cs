@@ -2,13 +2,15 @@ using System;
 using System.Globalization;
 using System.Linq;
 using System.IO;
+using Microsoft.Extensions.Configuration;
 
 namespace PrecisionArena.Server;
 
 /// <summary>Local commands after the leading admin argument. Parse before accessing the database.</summary>
 public static class AdminCommand
 {
-    public static int Run(string[] args, string databasePath, TextWriter output, TextWriter error)
+    public static int Run(
+        string[] args, string databasePath, TextWriter output, TextWriter error, IConfiguration? reviewSettings = null)
     {
         try
         {
@@ -20,6 +22,10 @@ public static class AdminCommand
                     return AdminInspection.Verify(databasePath, null, output, error);
                 case ["verify", var id] when TryRoundId(id, out long roundId):
                     return AdminInspection.Verify(databasePath, roundId, output, error);
+                case ["review", "all" or "--all"]:
+                    return AdminReview.Run(databasePath, null, reviewSettings, output, error);
+                case ["review", var id] when TryRoundId(id, out long roundId):
+                    return AdminReview.Run(databasePath, roundId, reviewSettings, output, error);
                 case ["invalidate", var round, var reason] when TryRoundId(round, out _)
                     && (reason == "--undo" || (ValidReason(reason) && !reason.StartsWith("--", StringComparison.Ordinal))):
                 case ["block" or "unblock" or "forget", var steam] when IsSteamId(steam):
@@ -71,8 +77,9 @@ public static class AdminCommand
 
     private static int Usage(TextWriter error)
     {
-        error.WriteLine("Usage: PrecisionArena.Server admin stats | verify <roundId|all|--all> | invalidate <roundId> <reason|--undo> | " +
-            "block <steamId> [reason] | unblock <steamId> | forget <steamId> [--confirm] | backup <path>");
+        error.WriteLine("Usage: PrecisionArena.Server admin stats | verify <roundId|all|--all> | review <roundId|all|--all> | " +
+            "invalidate <roundId> <reason|--undo> | block <steamId> [reason] | unblock <steamId> | " +
+            "forget <steamId> [--confirm] | backup <path>");
         return 2;
     }
 }
