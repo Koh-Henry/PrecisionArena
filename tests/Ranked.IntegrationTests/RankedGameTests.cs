@@ -12,13 +12,9 @@ using Xunit;
 
 namespace PrecisionArena.Ranked.IntegrationTests;
 
-public sealed class RankedGameTests : IDisposable
+// A fresh database per test lets xUnit schedule the two real-time rounds independently.
+public sealed class DurableRankedGameTests : RankedGameScenario
 {
-    private const ulong Player = 76561198000000001;
-    private const ulong Friend = Player + 1;
-    private readonly DirectoryInfo _directory = Directory.CreateTempSubdirectory();
-    private string DatabasePath => Path.Combine(_directory.FullName, "ranked.sqlite");
-
     [Fact(Timeout = 150_000)]
     public async Task Game_waits_for_durable_end_then_refreshes()
     {
@@ -64,6 +60,11 @@ public sealed class RankedGameTests : IDisposable
         });
         VerifyRecords(completed: 1, aborted: 0);
     }
+}
+
+public sealed class RankedGameTests : RankedGameScenario
+{
+    private const ulong Friend = Player + 1;
 
     [Fact(Timeout = 150_000)]
     public async Task Unconfirmed_disconnect_never_submits_again()
@@ -159,8 +160,15 @@ public sealed class RankedGameTests : IDisposable
         Assert.Equal(new BestEntryDto { Rank = 1, Score = 1100, Misses = 3 }, app.Lobby.Best);
         VerifyRecords(completed: 2, aborted: 0);
     }
+}
 
-    private static async Task<long> PlayWithoutInputAsync(RankedCoordinator app, LoopbackRankedEnvironment environment)
+public abstract class RankedGameScenario : IDisposable
+{
+    protected const ulong Player = 76561198000000001;
+    private readonly DirectoryInfo _directory = Directory.CreateTempSubdirectory();
+    protected string DatabasePath => Path.Combine(_directory.FullName, "ranked.sqlite");
+
+    private protected static async Task<long> PlayWithoutInputAsync(RankedCoordinator app, LoopbackRankedEnvironment environment)
     {
         app.Open();
         await PumpUntilAsync(app, () => app.View == RankedView.Lobby && app.Lobby.CanPlay && environment.Bound);
@@ -175,7 +183,7 @@ public sealed class RankedGameTests : IDisposable
         return app.Round.Presented!.RoundId;
     }
 
-    private static async Task CheckTopAsync(RankedCoordinator app)
+    protected static async Task CheckTopAsync(RankedCoordinator app)
     {
         await PumpUntilAsync(app, () => app.View == RankedView.Lobby && app.Lobby.CanPlay);
         Assert.Null(app.Official);
@@ -185,7 +193,7 @@ public sealed class RankedGameTests : IDisposable
         Assert.Equal((Player, 1, 0, 0), (row.SteamId, row.Rank, row.Score, row.Misses));
     }
 
-    private static async Task PumpUntilAsync(RankedCoordinator app, Func<bool> reached, int timeoutSeconds = 15)
+    protected static async Task PumpUntilAsync(RankedCoordinator app, Func<bool> reached, int timeoutSeconds = 15)
     {
         using var watchdog = new CancellationTokenSource(TimeSpan.FromSeconds(timeoutSeconds));
         while (true)
@@ -198,7 +206,7 @@ public sealed class RankedGameTests : IDisposable
         }
     }
 
-    private async Task WithHostAsync(GatedOperation? hold, Func<TestServer, GatedRoundStore, Task> run)
+    protected async Task WithHostAsync(GatedOperation? hold, Func<TestServer, GatedRoundStore, Task> run)
     {
         var database = new RankedDatabase(DatabasePath);
         using var lease = database.AcquireMaintenance();
@@ -216,7 +224,7 @@ public sealed class RankedGameTests : IDisposable
         }
     }
 
-    private void VerifyRecords(int completed, int aborted)
+    protected void VerifyRecords(int completed, int aborted)
     {
         using var output = new StringWriter();
         using var error = new StringWriter();
