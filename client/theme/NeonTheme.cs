@@ -6,7 +6,6 @@ namespace PrecisionArena.Client;
 /// <summary>Builds the one Neon theme in code and merges it into the engine default theme once at startup (<see cref="Apply"/>), so every Control inherits it wherever it sits (even under a CanvasLayer or plain Node); screens pick roles with <c>ThemeTypeVariation</c>.</summary>
 public static class NeonTheme
 {
-    public const string TitleLabel = "TitleLabel";
     public const string TitleGradientLabel = "TitleGradientLabel";
     public const string TitleGlow = "TitleGlow";
     public const string HeadingLabel = "HeadingLabel";
@@ -32,7 +31,6 @@ public static class NeonTheme
     /// <summary>Every type variation with its base type; the smoke test checks each one, so later additions are covered by listing them here.</summary>
     public static IReadOnlyList<(string Name, string Base)> Variations { get; } = new[]
     {
-        (TitleLabel, "Label"),
         (TitleGradientLabel, "Label"),
         (TitleGlow, "Label"),
         (HeadingLabel, "Label"),
@@ -136,9 +134,6 @@ public static class NeonTheme
     private static void AddLabels(Theme theme)
     {
         LabelStyle(theme, "Label", NeonFonts.Body(400), 24, NeonPalette.Text);
-
-        theme.SetTypeVariation(TitleLabel, "Label");
-        LabelStyle(theme, TitleLabel, NeonFonts.Display(900), 104, NeonPalette.Cyan, With(NeonPalette.Magenta, 0.55f), 10);
 
         // The gradient title is recoloured by a shader, so it has no shadow; the glow is a transparent-fill copy behind it.
         theme.SetTypeVariation(TitleGradientLabel, "Label");

@@ -43,6 +43,4 @@ public sealed class RttEstimator
             return largest;
         }
     }
-
-    public int EstimateTicks => RttMath.EstimateTicks(_samples, _samples.Count, _window);
 }

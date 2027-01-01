@@ -79,11 +79,12 @@ public class ReplayRunnerTests
     public void A_tampered_motion_seed_is_reported_as_a_mismatch()
     {
         ReplayRecord r = NewModeRecord(Ruleset.ChaosClickV1);
-        ReplayTarget t = r.Targets[0] with { MotionSeed = r.Targets[0].MotionSeed + 1 };
+        var targets = r.Targets.ToList();
+        targets[0] = targets[0] with { MotionSeed = 0 };
 
-        ReplayReport report = ReplayRunner.Run(r with { Targets = new[] { t }.Concat(r.Targets.Skip(1)).ToList() });
+        ReplayReport report = ReplayRunner.Run(r with { Targets = targets });
 
-        Assert.Contains(report.Mismatches, m => m.StartsWith("targets[0].motionSeed:"));
+        Assert.Equal("targets[0].motionSeed: expected 0, got 11307387092600937729", Assert.Single(report.Mismatches));
     }
 
     [Fact]
@@ -109,12 +110,13 @@ public class ReplayRunnerTests
     [Fact]
     public void Ruleset_hash_mismatch_is_reported_and_the_run_continues()
     {
-        ReplayRecord r = SampleRecord() with { RulesetHash = "00" };
+        ReplayRecord r = SampleRecord();
+        ReplayReport report = ReplayRunner.Run(r with { RulesetHash = "00", Result = r.Result with { Score = 101 } });
 
-        ReplayReport report = ReplayRunner.Run(r);
-
-        string only = Assert.Single(report.Mismatches);
-        Assert.StartsWith("rulesetHash: does not match the ruleset (expected ec6769ea", only);
+        Assert.Equal([
+            $"rulesetHash: does not match the ruleset (expected {r.RulesetHash})",
+            "result.score: expected 101, got 100",
+        ], report.Mismatches);
     }
 
     [Fact]
@@ -128,18 +130,31 @@ public class ReplayRunnerTests
         Assert.DoesNotContain("\n", only);
     }
 
-    [Fact]
-    public void Shot_status_difference_names_the_path_expected_and_actual()
+    [Theory]
+    [InlineData(ShotStatus.Miss, 0, "shots[0].status: expected miss, got hit")]
+    [InlineData(ShotStatus.Hit, null, "shots[0].targetId: expected null, got 0")]
+    public void Shot_outcome_difference_names_the_path_expected_and_actual(ShotStatus status, int? targetId, string message)
     {
         ReplayRecord r = SampleRecord();
-        ReplayShot hit = r.Shots[0] with { Status = ShotStatus.Miss, TargetId = null };
-        ReplayRecord tampered = r with { Shots = new[] { hit }.Concat(r.Shots.Skip(1)).ToList() };
+        var shots = r.Shots.ToList();
+        shots[0] = shots[0] with { Status = status, TargetId = targetId };
 
-        ReplayReport report = ReplayRunner.Run(tampered);
+        ReplayReport report = ReplayRunner.Run(r with { Shots = shots });
 
-        Assert.Contains("shots[0].status: expected miss, got hit", report.Mismatches);
-        Assert.Contains("shots[0].targetId: expected null, got 0", report.Mismatches);
+        Assert.Equal(message, Assert.Single(report.Mismatches));
         Assert.False(report.Passed);
+    }
+
+    [Fact]
+    public void A_different_reason_on_the_same_rejected_shot_is_reported()
+    {
+        ReplayRecord r = SampleRecord();
+        var shots = r.Shots.ToList();
+        shots[2] = shots[2] with { Reason = RejectReason.OutOfBounds };
+
+        ReplayReport report = ReplayRunner.Run(r with { Shots = shots });
+
+        Assert.Equal("shots[2].reason: expected outOfBounds, got sequenceNotIncreasing", Assert.Single(report.Mismatches));
     }
 
     [Fact]
@@ -152,26 +167,29 @@ public class ReplayRunnerTests
         Assert.Contains("result.rejected: expected 2, got 1", report.Mismatches);
     }
 
-    [Fact]
-    public void Result_field_difference_is_reported()
+    public static TheoryData<ReplayResult, string> ResultDifferences()
     {
-        ReplayRecord r = SampleRecord();
-
-        ReplayReport report = ReplayRunner.Run(r with { Result = r.Result with { Hits = 5, Score = 500 } });
-
-        Assert.Contains("result.hits: expected 5, got 1", report.Mismatches);
-        Assert.Contains("result.score: expected 500, got 100", report.Mismatches);
+        ReplayResult result = SampleRecord().Result;
+        return new TheoryData<ReplayResult, string>
+        {
+            { result with { Hits = 5 }, "result.hits: expected 5, got 1" },
+            { result with { Misses = 0 }, "result.misses: expected 0, got 1" },
+            { result with { Expired = 58 }, "result.expired: expected 58, got 59" },
+            { result with { Rejected = 1 }, "result.rejected: expected 1, got 2" },
+            { result with { Score = 500 }, "result.score: expected 500, got 100" },
+            { result with { AccuracyBasisPoints = 0 }, "result.accuracyBasisPoints: expected 0, got 5000" },
+            { result with { MedianAcquisitionTicks = null }, "result.medianAcquisitionTicks: expected null, got 10" },
+            { result with { MeanAcquisitionTicksX1000 = 1 }, "result.meanAcquisitionTicksX1000: expected 1, got 10000" },
+        };
     }
 
-    [Fact]
-    public void Nullable_result_fields_are_compared()
+    [Theory]
+    [MemberData(nameof(ResultDifferences))]
+    public void Result_field_difference_is_reported(ReplayResult recorded, string message)
     {
-        ReplayRecord r = SampleRecord();
+        ReplayReport report = ReplayRunner.Run(SampleRecord() with { Result = recorded });
 
-        ReplayReport report = ReplayRunner.Run(r with { Result = r.Result with { MedianAcquisitionTicks = null, MeanAcquisitionTicksX1000 = 1 } });
-
-        Assert.Contains("result.medianAcquisitionTicks: expected null, got 10", report.Mismatches);
-        Assert.Contains("result.meanAcquisitionTicksX1000: expected 1, got 10000", report.Mismatches);
+        Assert.Equal(message, Assert.Single(report.Mismatches));
     }
 
     [Fact]
@@ -179,13 +197,17 @@ public class ReplayRunnerTests
     {
         ReplayRecord r = SampleRecord();
         var targets = r.Targets.ToList();
-        targets[1] = targets[1] with { Cx = targets[1].Cx + 1 };
+        targets[1] = targets[1] with { Cx = 284_485, Cy = 139_716, Dir = 1 };
         targets.RemoveAt(targets.Count - 1);
 
         ReplayReport report = ReplayRunner.Run(r with { Targets = targets });
 
-        Assert.Contains($"targets[1].cx: expected {targets[1].Cx}, got {targets[1].Cx - 1}", report.Mismatches);
-        Assert.Contains($"targets.count: expected {r.Targets.Count - 1}, got {r.Targets.Count}", report.Mismatches);
+        Assert.Equal([
+            "targets.count: expected 60, got 61",
+            "targets[1].cx: expected 284485, got 284484",
+            "targets[1].cy: expected 139716, got 139717",
+            "targets[1].dir: expected 1, got -1",
+        ], report.Mismatches);
     }
 
     [Fact]
@@ -197,7 +219,7 @@ public class ReplayRunnerTests
 
         ReplayReport report = ReplayRunner.Run(r with { Targets = targets });
 
-        Assert.Contains($"targets[2].spawnTick: expected {targets[2].SpawnTick}, got {targets[2].SpawnTick - 5}", report.Mismatches);
+        Assert.Equal("targets[2].spawnTick: expected 137, got 132", Assert.Single(report.Mismatches));
     }
 
     [Fact]
@@ -215,7 +237,7 @@ public class ReplayRunnerTests
     [Fact]
     public void Shot_after_the_round_ended_reports_round_ended_early_and_stops()
     {
-        ReplayRecord r = SampleRecord();
+        ReplayRecord r = AbortedRecord();
         var shots = new List<ReplayShot>
         {
             new(0, 7200, 0, 0, ShotStatus.Miss, null, null),
@@ -227,6 +249,9 @@ public class ReplayRunnerTests
 
         Assert.Contains("shots[1]: round ended early", report.Mismatches);
         Assert.DoesNotContain(report.Mismatches, m => m.StartsWith("shots[2]", System.StringComparison.Ordinal) && m.Contains("early"));
+        Assert.Contains("terminal.state: expected aborted, got completed", report.Mismatches);
+        Assert.Contains("terminal.abortReason: expected restart, got null", report.Mismatches);
+        Assert.Contains("terminal.tick: expected 500, got 7200", report.Mismatches);
         Assert.Contains("shots.count: expected 3, got 0", report.Mismatches);
     }
 

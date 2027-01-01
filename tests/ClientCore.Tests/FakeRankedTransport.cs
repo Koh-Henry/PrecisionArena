@@ -15,7 +15,20 @@ internal sealed class FakeRankedTransport : IRankedTransport
 
     public event Action<RankedServerMessage, long>? Received;
 
-    public event Action<string>? Closed;
+    private event Action<string>? _closed;
+    public event Action<string>? Closed
+    {
+        add
+        {
+            if (SubscribeFailure is { } failure) throw failure;
+            _closed += value;
+        }
+        remove => _closed -= value;
+    }
+
+    public RankedTransportFailure Failure { get; private set; }
+
+    public Exception? SubscribeFailure { get; init; }
 
     public Exception? ConnectFailure { get; set; }
 
@@ -54,7 +67,11 @@ internal sealed class FakeRankedTransport : IRankedTransport
 
     public void Deliver(RankedServerMessage message, long receiptUs = 0) => Received?.Invoke(message, receiptUs);
 
-    public void Close(string reason) => Closed?.Invoke(reason);
+    public void Close(string reason, RankedTransportFailure failure = RankedTransportFailure.None)
+    {
+        Failure = failure;
+        _closed?.Invoke(reason);
+    }
 
     public void Dispose() => Disposed = true;
 }

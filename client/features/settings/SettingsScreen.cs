@@ -4,7 +4,7 @@ using PrecisionArena.ClientCore;
 
 namespace PrecisionArena.Client;
 
-/// <summary>Edits a draft of the settings in four sections; leaving the screen applies and saves it (never in the input path).</summary>
+/// <summary>Edits a draft in four sections. Back and Escape apply and save it synchronously before returning to the menu.</summary>
 public partial class SettingsScreen : Control
 {
     private const int ColumnWidth = 440;
@@ -23,7 +23,7 @@ public partial class SettingsScreen : Control
     private Label _importLabel = null!;
     private FileDialog? _dialog;
     private Control? _seamCell;
-    private Control[] _chooseCells = System.Array.Empty<Control>();
+    private (Control Label, Control Controls) _chooseCells;
 
     public OptionButton Mode { get; private set; } = null!;
 
@@ -310,8 +310,8 @@ public partial class SettingsScreen : Control
         return label;
     }
 
-    /// <summary>One form row (returns its two cells): the label right-aligned in a column of ColumnWidth, then the controls left-aligned in an equal column, so the boundary sits on the form's centre.</summary>
-    private Control[] Row(GridContainer grid, string name, Control control, Control? extra)
+    /// <summary>Returns the two cells of a row. Equal columns keep the boundary between label and controls centred.</summary>
+    private (Control Label, Control Controls) Row(GridContainer grid, string name, Control control, Control? extra)
     {
         Label label = Ui.Text(name);
         label.HorizontalAlignment = HorizontalAlignment.Right;
@@ -330,7 +330,7 @@ public partial class SettingsScreen : Control
         Control cell = Cell(controls, right: 0, left: Gutter);
         _seamCell ??= cell;
         grid.AddChild(cell);
-        return new[] { labelCell, cell };
+        return (labelCell, cell);
     }
 
     private static MarginContainer Cell(Control child, int right, int left)
@@ -349,13 +349,10 @@ public partial class SettingsScreen : Control
         _volumeValue.Text = _draft.MasterVolumePercent.ToString(CultureInfo.InvariantCulture) + "%";
         _sizeValue.Text = _draft.CursorSize.ToString(CultureInfo.InvariantCulture);
         _chaosNote.Visible = _draft.DefaultMode == PracticeMode.Chaos;
-        bool custom = _draft.CursorLook == "custom";
+        bool custom = _draft.CursorLook == CursorLooks.CustomId;
         ChooseImageButton.Visible = custom;
-        foreach (Control cell in _chooseCells)
-        {
-            cell.Visible = custom;
-        }
-
+        _chooseCells.Label.Visible = custom;
+        _chooseCells.Controls.Visible = custom;
         _customNote.Visible = custom;
         Preview.SetAppearance(_draft.CursorLook, _draft.CursorSize, _draft.CursorTrail);
     }

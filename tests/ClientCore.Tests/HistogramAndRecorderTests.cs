@@ -130,21 +130,25 @@ public class BoundedInputRecorderTests
     [Fact]
     public void Record_allocates_nothing_even_when_full()
     {
-        var r = new BoundedInputRecorder(capacity: 64);
-        var sample = new InputSample(InputSampleKind.Motion, 0, 1, 1);
-        for (int i = 0; i < 128; i++)
-        {
-            r.Record(sample with { TimestampUs = i });
-        }
+        var recorder = new BoundedInputRecorder(capacity: 64);
+        // Warm the same code path, including the first stored and first dropped press.
+        Measure(recorder);
+        recorder.Reset(7);
+        long allocated = Measure(recorder);
 
-        long before = GC.GetAllocatedBytesForCurrentThread();
-        for (int i = 0; i < 10_000; i++)
-        {
-            r.Record(new InputSample(InputSampleKind.Press, i, i, i));
-        }
+        Assert.Equal((64, 9_936L), (recorder.Stored, recorder.Dropped(InputSampleKind.Press)));
+        Assert.Equal(0, allocated);
 
-        Assert.Equal(0, GC.GetAllocatedBytesForCurrentThread() - before);
-        NullInputEvidenceSink.Instance.Record(sample);
+        static long Measure(BoundedInputRecorder target)
+        {
+            long before = GC.GetAllocatedBytesForCurrentThread();
+            for (int i = 0; i < 10_000; i++)
+            {
+                target.Record(new InputSample(InputSampleKind.Press, i, i, i));
+            }
+
+            return GC.GetAllocatedBytesForCurrentThread() - before;
+        }
     }
 
     [Fact]

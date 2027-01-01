@@ -43,8 +43,8 @@ public class ChannelRoundTests
         Assert.Equal((round.Id, shot.Sequence), (decided.RoundId, decided.Sequence));
         Assert.Equal((round.Id, RankedTerminals.Aborted, "restart"), (ended.RoundId, ended.Terminal, ended.AbortReason));
         await game.AssertNothingOnWssAsync();
-        var envelope = Assert.Single(server.Store.Snapshot()).Envelope;
-        Assert.Equal((round.Id, RankedTransports.Channel), (envelope.RoundId, envelope.Transport));
+        var envelope = StoredRounds.Single(server.Store, round.Id).Envelope;
+        Assert.Equal(RankedTransports.Channel, envelope.Transport);
         Assert.Empty(StoredRounds.AuditFailures(server.Store));
     }
 
@@ -69,8 +69,8 @@ public class ChannelRoundTests
         var error = await game.Wss.ReceiveAsync<ServerErrorMessage>(Timeout);
         Assert.Equal(RankedErrorCodes.ProtocolViolation, error.Code);
         Assert.Equal(WebSocketCloseStatus.PolicyViolation, await game.Wss.WaitForCloseAsync(Timeout));
-        var record = Assert.Single(server.Store.Snapshot());
-        Assert.Equal((round.Id, "protocolViolation"), (record.Envelope.RoundId, record.Envelope.End.AbortReason));
+        var record = StoredRounds.Single(server.Store, round.Id);
+        Assert.Equal("protocolViolation", record.Envelope.End.AbortReason);
         Assert.Empty(StoredRounds.AuditFailures(server.Store));
     }
 
@@ -88,7 +88,7 @@ public class ChannelRoundTests
 
         Assert.Equal(shot.Sequence, Assert.Single(received.OfType<ShotDecidedMessage>()).Sequence);
         await round.StopAsync(RankedStopReasons.Restart);
-        var shots = Assert.Single(server.Store.Snapshot()).Envelope.Shots;
+        var shots = StoredRounds.Single(server.Store, round.Id).Envelope.Shots;
         Assert.Equal(shot.Sequence, Assert.Single(shots).Sequence);
         Assert.Empty(StoredRounds.AuditFailures(server.Store));
     }
@@ -104,8 +104,8 @@ public class ChannelRoundTests
 
         game.Channel.Silent = true;
 
-        var record = await StoredRecordAsync(server, TimeSpan.FromMilliseconds(pongTimeoutMs + 1000));
-        Assert.Equal((round.Id, "connectionLost"), (record.Envelope.RoundId, record.Envelope.End.AbortReason));
+        var record = await StoredRounds.WaitForSingleAsync(server.Store, round.Id, TimeSpan.FromMilliseconds(pongTimeoutMs + 1000));
+        Assert.Equal("connectionLost", record.Envelope.End.AbortReason);
         Assert.Equal(WebSocketCloseStatus.PolicyViolation, await game.Wss.WaitForCloseAsync(Timeout));
         Assert.Empty(StoredRounds.AuditFailures(server.Store));
     }
@@ -125,7 +125,7 @@ public class ChannelRoundTests
         Assert.True(error.Message.Length < ChannelLimits.MaxChannelErrorMessageLength);
         await round.StopAsync(RankedStopReasons.Menu);
         await game.AssertNothingOnWssAsync();
-        Assert.Single(server.Store.Snapshot());
+        StoredRounds.Single(server.Store, round.Id);
         Assert.Empty(StoredRounds.AuditFailures(server.Store));
     }
 
@@ -148,8 +148,8 @@ public class ChannelRoundTests
         var error = await game.Wss.ReceiveAsync<ServerErrorMessage>(Timeout);
         Assert.Equal(RankedErrorCodes.ProtocolViolation, error.Code);
         Assert.Equal(WebSocketCloseStatus.PolicyViolation, await game.Wss.WaitForCloseAsync(Timeout));
-        var record = Assert.Single(server.Store.Snapshot());
-        Assert.Equal((round.Id, "protocolViolation"), (record.Envelope.RoundId, record.Envelope.End.AbortReason));
+        var record = StoredRounds.Single(server.Store, round.Id);
+        Assert.Equal("protocolViolation", record.Envelope.End.AbortReason);
         Assert.Empty(StoredRounds.AuditFailures(server.Store));
     }
 
@@ -189,7 +189,7 @@ public class ChannelRoundTests
         Assert.Equal((round.Id, shot.Sequence), (decided.RoundId, decided.Sequence));
         Assert.Equal((round.Id, RankedTerminals.Aborted, "restart"), (ended.RoundId, ended.Terminal, ended.AbortReason));
         await game.AssertNothingOnWssAsync();
-        Assert.Equal("restart", Assert.Single(server.Store.Snapshot()).Envelope.End.AbortReason);
+        Assert.Equal("restart", StoredRounds.Single(server.Store, round.Id).Envelope.End.AbortReason);
         Assert.Empty(StoredRounds.AuditFailures(server.Store));
     }
 
@@ -220,7 +220,7 @@ public class ChannelRoundTests
         Assert.Equal((round.Id, shot.Sequence), (decided.RoundId, decided.Sequence));
         Assert.Equal((round.Id, RankedTerminals.Aborted, "restart"), (ended.RoundId, ended.Terminal, ended.AbortReason));
         await game.AssertNothingOnWssAsync();
-        Assert.Equal("restart", Assert.Single(server.Store.Snapshot()).Envelope.End.AbortReason);
+        Assert.Equal("restart", StoredRounds.Single(server.Store, round.Id).Envelope.End.AbortReason);
         Assert.Empty(StoredRounds.AuditFailures(server.Store));
     }
 
@@ -250,6 +250,8 @@ public class ChannelRoundTests
         var ended = await round.StopAsync(RankedStopReasons.Menu);
         Assert.Equal((round.Id, RankedTerminals.Aborted, "menu"), (ended.RoundId, ended.Terminal, ended.AbortReason));
         await game.AssertNothingOnWssAsync();
+        StoredRounds.Single(server.Store, round.Id);
+        Assert.Empty(StoredRounds.AuditFailures(server.Store));
     }
 
     [Fact]
@@ -268,7 +270,7 @@ public class ChannelRoundTests
         // The close's roundEnded still goes out on the channel, ahead of the session's close.
         var ended = await round.NextAsync<RoundEndedMessage>();
         Assert.Equal((round.Id, RankedTerminals.Aborted, "protocolViolation"), (ended.RoundId, ended.Terminal, ended.AbortReason));
-        Assert.Equal("protocolViolation", Assert.Single(server.Store.Snapshot()).Envelope.End.AbortReason);
+        Assert.Equal("protocolViolation", StoredRounds.Single(server.Store, round.Id).Envelope.End.AbortReason);
         Assert.Empty(StoredRounds.AuditFailures(server.Store));
     }
 
@@ -284,11 +286,10 @@ public class ChannelRoundTests
 
         game.Channel.Acknowledge = false;
 
-        Assert.Equal(WebSocketCloseStatus.PolicyViolation, await game.Wss.WaitForCloseAsync(wait));
-        // Lost, not failed: no error came before the close.
-        await Assert.ThrowsAsync<InvalidOperationException>(() => game.Wss.ReceiveAsync<RankedServerMessage>(Quiet));
-        var record = Assert.Single(server.Store.Snapshot());
-        Assert.Equal((round.Id, "connectionLost"), (record.Envelope.RoundId, record.Envelope.End.AbortReason));
+        // Overflow closes WSS without a preceding error frame.
+        Assert.Equal(WebSocketCloseStatus.PolicyViolation, await game.Wss.ReceiveCloseAsync(wait));
+        var record = StoredRounds.Single(server.Store, round.Id);
+        Assert.Equal("connectionLost", record.Envelope.End.AbortReason);
         Assert.Empty(StoredRounds.AuditFailures(server.Store));
     }
 
@@ -408,17 +409,6 @@ public class ChannelRoundTests
             _release.Set();
             _holder.Join();
         }
-    }
-
-    private static async Task<RankedRoundRecord> StoredRecordAsync(TestServer server, TimeSpan timeout)
-    {
-        var watch = Stopwatch.StartNew();
-        while (server.Store.Snapshot().Count == 0 && watch.Elapsed < timeout)
-        {
-            await Task.Delay(10);
-        }
-
-        return Assert.Single(server.Store.Snapshot());
     }
 
     /// <summary>A signed-in game with a bound channel, and the WSS connection it signed in on.</summary>

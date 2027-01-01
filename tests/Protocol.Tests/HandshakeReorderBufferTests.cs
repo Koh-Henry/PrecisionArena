@@ -32,7 +32,7 @@ public class HandshakeReorderBufferTests
     private static List<byte[]> TakeAll(HandshakeReorderBuffer buffer, long nowUs)
     {
         var taken = new List<byte[]>();
-        while (buffer.TryTake(nowUs, out var datagram))
+        while (buffer.TryTake(nowUs, out var datagram, out _))
         {
             taken.Add(datagram);
         }
@@ -77,7 +77,12 @@ public class HandshakeReorderBufferTests
         Assert.Equal(1, buffer.Count);
         buffer.Add(first, 200);
 
-        Assert.Equal([first, second], TakeAll(buffer, 200));
+        Assert.True(buffer.TryTake(200, out var firstTaken, out var firstAddedUs));
+        Assert.Same(first, firstTaken);
+        Assert.Equal(200, firstAddedUs);
+        Assert.True(buffer.TryTake(200, out var secondTaken, out var secondAddedUs));
+        Assert.Same(second, secondTaken);
+        Assert.Equal(100, secondAddedUs);
         Assert.Equal(0, buffer.Count);
     }
 
@@ -134,7 +139,6 @@ public class HandshakeReorderBufferTests
         Assert.Equal(1_000 + HoldUs, buffer.NextDueUs);
         Assert.Equal([two, three], TakeAll(buffer, 1_000 + HoldUs));
 
-        // Five still waits on four, until its own hold runs out.
         Assert.Equal(3_000 + HoldUs, buffer.NextDueUs);
         Assert.Empty(TakeAll(buffer, 3_000 + HoldUs - 1));
         Assert.Equal([five], TakeAll(buffer, 3_000 + HoldUs));

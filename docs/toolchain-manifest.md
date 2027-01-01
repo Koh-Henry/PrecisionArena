@@ -118,6 +118,16 @@ These versions were resolved with `dotnet add package` on 2026-11-16 and pinned 
 | `xunit.runner.visualstudio` | 4.0.1 | Simulation.Tests, Protocol.Tests |
 | `coverlet.msbuild` | 10.1.1 | Simulation.Tests, Protocol.Tests |
 
+## Restore and test gates
+
+The eight test projects, Server, RankedDevClient, ClientCore.Channel and ClientCore.Steam commit `packages.lock.json`. The default `pwsh tools/test.ps1` restores the solution with `--locked-mode`. The Linux CI job uses `pwsh tools/test.ps1 -LinuxCI` to restore each of its seven test projects in locked mode and run them without coverage.
+
+The Godot client uses the pinned `Godot.NET.Sdk/4.7.2` without a project lock file. Debug adds `GodotSharpEditor` and Windows export adds the `win-x64` runtime identifier, so one portable lock would fail with NU1004. ClientCore.Channel and ClientCore.Steam use separate, locked `packages.win-x64.lock.json` files for that export.
+
+Every test invocation needs a fresh TRX with at least one executed test. The default command checks 80% line coverage separately for Simulation, Protocol, ClientCore, ClientCore.Steam, DevTools, Ranked and ClientCore.Channel. The complete Server and Ranked integration suites run without instrumentation. The Channel report comes from a second run of `ChannelTransportTests` against a loopback server, excluding the latency measurement. Count those cases only once when reporting suite totals.
+
+The Windows job also runs `pwsh tools/test_release.ps1` with disposable package fixtures. RankedDevClient and Ranked.NetworkGate are compile checks. Live Steam sign-in and the [network gate with traffic shaping](ranked-network-gate.md) require separate runs.
+
 ## Ranked server (P2)
 
 | Item | Value |
@@ -148,7 +158,6 @@ The checks behind these are in `research/steam_check.md`.
 
 1. **`client/PrecisionArena.Client.sln` added.** Godot's C# exporter refuses to export unless a `.sln` named after the project sits beside `project.godot`; the first export produced no assemblies without it. The plan's root `PrecisionArena.sln` is deferred to M1, which should decide whether both coexist.
 2. M1 added `Directory.Build.props`, `.editorconfig`, `.gitattributes`, and a root `PrecisionArena.sln`. The root solution coexists with `client/PrecisionArena.Client.sln`, which Godot export requires. In both solutions the client's `Release` maps to `ExportRelease`.
-4. **Lock files only on the test projects (M1).** A Godot export restores the client and both libraries with a `win-x64` RID, and the editor's Debug build adds `GodotSharpEditor`. Either one breaks `--locked-mode` (NU1004). The libraries have no packages, and the client's packages are pinned by `Godot.NET.Sdk/4.7.2`.
 3. The M0 commands above were run by hand. Since M1 the same checks run through `tools/build.ps1` and `tools/test.ps1`, under `pwsh` on macOS and in Windows CI.
 
 ## Remaining for M0 acceptance

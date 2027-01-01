@@ -153,7 +153,7 @@ internal sealed class ChannelBinder : IChannelSessionSink, ITickable
         if (receipt.Delivered.Count > 1)
         {
             // Anything that rode in with the bind is the connection's to judge.
-            owner!.OnChannelReceipt(channel, receipt with { Delivered = receipt.Delivered.Skip(1).ToList(), AcknowledgementAdvanced = false });
+            owner!.OnChannelReceipt(channel, receipt with { Delivered = receipt.Delivered.Skip(1).ToList() });
         }
     }
 

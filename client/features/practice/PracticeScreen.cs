@@ -37,8 +37,6 @@ public partial class PracticeScreen : Node
 
     public int ResolvedShots { get; private set; }
 
-    public long RoundId => LastSnapshot?.RoundId ?? LocalPracticeSession.NoRound;
-
     public bool IsRoundActive => LastSnapshot is null || LastSnapshot.State is SessionStates.Countdown or SessionStates.Running;
 
     public void Init(SceneRouter router, AppServices services, SessionStartRequest request)
@@ -205,7 +203,7 @@ public partial class PracticeScreen : Node
 
     private void OnStateChanged(SessionSnapshot snapshot)
     {
-        if (snapshot.RoundId != RoundId)
+        if (snapshot.RoundId != LastSnapshot?.RoundId)
         {
             _arena.Feedback.Clear();
             ResolvedShots = 0;
@@ -222,9 +220,10 @@ public partial class PracticeScreen : Node
         }
 
         _arena.Target.Apply(snapshot.Targets.Count > 0 ? snapshot.Targets[0] : null);
-        Hud.Apply(snapshot, _rules);
+        HudStats stats = HudStats.From(snapshot, _rules);
+        Hud.Apply(snapshot, _rules, stats);
 
-        int? countdown = HudStats.From(snapshot, _rules).CountdownSeconds;
+        int? countdown = stats.CountdownSeconds;
         if (countdown != _lastCountdown)
         {
             if (countdown is not null)
@@ -242,7 +241,7 @@ public partial class PracticeScreen : Node
 
     private void OnShotResolved(ShotOutcomeDto outcome)
     {
-        if (outcome.RoundId != RoundId)
+        if (outcome.RoundId != LastSnapshot?.RoundId)
         {
             return;
         }
@@ -263,7 +262,7 @@ public partial class PracticeScreen : Node
 
     private void OnCompleted(SessionResultDto result)
     {
-        if (result.RoundId != RoundId)
+        if (result.RoundId != LastSnapshot?.RoundId)
         {
             return;
         }

@@ -24,6 +24,10 @@ public class SteamIdentityVerifierTests
 
         public List<ulong> Ends { get; } = new();
 
+        public List<int> BeginThreads { get; } = new();
+        public List<int> CallbackThreads { get; } = new();
+        public List<int> EndThreads { get; } = new();
+
         public Queue<SteamBeginAuthResult> BeginResults { get; } = new();
 
         public bool BeginThrows { get; set; }
@@ -34,6 +38,7 @@ public class SteamIdentityVerifierTests
 
         public SteamBeginAuthResult BeginAuthSession(ReadOnlySpan<byte> ticket, ulong steamId)
         {
+            BeginThreads.Add(Environment.CurrentManagedThreadId);
             Begins.Add(steamId);
             if (BeginThrows)
             {
@@ -43,10 +48,15 @@ public class SteamIdentityVerifierTests
             return BeginResults.Count > 0 ? BeginResults.Dequeue() : SteamBeginAuthResult.Ok;
         }
 
-        public void EndAuthSession(ulong steamId) => Ends.Add(steamId);
+        public void EndAuthSession(ulong steamId)
+        {
+            EndThreads.Add(Environment.CurrentManagedThreadId);
+            Ends.Add(steamId);
+        }
 
         public void RunCallbacks()
         {
+            CallbackThreads.Add(Environment.CurrentManagedThreadId);
             while (_callbacks.Count > 0)
             {
                 _callbacks.Dequeue()();
@@ -297,7 +307,7 @@ public class SteamIdentityVerifierTests
         Assert.True(registry.TrySignIn(Id, incumbent, newer.Lease, out var previous));
         Assert.Null(previous);
         Assert.False(registry.TrySignIn(Id, new object(), older.Lease, out _));
-        Assert.Same(incumbent, registry.SignIn(Id, new object()));
+        Assert.Same(incumbent, registry.SignedInConnection(Id));
         Assert.True(registry.TrySignIn(Id + 1, new object(), other.Lease, out _));
 
         rig.Respond(Id, SteamAuthResponse.LoggedInElsewhere);
@@ -351,7 +361,7 @@ public class SteamIdentityVerifierTests
         Assert.Equal(IdentityVerdict.Rejected, rejected.Verdict);
         Assert.False(first.Lease.IsCurrent);
         Assert.False(registry.TrySignIn(Id, new object(), rejected.Lease, out _));
-        Assert.Same(incumbent, registry.SignIn(Id, new object()));
+        Assert.Same(incumbent, registry.SignedInConnection(Id));
         Assert.Empty(firstWithdrawn);
         Assert.Empty(secondWithdrawn);
         first.Session!.Dispose();
@@ -433,18 +443,46 @@ public class SteamIdentityVerifierTests
     }
 
     [Fact]
-    public async Task Disposing_the_verifier_ends_open_sessions_and_fails_pending_ones()
+    public async Task Disposing_the_verifier_ends_open_and_pending_sessions_on_the_callback_thread()
     {
         var rig = new Rig();
-        await rig.Accept(1);
+        using var verifier = rig.Verifier;
+        Task<IdentityResult> accepting = rig.Verify(1);
         Task<IdentityResult> pending = rig.Verify(2);
-        rig.Verifier.Pump();
+        rig.Fake.QueueResponse(1, SteamAuthResponse.Ok);
 
-        rig.Verifier.Start();
+        verifier.Start();
+        var accepted = await accepting.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.True(accepted.Lease.IsCurrent);
+        Assert.False(pending.IsCompleted);
+        Assert.Throws<InvalidOperationException>(verifier.Pump);
+        int disposer = Environment.CurrentManagedThreadId;
+        verifier.Dispose();
+
+        Assert.False(accepted.Lease.IsCurrent);
+        Assert.Equal(IdentityVerdict.Unavailable, (await pending.WaitAsync(TimeSpan.FromSeconds(5))).Verdict);
+        Assert.Equal(new ulong[] { 1, 2 }, rig.Fake.Begins);
+        Assert.Equal(new ulong[] { 1, 2 }, rig.Fake.Ends.Order());
+        int pump = Assert.Single(rig.Fake.CallbackThreads.Distinct());
+        Assert.NotEqual(disposer, pump);
+        Assert.Equal(new[] { pump, pump }, rig.Fake.BeginThreads);
+        Assert.Equal(new[] { pump, pump }, rig.Fake.EndThreads);
+        Assert.Equal(IdentityVerdict.Unavailable, (await rig.Verify(3)).Verdict);
+    }
+
+    [Fact]
+    public async Task Disposal_without_a_background_pump_ends_sessions_and_resolves_queued_verification()
+    {
+        var rig = new Rig();
+        var accepted = await rig.Accept(1);
+        var queued = rig.Verify(2);
+
+        rig.Verifier.Dispose();
         rig.Verifier.Dispose();
 
-        Assert.Equal(IdentityVerdict.Unavailable, (await pending).Verdict);
-        Assert.Equal(new ulong[] { 1, 2 }, rig.Fake.Ends.Order());
-        Assert.Equal(IdentityVerdict.Unavailable, (await rig.Verify(3)).Verdict);
+        Assert.False(accepted.Lease.IsCurrent);
+        Assert.Equal(IdentityVerdict.Unavailable, (await queued.WaitAsync(TimeSpan.FromSeconds(5))).Verdict);
+        Assert.Equal(new ulong[] { 1 }, rig.Fake.Begins);
+        Assert.Equal(new ulong[] { 1 }, rig.Fake.Ends);
     }
 }

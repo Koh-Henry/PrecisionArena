@@ -17,12 +17,15 @@ internal sealed class LeaderboardRequest
     public bool Expired(long nowUs) => _pending is { } pending && nowUs >= pending.DeadlineUs;
     public void Discard() => _pending = null;
 
+    /// <summary>
+    /// Accept a part validated by RankedCodec.DecodeClient. Only Friends may have a second part,
+    /// and two full parts fit MaxFriendIds. The connection owns ordering and admission across frames.
+    /// </summary>
     public QueryDecision Accept(LeaderboardMessage part, long nowUs, bool busy)
     {
         QueryDecision Decide(string status, ulong[]? filter = null) => new(status, part.RequestId, part.Kind, filter);
 
-        // The codec owns the per-frame shape, including which parts can end a request.
-        if (RankedPayloadLimits.Validate(part) is not null || Expired(nowUs))
+        if (Expired(nowUs))
         {
             return Decide("invalid");
         }
@@ -30,8 +33,7 @@ internal sealed class LeaderboardRequest
         if (_pending is { } pending)
         {
             var first = pending.First;
-            if (part.Part != 1 || part.RequestId != first.RequestId || part.Kind != first.Kind
-                || first.FriendIds.Length + part.FriendIds.Length > RankedProtocol.MaxFriendIds)
+            if (part.Part != 1 || part.RequestId != first.RequestId || part.Kind != first.Kind)
             {
                 return Decide("invalid");
             }

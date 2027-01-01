@@ -24,18 +24,7 @@ function Fail([string]$message, [int]$code = 1) {
     exit $code
 }
 
-# Keep every directory from the workspace down to a replacement target local and unambiguous.
-function Get-PlaytestDirectory([string]$parent, [string]$name) {
-    $path = [IO.Path]::GetFullPath((Join-Path $parent $name))
-    if ([IO.Path]::GetDirectoryName($path) -ne $parent) { Fail "invalid output directory $path" 2 }
-    if (Test-Path -LiteralPath $path) {
-        $item = Get-Item -LiteralPath $path -Force
-        if (-not $item.PSIsContainer -or $item.Name -cne $name -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
-            Fail "expected a local directory at $path" 2
-        }
-    }
-    return $path
-}
+. (Join-Path $templates 'PlaytestDirectories.ps1')
 
 # Converts a template to Windows line endings (UTF-8, no BOM) and fills its {{TOKENS}}.
 function Write-WindowsText([string]$source, [string]$destination, [hashtable]$tokens = @{}) {
@@ -68,7 +57,9 @@ elseif ($PSBoundParameters.ContainsKey('ServerHost') -or $PSBoundParameters.Cont
 
 # 1. The build: a fresh release export of the current commit, or an existing preserved one.
 if (-not $PSBoundParameters.ContainsKey('BuildId')) {
-    if (git -C $root status --porcelain) { Fail 'the working tree has uncommitted or untracked changes; commit them first, or pass -BuildId of an existing build' 2 }
+    try { $source = & (Join-Path $PSScriptRoot 'release_source.ps1') }
+    catch { Fail $_.Exception.Message 2 }
+    if ($source.Dirty) { Fail 'the working tree has uncommitted or untracked changes; commit them first, or pass -BuildId of an existing build' 2 }
     & pwsh -NoProfile -File (Join-Path $PSScriptRoot 'export_windows.ps1') -Configuration Release -Preserve
     if ($LASTEXITCODE -ne 0) { Fail "the release export failed ($LASTEXITCODE)" }
     $BuildId = (Get-Content -LiteralPath (Join-Path $artifacts 'windows-x64-release.build-info.json') -Raw | ConvertFrom-Json).buildId
@@ -190,20 +181,15 @@ beside PrecisionArena.exe.
     if ($extracted.Length -gt $maxExtractedPath) { Fail "after Extract All the deepest path is $($extracted.Length) characters (limit $maxExtractedPath): $deepest" }
 
     $launchLog = Join-Path $logs "$mode-launch.log"
-    if (Test-Path -LiteralPath $launchLog) { Remove-Item -LiteralPath $launchLog }
-    & (Join-Path $stage 'PrecisionArena.exe') --headless --quit-after 120 --log-file $launchLog | Out-Null
-    $launchExit = $LASTEXITCODE
-    $launchText = if (Test-Path -LiteralPath $launchLog) { Get-Content -LiteralPath $launchLog -Raw } else { '' }
-    if ($launchExit -ne 0 -or $launchText -notmatch 'M2 OK' -or $launchText -match 'SCRIPT ERROR|(?m)^ERROR:') {
-        Fail "the packaged game didn't start cleanly (exit $launchExit); see $launchLog"
+    try {
+        & (Join-Path $templates 'Test-GameStartup.ps1') -Game (Join-Path $stage 'PrecisionArena.exe') -Log $launchLog -Ranked:$Ranked
     }
+    catch { Fail $_.Exception.Message }
 
     # 4. Record the checksum and publish only to the selected local folder.
     $sha = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant()
     [IO.File]::WriteAllText("$zip.sha256", "$sha  $name.zip`n")
-    $outDir = Get-PlaytestDirectory $modeRoot $BuildId
-    if ($Force -and (Test-Path -LiteralPath $outDir)) { Remove-Item -LiteralPath $outDir -Recurse -Force }
-    [IO.Directory]::Move($pending, $outDir)
+    $outDir = Publish-PlaytestDirectory $modeRoot $BuildId $pending -Force:$Force
 }
 finally {
     if (Test-Path -LiteralPath $pending) { Remove-Item -LiteralPath $pending -Recurse -Force }

@@ -19,11 +19,11 @@ public class ChannelBindingTests
     public async Task The_offer_follows_welcome_and_names_the_channel_port()
     {
         await using var server = await TestServer.StartAsync();
-        await using var wss = await RawRankedClient.ConnectAsync(server.Port);
-        await Assert.ThrowsAsync<TimeoutException>(() => wss.OfferAsync(TimeSpan.FromMilliseconds(200)));
+        await using var wss = await RawRankedClient.ConnectAsync(server.Port, separateOffers: false);
+        await Assert.ThrowsAsync<TimeoutException>(() => wss.ReceiveAsync<RankedServerMessage>(TimeSpan.FromMilliseconds(200)));
 
         await wss.SignInAsync(Player);
-        var offer = await wss.OfferAsync(Timeout);
+        var offer = await wss.ReceiveAsync<ChannelOfferMessage>(Timeout);
 
         Assert.NotEqual(0, server.ChannelPort);
         Assert.Equal(server.ChannelPort, offer.Port);
@@ -122,7 +122,7 @@ public class ChannelBindingTests
         }
 
         Assert.True(pings >= 6, $"{pings} pings on WSS in 2 s");
-        await channel.WaitForCloseAsync(OneSecond);
+        Assert.Equal(RawChannelClient.ServerClosed, await channel.ReceiveCloseAsync(OneSecond));
         await AssertPingOnWssAsync(wss);
     }
 
@@ -135,7 +135,7 @@ public class ChannelBindingTests
 
         await using var wrong = await ConnectChannelAsync(server, offer);
         await wrong.SendAsync(new BindMessage { Token = new string('0', 64) });
-        await wrong.WaitForCloseAsync(Timeout);
+        Assert.Equal(RawChannelClient.ServerClosed, await wrong.ReceiveCloseAsync(Timeout));
         await AssertPingOnWssAsync(wss);
 
         await using var first = await ConnectChannelAsync(server, offer);
@@ -143,7 +143,7 @@ public class ChannelBindingTests
         await first.ReceiveAsync<BoundMessage>(Timeout);
         await using var reused = await ConnectChannelAsync(server, offer);
         await reused.SendAsync(new BindMessage { Token = offer.Token });
-        await reused.WaitForCloseAsync(Timeout);
+        Assert.Equal(RawChannelClient.ServerClosed, await reused.ReceiveCloseAsync(Timeout));
 
         // The first channel was bound and acknowledged, so its pings carry on there.
         first.AutoPong = false;
@@ -162,7 +162,7 @@ public class ChannelBindingTests
 
         await channel.SendAsync(new PongMessage { PingId = 0 });
 
-        await channel.WaitForCloseAsync(Timeout);
+        Assert.Equal(RawChannelClient.ServerClosed, await channel.ReceiveCloseAsync(Timeout));
         await AssertPingOnWssAsync(wss);
     }
 
@@ -176,7 +176,7 @@ public class ChannelBindingTests
         channel.Silent = true;
         var watch = Stopwatch.StartNew();
 
-        await channel.WaitForCloseAsync(TimeSpan.FromSeconds(2));
+        Assert.Equal(RawChannelClient.ServerClosed, await channel.ReceiveCloseAsync(TimeSpan.FromSeconds(2)));
 
         // The handshake finished just before the link returned, so the window has all but run its course from here.
         Assert.True(watch.Elapsed > TimeSpan.FromMilliseconds(700), $"closed after {watch.Elapsed}");
@@ -194,7 +194,7 @@ public class ChannelBindingTests
 
         await channel.SendAsync(new BindMessage { Token = offer.Token });
 
-        await channel.WaitForCloseAsync(Timeout);
+        Assert.Equal(RawChannelClient.ServerClosed, await channel.ReceiveCloseAsync(Timeout));
         var spawned = await wss.ReceiveAsync<TargetSpawnedMessage>(Timeout);
         Assert.Equal(starting.RoundId, spawned.RoundId);
     }
@@ -212,7 +212,7 @@ public class ChannelBindingTests
 
         await wss.DisposeAsync();
 
-        await channel.WaitForCloseAsync(OneSecond);
+        Assert.Equal(RawChannelClient.ServerClosed, await channel.ReceiveCloseAsync(OneSecond));
     }
 
     [Fact]

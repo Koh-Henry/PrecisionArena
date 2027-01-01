@@ -902,14 +902,20 @@ public class RankedSessionTests
         Assert.Equal((SessionPhase.Aborted, SessionStates.Aborted), (d.Session.Phase, d.LastSnapshot.State));
     }
 
-    [Fact]
-    public void A_dropped_connection_fails_the_round_with_connectionLost()
+    [Theory]
+    [InlineData(RankedTransportFailure.None, SessionErrorCodes.ConnectionLost)]
+    [InlineData(RankedTransportFailure.PinMismatch, RankedSignInException.PinMismatch)]
+    public void A_dropped_connection_reports_the_typed_failure_independently_of_the_diagnostic(
+        RankedTransportFailure failure, string expected)
     {
         var d = RankedSessionDriver.InRound().WithShownTarget(0);
-        d.Transport.Close("socket closed");
+        using var connection = d.Connection;
+        using var session = d.Session;
+        d.Transport.Close("socket closed during pin check", failure);
         d.PumpAtClock(10);
         var error = Assert.Single(d.Log.Errors);
-        Assert.Equal(SessionErrorCodes.ConnectionLost, error.Code);
+        Assert.Equal(expected, error.Code);
+        Assert.Equal(expected, session.ClosingCode);
         Assert.Contains("socket closed", error.Message, StringComparison.Ordinal);
         Assert.Equal(SessionPhase.Aborted, d.Session.Phase);
         d.PumpAtClock(20);

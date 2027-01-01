@@ -4,10 +4,13 @@ namespace PrecisionArena.Simulation;
 
 public static class TargetMotion
 {
-    /// <summary>Closed-form centre X at a tick. Static mode returns Cx; moving modes reflect between the bounds.</summary>
+    /// <summary>Returns the X coordinate from <see cref="Center"/> for validated rules.</summary>
     public static int CenterX(TargetSpawn s, Ruleset r, int tick) => Center(s, r, tick).X;
 
-    /// <summary>Closed-form centre at a tick for Static, Moving and MovingAny. Chaos has no closed form.</summary>
+    /// <summary>
+    /// Computes the centre for Static, Moving and MovingAny. The rules must have passed
+    /// <see cref="RulesetValidator.Validate"/>. Chaos requires stepped motion.
+    /// </summary>
     public static LogicalPoint Center(TargetSpawn s, Ruleset r, int tick)
     {
         if (r.Mode == TargetMode.Chaos)
@@ -38,11 +41,6 @@ public static class TargetMotion
     private static int Reflect(int start, long velocityPerTick, long elapsed, int min, int max)
     {
         long span = max - min;
-        if (span == 0)
-        {
-            return min;
-        }
-
         long period = 2 * span;
         long unfolded = (start - min) + velocityPerTick * elapsed;
         long m = ((unfolded % period) + period) % period;

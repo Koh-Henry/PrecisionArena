@@ -101,21 +101,43 @@ public class LeaderboardTests
         Assert.Equal(visible.Entries[0], visible.YourEntry);
     }
 
-    [Fact]
-    public async Task Low_disk_reserve_applies_to_the_first_start_and_still_allows_board_reads()
+    [Theory]
+    [InlineData(1_048_575L, false)]
+    [InlineData(1_048_576L, true)]
+    [InlineData(8_388_608L, true)]
+    public async Task Low_disk_reserve_applies_to_the_first_start_and_still_allows_board_reads(long freeBytes, bool canStart)
     {
-        using var file = new Standings();
+        bool checkedAtStartup = false;
+        using var file = new Standings(() =>
+        {
+            checkedAtStartup = true;
+            return freeBytes;
+        });
         await using var server = await TestServer.StartAsync(roundStore: file.Store, configure: o =>
         {
-            o.MinFreeDiskMb = int.MaxValue;
-            o.StoreWatchIntervalMs = 60_000;
+            o.MinFreeDiskMb = 1;
+            o.StoreWatchIntervalMs = int.MaxValue; // Only the startup reading can affect this round.
         });
+        Assert.True(checkedAtStartup);
         await using var client = await RawRankedClient.ConnectAsync(server.Port);
         await client.SignInAsync(Player);
-        await AssertBusyStartAsync(client);
-        Assert.Equal(0, server.RunningRounds);
+        if (canStart)
+        {
+            await client.SendAsync(new StartRoundMessage());
+            long id = (await client.ReceiveAsync<RoundStartingMessage>(Timeout)).RoundId;
+            await client.SendAsync(new StopRoundMessage { RoundId = id, Reason = RankedStopReasons.Menu });
+            Assert.Equal(id, (await client.ReceiveAsync<RoundEndedMessage>(Timeout)).RoundId);
+        }
+        else
+        {
+            await AssertBusyStartAsync(client);
+            Assert.Equal(0, server.RunningRounds);
+        }
+
         await client.SendAsync(Top(1));
-        Assert.Empty((await client.ReceiveAsync<LeaderboardPageMessage>(Timeout)).Entries);
+        var page = Assert.Single(await PagesAsync(client, 1, RankedLeaderboardKinds.Top));
+        Assert.Empty(page.Entries);
+        Assert.Null(page.YourEntry);
     }
 
     [Fact]
@@ -490,25 +512,17 @@ public class LeaderboardTests
         private string DatabasePath => Path.Combine(_directory.FullName, "ranked.db");
         public RankedStore Store { get; }
 
-        public Standings()
+        public Standings(Func<long>? availableFreeBytes = null)
         {
             var database = new RankedDatabase(DatabasePath);
             database.Initialize();
-            Store = new RankedStore(database);
+            Store = availableFreeBytes is null
+                ? new RankedStore(database)
+                : new RankedStore(database) { AvailableFreeBytes = availableFreeBytes };
         }
 
-        public void Seed(ulong[] ids)
-        {
-            var round = RankedRecordSerializer.Deserialize(File.ReadAllText(
-                Path.Combine(AppContext.BaseDirectory, "fixtures", "ranked_rounds", "completed_with_charges.json")));
-            var now = new DateTimeOffset(2026, 1, 2, 3, 4, 5, 678, TimeSpan.Zero);
-            // Tied results rank by insertion order.
-            for (int i = 0; i < ids.Length; ++i)
-            {
-                Store.CheckIn(ids[i], now);
-                Store.Save(round with { Envelope = round.Envelope with { RoundId = i + 1, SteamId = ids[i] } }, now);
-            }
-        }
+        public void Seed(ulong[] ids) =>
+            StoredRounds.SeedTiedScores(Store, ids, new DateTimeOffset(2026, 1, 2, 3, 4, 5, 678, TimeSpan.Zero));
 
         public void Admin(string command, ulong id) => Assert.Equal(0,
             AdminCommand.Run([command, id.ToString(CultureInfo.InvariantCulture)], DatabasePath, TextWriter.Null, TextWriter.Null));

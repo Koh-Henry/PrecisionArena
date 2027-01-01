@@ -6,7 +6,7 @@ namespace PrecisionArena.ClientCore;
 
 public enum PracticeMode { Static = 0, Moving = 1, MovingAny = 2, Chaos = 3 }
 
-/// <summary>Maps start requests to rules: the two presets, or custom practice that changes only radius and lifetime.</summary>
+/// <summary>Resolves four practice presets and their custom variants. Chaos allows radius changes only.</summary>
 public static class RulesetCatalog
 {
     public const string StaticClickV1Id = "static_click_v1";
@@ -112,20 +112,13 @@ public static class RulesetCatalog
             return false;
         }
 
-        if (candidate.TargetRadius is < MinCustomRadius or > MaxCustomRadius)
-        {
-            error = Error(SessionErrorCodes.InvalidRules, "targetRadius must be 16-64");
-            return false;
-        }
-
+        // PayloadLimits already enforces the radius range. Practice narrows the allowed lifetime.
         if (!chaos && candidate.LifetimeTicks is < MinCustomLifetimeTicks or > MaxCustomLifetimeTicks)
         {
             error = Error(SessionErrorCodes.InvalidRules, "lifetimeTicks must be 60-360");
             return false;
         }
 
-        // A preset with radius in [16, 64] and lifetime in [60, 360] always passes RulesetValidator,
-        // and RoundSimulation validates again on construction.
         rules = candidate;
         error = null;
         return true;

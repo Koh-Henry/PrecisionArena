@@ -12,6 +12,7 @@ public sealed class SceneRouter
     private readonly AppServices _services;
     private readonly RankedCoordinator _ranked;
     private readonly Action _quit;
+    private (long AttemptId, RankedView View) _rankedRoute;
 
     public SceneRouter(Node root, AppServices services, RankedCoordinator ranked, Action quit)
     {
@@ -19,6 +20,7 @@ public sealed class SceneRouter
         _services = services;
         _ranked = ranked;
         _quit = quit;
+        _ranked.Changed += OnRankedChanged;
     }
 
     public Node? Current { get; private set; }
@@ -39,58 +41,51 @@ public sealed class SceneRouter
         if (Current is MainMenu && _ranked.View == RankedView.Closed) _ranked.Open();
     }
 
-    public void ShowRankedLobby(RankedCoordinator app)
+    private void OnRankedChanged()
     {
-        if (Current is RankedLobbyScreen || !RankedLobbyScreen.Displays(app)) return;
-
-        ShowRanked(app, () =>
-        {
-            var lobby = new RankedLobbyScreen();
-            lobby.Init(this, app);
-            return lobby;
-        });
+        // A local screen switch also closes Ranked. Only an explicit exit needs a menu.
+        if (_ranked.View != RankedView.Closed) ShowRanked();
     }
 
-    public void ShowRankedRound(RankedCoordinator app)
+    internal void LeaveRanked()
     {
-        if (app.View != RankedView.Round) return;
-
-        ShowRanked(app, () =>
-        {
-            var round = new RankedRoundScreen();
-            round.Init(this, _services, app);
-            return round;
-        });
+        _ranked.Leave();
+        ShowRanked();
     }
 
-    public void ShowRankedResult(RankedCoordinator app)
+    private void ShowRanked()
     {
-        if (!RankedResultScreen.Displays(app)) return;
+        // A sign-in can fail before the first route runs. Queue each new destination,
+        // leaving data-only changes (including pings) to the current screen.
+        var route = (_ranked.AttemptId, _ranked.View);
+        if (_rankedRoute == route) return;
+        _rankedRoute = route;
 
-        ShowRanked(app, () =>
-        {
-            var result = new RankedResultScreen();
-            result.Init(this, app);
-            return result;
-        });
-    }
-
-    internal void LeaveRanked(RankedCoordinator app)
-    {
-        app.Leave();
-        ShowRanked(app, () => Menu(null));
-    }
-
-    // Leaving or retrying invalidates queued switches before they can replace another screen.
-    private void ShowRanked(RankedCoordinator app, Func<Node> create)
-    {
-        long attempt = app.AttemptId;
-        RankedView destination = app.View;
         Callable.From(() =>
         {
-            if (app.AttemptId == attempt && app.View == destination && GodotObject.IsInstanceValid(_root) && _root.IsInsideTree())
+            if (route != (_ranked.AttemptId, _ranked.View) || !GodotObject.IsInstanceValid(_root) || !_root.IsInsideTree()) return;
+
+            if (route.View == RankedView.Closed)
             {
-                Replace(create());
+                Replace(Menu(null));
+            }
+            else if (route.View == RankedView.Round)
+            {
+                var round = new RankedRoundScreen();
+                round.Init(this, _services, _ranked);
+                Replace(round);
+            }
+            else if (RankedResultScreen.Displays(_ranked))
+            {
+                var result = new RankedResultScreen();
+                result.Init(this, _ranked);
+                Replace(result);
+            }
+            else if (Current is not RankedLobbyScreen && RankedLobbyScreen.Displays(_ranked))
+            {
+                var lobby = new RankedLobbyScreen();
+                lobby.Init(this, _ranked);
+                Replace(lobby);
             }
         }).CallDeferred();
     }

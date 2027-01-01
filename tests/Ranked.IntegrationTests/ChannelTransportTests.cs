@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.Net;
 using System.Net.Sockets;
 using System.Threading;
+using System.Threading.Channels;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Logging.Abstractions;
 using PrecisionArena.ClientCore;
@@ -31,18 +32,13 @@ public class ChannelTransportTests(ITestOutputHelper output)
         RankedServerOptions? options = null;
         var store = new GatedRoundStore(new InMemoryRoundStore(), GatedOperation.ReadBoard);
         await using var server = await TestServer.StartAsync(configure: o => options = o, roundStore: store);
-        var sink = new RecordingChannelSink();
-        using var peer = new ChannelListener(new ChannelListenerOptions(IPAddress.Loopback, 0),
-            ChannelCredentials.FromCertificate(server.Certificate), sink, NullLogger.Instance);
-        peer.Start();
-        options!.ChannelAdvertisedPort = peer.Port;
+        using var peer = StartPeer(server, options!, out var sink);
         using var game = new Game();
         int closes = 0;
         game.Transport.Closed += _ => Interlocked.Increment(ref closes);
         await game.SignInAsync(server);
-        await sink.WaitForAsync(() => sink.Datagrams.Count > 0, TwoSeconds);
-        var session = Assert.Single(sink.Established);
-        session.Send(ChannelFrame.Encode(1, [new(0, RankedCodec.Encode(new BoundMessage()))]));
+        var session = await WaitForBindAsync(sink);
+        session.Send(BoundReply());
         await WaitForChannelAsync(game, ChannelState.Bound, TwoSeconds);
 
         // The replacement listener can close DTLS while the actual WSS server remains open.
@@ -107,11 +103,7 @@ public class ChannelTransportTests(ITestOutputHelper output)
         RankedServerOptions? options = null;
         await using var server = await TestServer.StartAsync(configure: o => options = o);
         // A loopback peer with the server's test certificate can send a valid frame on the wrong path.
-        var sink = new RecordingChannelSink();
-        using var peer = new ChannelListener(new ChannelListenerOptions(IPAddress.Loopback, 0),
-            ChannelCredentials.FromCertificate(server.Certificate), sink, NullLogger.Instance);
-        peer.Start();
-        options!.ChannelAdvertisedPort = peer.Port;
+        using var peer = StartPeer(server, options!, out var sink);
         using var game = new Game();
         var received = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         game.Transport.Received += (message, _) =>
@@ -120,9 +112,8 @@ public class ChannelTransportTests(ITestOutputHelper output)
                 received.TrySetResult();
         };
         await game.SignInAsync(server);
-        await sink.WaitForAsync(() => sink.Datagrams.Count > 0, TwoSeconds);
-        var session = Assert.Single(sink.Established);
-        session.Send(ChannelFrame.Encode(1, [new(0, RankedCodec.Encode(new BoundMessage()))]));
+        var session = await WaitForBindAsync(sink);
+        session.Send(BoundReply());
         await WaitForChannelAsync(game, ChannelState.Bound, TwoSeconds);
 
         RankedServerMessage reply = busy
@@ -257,22 +248,47 @@ public class ChannelTransportTests(ITestOutputHelper output)
         await game.SignInAsync(server);
 
         await WaitUntilAsync(() => game.Connection.State == RankedConnectionState.Closed, Timeout, "the connection to close");
+        Assert.Equal(RankedTransportFailure.PinMismatch, game.Connection.TransportFailure);
         Assert.Contains("pin", game.Connection.CloseReason, StringComparison.Ordinal);
     }
 
-    [Fact]
-    public async Task After_giving_up_the_channel_never_carries_rounds()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task After_giving_up_the_channel_never_carries_rounds(bool timerFiresFirst)
     {
-        await using var server = await TestServer.StartAsync();
-        using var game = new Game(new ChannelTransportOptions(GiveUpMs: 1));
+        RankedServerOptions? options = null;
+        await using var server = await TestServer.StartAsync(configure: o => options = o);
+        using var peer = StartPeer(server, options!, out var sink);
+        var clock = new AdjustableClock();
+        var deadline = new ChannelTransportOptions(GiveUpMs: timerFiresFirst ? 1500 : 30_000);
+        using var game = new Game(deadline, clock);
         await game.SignInAsync(server);
 
+        var session = await WaitForBindAsync(sink);
+        var held = BoundReply();
+        Assert.Equal(ChannelState.Attempting, game.Transport.ChannelState);
+        if (timerFiresFirst)
+        {
+            await WaitForChannelAsync(game, ChannelState.GaveUp, Timeout);
+        }
+        else
+        {
+            // The reply crosses the session-clock deadline while the real timer is still pending.
+            clock.AdvancePast(deadline.GiveUpMs);
+        }
+
+        session.Send(held);
         await WaitForChannelAsync(game, ChannelState.GaveUp, TwoSeconds);
-        // Long enough for a handshake and bind that carried on regardless to finish and switch the server over.
-        await Task.Delay(TimeSpan.FromMilliseconds(500));
         var round = await game.PlayRoundAsync(shots: 0);
 
         Assert.Equal(ChannelState.GaveUp, game.Transport.ChannelState);
+        Assert.All(sink.Datagrams, d =>
+        {
+            var frame = ChannelFrame.Decode(d.Datagram);
+            Assert.True(frame.Ok, frame.Error);
+            Assert.Equal(0u, frame.Acknowledged);
+        });
         var envelope = Assert.Single(server.Store.Snapshot()).Envelope;
         Assert.Equal((round.Id, RankedTransports.Wss), (envelope.RoundId, envelope.Transport));
         Assert.Equal(RankedConnectionState.Ready, game.Connection.State);
@@ -286,13 +302,72 @@ public class ChannelTransportTests(ITestOutputHelper output)
         await game.SignInAsync(server);
         await WaitForChannelAsync(game, ChannelState.Bound, TwoSeconds);
 
-        // The server's estimate is the largest of its last 8 samples, one per 250 ms ping: 2 s of pings fills it.
-        await Task.Delay(TwoSeconds);
+        var pings = Channel.CreateUnbounded<PingMessage>();
+        game.Transport.Received += (message, _) =>
+        {
+            if (message is PingMessage ping)
+            {
+                pings.Writer.TryWrite(ping);
+            }
+        };
 
+        // The first pong pays for first use of the ping handlers. Let it age out of the server's maximum.
+        // Each ping reports the preceding replies, so read one more ping than the number of samples we need.
+        using var deadline = new CancellationTokenSource(Timeout);
+        var warmup = await pings.Reader.ReadAsync(deadline.Token);
+        var latest = await pings.Reader.ReadAsync(deadline.Token);
+        Assert.Equal(warmup.PingId + 1, latest.PingId);
+        server.Stats.TakeSnapshot(1);
+        for (int i = 0; i < game.Connection.Welcome!.Timing.PingWindow; i++)
+        {
+            var next = await pings.Reader.ReadAsync(deadline.Token);
+            Assert.Equal(latest.PingId + 1, next.PingId);
+            latest = next;
+        }
+
+        Assert.NotNull(server.Stats.TakeSnapshot(1).RttP50Ms);
+        Assert.True(game.Connection.HasRttSample);
         int rttMs = game.Connection.LastRttMs;
         output.WriteLine($"LastRttMs {rttMs}");
+        Assert.Equal(latest.RttMs, rttMs);
+        Assert.Equal(ChannelState.Bound, game.Transport.ChannelState);
         Assert.Equal(RankedConnectionState.Ready, game.Connection.State);
         Assert.InRange(rttMs, 0, 5);
+    }
+
+    private static ChannelListener StartPeer(TestServer server, RankedServerOptions options, out RecordingChannelSink sink)
+    {
+        sink = new RecordingChannelSink();
+        var peer = new ChannelListener(new ChannelListenerOptions(IPAddress.Loopback, 0),
+            ChannelCredentials.FromCertificate(server.Certificate), sink, NullLogger.Instance);
+        peer.Start();
+        options.ChannelAdvertisedPort = peer.Port;
+        return peer;
+    }
+
+    private static async Task<ChannelSession> WaitForBindAsync(RecordingChannelSink sink)
+    {
+        await sink.WaitForAsync(() => sink.Datagrams.Count > 0, TwoSeconds);
+        var (session, datagram, _) = sink.Datagrams[0];
+        Assert.Same(Assert.Single(sink.Established), session);
+        var frame = ChannelFrame.Decode(datagram);
+        Assert.True(frame.Ok, frame.Error);
+        var message = Assert.Single(frame.Messages);
+        Assert.Equal(0u, message.Sequence);
+        Assert.IsType<BindMessage>(RankedCodec.DecodeClient(message.Payload).Message);
+        return session;
+    }
+
+    private static byte[] BoundReply() => ChannelFrame.Encode(1, [new(0, RankedCodec.Encode(new BoundMessage()))]);
+
+    private sealed class AdjustableClock : ISessionClock
+    {
+        private readonly StopwatchClock _clock = new();
+        private long _offsetUs;
+
+        public long NowMicroseconds => _clock.NowMicroseconds + Volatile.Read(ref _offsetUs);
+
+        public void AdvancePast(int milliseconds) => Interlocked.Add(ref _offsetUs, milliseconds * 1000L + 1);
     }
 
     private static async Task WaitForChannelAsync(Game game, ChannelState state, TimeSpan timeout)
@@ -327,13 +402,14 @@ public class ChannelTransportTests(ITestOutputHelper output)
     /// <summary>The game's side: a <see cref="RankedConnection"/> over a <see cref="ChannelRankedTransport"/>, read as the session client would.</summary>
     private sealed class Game : IDisposable
     {
-        private readonly StopwatchClock _clock = new();
+        private readonly ISessionClock _clock;
         private readonly RawTargetFollower _target = new();
 
-        public Game(ChannelTransportOptions? options = null)
+        public Game(ChannelTransportOptions? options = null, ISessionClock? clock = null)
         {
+            _clock = clock ?? new StopwatchClock();
             Transport = new ChannelRankedTransport(_clock, options);
-            Connection = new RankedConnection(Transport, _clock);
+            Connection = new RankedConnection(Transport);
         }
 
         public ChannelRankedTransport Transport { get; }

@@ -236,7 +236,6 @@ public sealed class RankedCoordinatorTests
     [InlineData("serverShutdown", "Ranked server is stopping.", true)]
     [InlineData("versionMismatch", "Your game is out of date.", false)]
     [InlineData("pinMismatch", "The server key doesn’t match this build.", false)]
-    [InlineData("unknown", "Couldn’t reach the ranked server.", true)]
     public async Task Failures_are_typed_and_private(string code, string title, bool retry)
     {
         var environment = new ScriptedRankedEnvironment
@@ -267,7 +266,7 @@ public sealed class RankedCoordinatorTests
         };
         var app = new RankedCoordinator(environment, new FakeClock(), "none");
         app.Open();
-        if (code is "authFailed" or "busy" or "blocked" or "replaced" or "serverShutdown" or "versionMismatch" or "unknown")
+        if (code is "authFailed" or "busy" or "blocked" or "replaced" or "serverShutdown" or "versionMismatch")
         {
             var server = await environment.NextHelloAsync();
             server.Deliver(new ServerErrorMessage { Code = code, Message = Raw });
@@ -290,6 +289,78 @@ public sealed class RankedCoordinatorTests
         Assert.Equal(RankedView.Closed, app.View);
         Assert.Equal(0, environment.LiveIdentities);
         Assert.Equal(environment.Transports, environment.TransportDisposals);
+    }
+
+    [Fact]
+    public async Task A_synthetic_unknown_error_uses_the_private_fallback_notice()
+    {
+        var environment = new ScriptedRankedEnvironment();
+        await using var app = new RankedCoordinator(environment, new FakeClock(), "none");
+        app.Open();
+        var server = await environment.NextHelloAsync();
+        // This bypasses the wire decoder, which refuses unknown codes.
+        server.Deliver(new ServerErrorMessage { Code = "unknown", Message = Raw });
+        await PumpUntilAsync(app, RankedView.Problem);
+        Assert.Equal(new RankedNotice("Couldn’t reach the ranked server.", "Check your connection and try again.", true), app.Notice);
+    }
+
+    [Fact]
+    public void Unknown_server_error_codes_are_rejected_on_the_wire()
+    {
+        var decoded = RankedCodec.DecodeServer("""{"type":"error","code":"unknown","message":"refused"}"""u8);
+        Assert.False(decoded.Ok);
+        Assert.Null(decoded.Message);
+        Assert.Equal("Code unknown", decoded.Error);
+    }
+
+    [Theory]
+    [InlineData(RankedEnvironmentException.MissingRuntime)]
+    [InlineData(RankedEnvironmentException.SteamClosed)]
+    [InlineData(RankedEnvironmentException.AuthenticationUnavailable)]
+    public async Task A_platform_failure_during_ticket_dispatch_has_the_same_notice_as_at_startup(string code)
+    {
+        var startup = new ScriptedRankedEnvironment { Start = () => throw new RankedEnvironmentException(code) };
+        await using var first = new RankedCoordinator(startup, new FakeClock(), "none");
+        first.Open();
+        await PumpUntilAsync(first, RankedView.Problem);
+
+        var ticket = new ScriptedRankedEnvironment { Ticket = _ => Task.FromException<byte[]>(new RankedEnvironmentException(code)) };
+        await using var second = new RankedCoordinator(ticket, new FakeClock(), "none");
+        second.Open();
+        await PumpUntilAsync(second, RankedView.Problem);
+
+        Assert.Equal(Assert.IsType<RankedNotice>(first.Notice), second.Notice);
+        Assert.Null(ticket.ConnectedTo);
+        Assert.Equal(1, ticket.TransportDisposals);
+        Assert.Equal(["start", "shutdown"], ticket.Lifecycle);
+    }
+
+    [Theory]
+    [InlineData("beforeFirstFrame")]
+    [InlineData("lobby")]
+    [InlineData("starting")]
+    [InlineData("stopping")]
+    public async Task Channel_pin_mismatch_after_welcome_shows_the_key_warning_without_retry(string stage)
+    {
+        var environment = new ScriptedRankedEnvironment();
+        await using var app = new RankedCoordinator(environment, new FakeClock(), "none");
+        FakeRankedTransport server;
+        if (stage == "beforeFirstFrame")
+        {
+            app.Open();
+            server = await environment.NextHelloAsync();
+            server.Deliver(Welcome);
+        }
+        else
+        {
+            server = stage == "lobby" ? await environment.OpenLobbyAsync(app) : await environment.PlayAsync(app);
+            if (stage == "stopping") app.Interrupt(StopReason.Menu);
+        }
+        server.Close(Raw, RankedTransportFailure.PinMismatch);
+        await PumpUntilAsync(app, RankedView.Problem);
+
+        Assert.Equal(RankedView.Problem, app.View);
+        Assert.Equal(new RankedNotice("The server key doesn’t match this build.", "Check that you have the correct build.", false), app.Notice);
     }
 
     [Fact]

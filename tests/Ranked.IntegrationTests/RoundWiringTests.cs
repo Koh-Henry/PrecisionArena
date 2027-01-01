@@ -34,6 +34,7 @@ public class RoundWiringTests
 
         var round = new PlayedRound(client, starting.RoundId);
         await round.StopAsync(RankedStopReasons.Restart);
+        StoredRounds.Single(server.Store, round.Id);
         Assert.Empty(StoredRounds.AuditFailures(server.Store));
     }
 
@@ -55,6 +56,7 @@ public class RoundWiringTests
         Assert.Equal((1, shot.TargetTick + 1), (next.TargetId, next.RoundTick));
 
         await round.StopAsync(RankedStopReasons.Restart);
+        StoredRounds.Single(server.Store, round.Id);
         Assert.Empty(StoredRounds.AuditFailures(server.Store));
     }
 
@@ -96,7 +98,7 @@ public class RoundWiringTests
 
         Assert.Equal(RankedErrorCodes.Busy, error.Code);
         await round.StopAsync(RankedStopReasons.Menu);
-        Assert.Single(server.Store.Snapshot());
+        StoredRounds.Single(server.Store, round.Id);
         Assert.Empty(StoredRounds.AuditFailures(server.Store));
     }
 
@@ -115,6 +117,7 @@ public class RoundWiringTests
         Assert.Equal((shot.Sequence, RankedShotStatuses.Rejected, RankedRejectReasons.WrongRound, 0, 0),
             (decided.Sequence, decided.Status, decided.Reason, decided.Hits, decided.Misses));
         await round.StopAsync(RankedStopReasons.Restart);
+        StoredRounds.Single(server.Store, round.Id);
         Assert.Empty(StoredRounds.AuditFailures(server.Store));
     }
 
@@ -134,7 +137,6 @@ public class RoundWiringTests
             },
             decided);
         Assert.Empty(server.Store.Snapshot());
-        Assert.Empty(StoredRounds.AuditFailures(server.Store));
     }
 
     [Fact]
@@ -171,6 +173,7 @@ public class RoundWiringTests
             new[] { futureDecided.Sequence, staleDecided.Sequence, lateDecided.Sequence });
 
         await round.StopAsync(RankedStopReasons.Restart);
+        StoredRounds.Single(server.Store, round.Id);
         Assert.Empty(StoredRounds.AuditFailures(server.Store));
     }
 
@@ -184,8 +187,8 @@ public class RoundWiringTests
         var ended = await round.StopAsync(RankedStopReasons.Restart);
 
         Assert.Equal((round.Id, RankedTerminals.Aborted, "restart"), (ended.RoundId, ended.Terminal, ended.AbortReason));
-        var record = Assert.Single(server.Store.Snapshot());
-        Assert.Equal((round.Id, "restart"), (record.Envelope.RoundId, record.Envelope.End.AbortReason));
+        var record = StoredRounds.Single(server.Store, round.Id);
+        Assert.Equal("restart", record.Envelope.End.AbortReason);
         Assert.Empty(StoredRounds.AuditFailures(server.Store));
     }
 
@@ -200,7 +203,7 @@ public class RoundWiringTests
         var ended = await round.StopAsync(RankedStopReasons.Menu);
 
         Assert.Equal("menu", ended.AbortReason);
-        Assert.Equal("menu", Assert.Single(server.Store.Snapshot()).Envelope.End.AbortReason);
+        Assert.Equal("menu", StoredRounds.Single(server.Store, round.Id).Envelope.End.AbortReason);
         Assert.Empty(StoredRounds.AuditFailures(server.Store));
     }
 
@@ -214,7 +217,7 @@ public class RoundWiringTests
         await round.PumpAsync(TimeSpan.FromSeconds(1.2));
         await round.StopAsync(RankedStopReasons.Menu);
 
-        var envelope = Assert.Single(server.Store.Snapshot()).Envelope;
+        var envelope = StoredRounds.Single(server.Store, round.Id).Envelope;
         Assert.Equal((Player, new ClientClaims("raw-ranked-client", "none", RankedProtocol.Version)), (envelope.SteamId, envelope.Claims));
         Assert.Equal(RankedTransports.Wss, envelope.Transport);
 
@@ -233,9 +236,9 @@ public class RoundWiringTests
         var round = await PlayedRound.StartAsync(client);
 
         await client.DisposeAsync();
-        var record = await StoredRecordAsync(server, TimeSpan.FromSeconds(2));
+        var record = await StoredRounds.WaitForSingleAsync(server.Store, round.Id, TimeSpan.FromSeconds(2));
 
-        Assert.Equal((round.Id, "connectionLost"), (record.Envelope.RoundId, record.Envelope.End.AbortReason));
+        Assert.Equal("connectionLost", record.Envelope.End.AbortReason);
         Assert.Empty(StoredRounds.AuditFailures(server.Store));
     }
 
@@ -253,7 +256,7 @@ public class RoundWiringTests
         Assert.Equal((RankedTerminals.Aborted, "protocolViolation"), (ended.Terminal, ended.AbortReason));
         Assert.Equal(RankedErrorCodes.ProtocolViolation, error.Code);
         Assert.Equal(WebSocketCloseStatus.PolicyViolation, await client.WaitForCloseAsync(Timeout));
-        var record = Assert.Single(server.Store.Snapshot());
+        var record = StoredRounds.Single(server.Store, round.Id);
         Assert.Equal("protocolViolation", record.Envelope.End.AbortReason);
         Assert.Empty(StoredRounds.AuditFailures(server.Store));
     }
@@ -274,7 +277,7 @@ public class RoundWiringTests
         Assert.Equal((RankedTerminals.Aborted, "serverShutdown"), (ended.Terminal, ended.AbortReason));
         Assert.Equal(RankedErrorCodes.ServerShutdown, error.Code);
         Assert.Equal(WebSocketCloseStatus.EndpointUnavailable, status);
-        var record = Assert.Single(server.Store.Snapshot());
+        var record = StoredRounds.Single(server.Store, round.Id);
         Assert.Equal("serverShutdown", record.Envelope.End.AbortReason);
         Assert.Empty(StoredRounds.AuditFailures(server.Store));
     }
@@ -288,7 +291,7 @@ public class RoundWiringTests
         await round.PumpAsync(TimeSpan.FromMilliseconds(100));
         var lateShot = round.AimedShot();
         await round.StopAsync(RankedStopReasons.Restart);
-        string before = RankedRecordSerializer.Serialize(Assert.Single(server.Store.Snapshot()));
+        string before = RankedRecordSerializer.Serialize(StoredRounds.Single(server.Store, round.Id));
 
         client.AutoPong = false;
         var ping = await client.ReceiveAsync<PingMessage>(Timeout);
@@ -306,7 +309,7 @@ public class RoundWiringTests
         Assert.Equal((round.Id, lateShot.Sequence, RankedShotStatuses.Rejected, RankedRejectReasons.NotRunning),
             (decided.RoundId, decided.Sequence, decided.Status, decided.Reason));
         Assert.Equal((lastShot.Sequence, RankedRejectReasons.NotRunning), (lastDecided.Sequence, lastDecided.Reason));
-        Assert.Equal(before, RankedRecordSerializer.Serialize(Assert.Single(server.Store.Snapshot())));
+        Assert.Equal(before, RankedRecordSerializer.Serialize(StoredRounds.Single(server.Store, round.Id)));
         Assert.Empty(StoredRounds.AuditFailures(server.Store));
     }
 
@@ -339,7 +342,7 @@ public class RoundWiringTests
         Assert.Contains(round.Decisions, d => d.Status == RankedShotStatuses.Hit);
         Assert.Contains(round.Decisions, d => d.Status == RankedShotStatuses.Miss);
         Assert.Contains(round.Decisions, d => d.Reason == RankedRejectReasons.Stale);
-        var record = Assert.Single(server.Store.Snapshot());
+        var record = StoredRounds.Single(server.Store, round.Id);
         Assert.Equal(sent, record.Envelope.Shots.Select(s => s.Sequence));
         Assert.Empty(StoredRounds.AuditFailures(server.Store));
     }
@@ -349,17 +352,6 @@ public class RoundWiringTests
         var client = await RawRankedClient.ConnectAsync(server.Port);
         await client.SignInAsync(Player);
         return client;
-    }
-
-    private static async Task<RankedRoundRecord> StoredRecordAsync(TestServer server, TimeSpan timeout)
-    {
-        var watch = Stopwatch.StartNew();
-        while (server.Store.Snapshot().Count == 0 && watch.Elapsed < timeout)
-        {
-            await Task.Delay(10);
-        }
-
-        return Assert.Single(server.Store.Snapshot());
     }
 
     /// <summary>

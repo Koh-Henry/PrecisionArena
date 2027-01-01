@@ -29,6 +29,9 @@ public sealed class RankedCoordinator(IRankedEnvironment environment, ISessionCl
     public RankedOfficial? Official { get; private set; }
     public bool RequiresReconnect => _active?.Connection.State != RankedConnectionState.Ready;
     public event Action? Changed;
+#if DEBUG
+    public event Action? PumpEntered;
+#endif
 
     public void Open()
     {
@@ -115,6 +118,9 @@ public sealed class RankedCoordinator(IRankedEnvironment environment, ISessionCl
 
     public void Pump()
     {
+#if DEBUG
+        PumpEntered?.Invoke();
+#endif
         // A session observer cannot decide a partial frame before Completed has run.
         if (_dispatchDepth != 0) return;
         _dispatchDepth++;
@@ -225,12 +231,10 @@ public sealed class RankedCoordinator(IRankedEnvironment environment, ISessionCl
             token.ThrowIfCancellationRequested();
             using var identity = environment.StartIdentity();
             token.ThrowIfCancellationRequested();
-            using var connection = new RankedConnection(environment.CreateTransport(clock), clock);
+            using var connection = new RankedConnection(environment.CreateTransport(clock));
             token.ThrowIfCancellationRequested();
-            var welcome = await connection.SignInAsync(config.Endpoint, identity, config.BuildId, protectionStatus, token)
+            await connection.SignInAsync(config.Endpoint, identity, config.BuildId, protectionStatus, token)
                 .ConfigureAwait(false);
-            if (welcome.SteamId != identity.SteamId)
-                throw new RankedSignInException(RankedErrorCodes.AuthFailed, "Welcome for a different player.");
 
             token.ThrowIfCancellationRequested();
             _arrivals.Enqueue(new SignedIn(id, connection, identity));

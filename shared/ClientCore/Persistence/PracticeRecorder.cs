@@ -1,7 +1,7 @@
 using System;
 using System.Collections.Generic;
-using System.Globalization;
 using System.IO;
+using System.Linq;
 using System.Text;
 using PrecisionArena.Simulation;
 
@@ -27,48 +27,10 @@ public sealed class ReplayArchive
     public SaveResult Save(ReplayRecord replay, long roundId, DateTimeOffset at)
     {
         ArgumentNullException.ThrowIfNull(replay);
-        string path = Path.Combine(_directory, string.Create(CultureInfo.InvariantCulture, $"{at.UtcDateTime:yyyyMMddTHHmmssfffZ}-{roundId}.json"));
-        string temp = path + ".tmp";
-        try
-        {
-            byte[] bytes = Encoding.UTF8.GetBytes(ReplaySerializer.Serialize(replay));
-            if (bytes.Length > ReplaySerializer.MaxBytes)
-            {
-                return SaveResult.Failed("the replay is larger than 4 MiB");
-            }
-
-            _files.CreateDirectory(_directory);
-            _files.WriteFlushed(temp, bytes);
-            _files.Move(temp, path, overwrite: true);
-            IReadOnlyList<string> saved = _files.List(_directory, "*.json");
-            for (int i = 0; i < saved.Count - MaxFiles; i++)
-            {
-                _files.Delete(saved[i]);
-            }
-
-            return SaveResult.Ok;
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            TryDelete(temp);
-            return SaveResult.Failed(ex.Message);
-        }
-    }
-
-    // Best effort: pruning lists only *.json, so a leftover temp file would never be cleaned up otherwise.
-    private void TryDelete(string path)
-    {
-        try
-        {
-            if (_files.Exists(path))
-            {
-                _files.Delete(path);
-            }
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            // The temp name is unique per round, so a leftover never blocks a later save.
-        }
+        byte[] bytes = Encoding.UTF8.GetBytes(ReplaySerializer.Serialize(replay));
+        return bytes.Length > ReplaySerializer.MaxBytes
+            ? SaveResult.Failed("the replay is larger than 4 MiB")
+            : RoundArchive.Save(_files, _directory, at, roundId, bytes, MaxFiles);
     }
 }
 
@@ -79,6 +41,7 @@ public sealed class PracticeRecorder
 {
     private readonly HistoryStore _store;
     private readonly ReplayArchive _replays;
+    private readonly HashSet<long> _unsaved = new();
 
     public PracticeRecorder(PracticeHistory history, HistoryStore store, ReplayArchive replays)
     {
@@ -97,20 +60,49 @@ public sealed class PracticeRecorder
         PracticeSummary summary = PracticeSummary.From(round, at);
         BestKey key = BestKey.Of(summary);
         PracticeSummary? previous = History.BestFor(key);
-        if (!History.Add(summary))
+        bool added = History.Add(summary);
+        if (!added)
         {
-            return new RecordOutcome(true, null, false, previous, summary);
+            PracticeSummary original = History.Entries.First(e => e.RoundId == summary.RoundId);
+            // Redelivery can arrive later. Keep the first recording time and reject a different result.
+            if (original != summary with { RecordedAtUtc = original.RecordedAtUtc })
+            {
+                return new RecordOutcome(false, "Not saved: another result has the same round ID.", false, previous, summary);
+            }
+
+            if (!_unsaved.Contains(summary.RoundId))
+            {
+                return new RecordOutcome(true, null, false, previous, original);
+            }
+
+            summary = original;
         }
 
-        bool newBest = summary.Terminal == PracticeSummary.Completed && ReferenceEquals(History.BestFor(key), summary);
+        bool newBest = added && summary.Terminal == PracticeSummary.Completed && ReferenceEquals(History.BestFor(key), summary);
         SaveResult saved = _store.Save(History);
+        if (saved.Saved)
+        {
+            // Each successful write includes every pending entry still in history.
+            _unsaved.Clear();
+        }
+        else
+        {
+            _unsaved.Add(summary.RoundId);
+            if (_unsaved.Count > PracticeHistory.MaxEntries)
+            {
+                _unsaved.IntersectWith(History.Entries.Select(e => e.RoundId));
+            }
+        }
+
         string? message = saved.Saved ? null : "Not saved: " + saved.Error;
-        if (saveReplay)
+        if (added && saveReplay)
         {
             SaveResult replay = _replays.Save(round.Replay, summary.RoundId, at);
-            if (!replay.Saved)
+            string? note = !replay.Saved ? "Replay not saved: " + replay.Error
+                : replay.Warning is { } warning ? "Replay saved. " + warning : null;
+            if (note is not null)
             {
-                message = (message is null ? string.Empty : message + " ") + "Replay not saved: " + replay.Error;
+                message = message is null ? note : message + " " + note;
             }
         }
 

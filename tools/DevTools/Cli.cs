@@ -15,7 +15,7 @@ public static class Cli
     public const string Usage = """
         usage:
           devtools inventory <dir> --config debug|release --out <file> [--build-id <id>]
-          devtools check-export <dir> --config debug|release --allowlist <file> --out <file> [--build-id <id>]
+          devtools check-export <dir> --config debug|release --allowlist <file> --out <file> [--inventory-out <file>] [--build-id <id>]
           devtools check-ranked-package <archive> --baseline <zip> --build-id <id>
           devtools allowlist-update <dir> --config debug|release --allowlist <file>
           devtools inspect <assembly.dll>
@@ -68,20 +68,37 @@ public static class Cli
         string config = args.Config();
         string outPath = args.Required("out");
         ExportInventory inventory = ExportInventory.Build(dir, config, args.Optional("build-id") ?? "unknown");
+        WriteInventory(outPath, inventory, output);
+        return Pass;
+    }
+
+    private static void WriteInventory(string outPath, ExportInventory inventory, TextWriter output)
+    {
         DevJson.Write(outPath, inventory);
         output.WriteLine($"{inventory.FileCount} files, {inventory.TotalBytes} bytes, PCK {(inventory.Pck is { } p ? $"{p.EntryCount} entries" : inventory.PckError)}");
-        return Pass;
     }
 
     private static int CheckExport(CliArgs args, TextWriter output)
     {
-        args.Allow("config", "allowlist", "out", "build-id");
+        args.Allow("config", "allowlist", "out", "inventory-out", "build-id");
         string dir = args.Single("<dir>");
         string config = args.Config();
         string outPath = args.Required("out");
+        string? inventoryPath = args.Optional("inventory-out");
+        if (inventoryPath is not null && string.Equals(Path.GetFullPath(outPath), Path.GetFullPath(inventoryPath),
+                OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
+        {
+            throw new UsageException("--out and --inventory-out must be different files");
+        }
+
         ExportAllowlist allowlist = ExportAllowlist.Load(args.Required("allowlist"));
         ExportInventory inventory = ExportInventory.Build(dir, config, args.Optional("build-id") ?? "unknown");
         ExportCheckReport report = ExportChecker.Check(dir, inventory, allowlist);
+        if (inventoryPath is not null)
+        {
+            WriteInventory(inventoryPath, inventory, output);
+        }
+
         DevJson.Write(outPath, report);
         foreach (Violation v in report.Violations)
         {

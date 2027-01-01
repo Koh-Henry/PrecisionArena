@@ -3,6 +3,7 @@ using System.IO;
 using System.Linq;
 using PrecisionArena.Protocol;
 using Xunit;
+using static PrecisionArena.ClientCore.Tests.ScriptedRankedEnvironment;
 
 namespace PrecisionArena.ClientCore.Tests;
 
@@ -320,11 +321,6 @@ public class LeaderboardClientTests
     }
 
     private static ulong[] Ids(int count) => Enumerable.Range(1, count).Select(n => (ulong)n).ToArray();
-
-    private static LeaderboardEntryDto Row(ulong id, int rank) => new()
-    {
-        SteamId = id, Rank = rank, Score = 1100, Misses = 3, AchievedUtc = "2026-01-02T03:04:05.678Z",
-    };
 
     private static LeaderboardPageMessage Page(int id, LeaderboardEntryDto[] entries, LeaderboardEntryDto? own = null,
         int page = 0, bool last = true, string kind = "top") => new()

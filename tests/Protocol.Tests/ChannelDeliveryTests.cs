@@ -17,8 +17,10 @@ public sealed class ChannelDeliveryTests
         var link = new LossyLink(5_000);
         for (var i = 0; i < 100; i++)
         {
-            while (!link.A.TryEnqueue(Msg(i), out _))
-                link.Run(link.NowUs + 1000);
+            if (link.A.Unacknowledged == 64)
+                link.Run(link.NowUs + 10_000);
+            Assert.True(link.A.TryEnqueue(Msg(i), out var sequence));
+            Assert.Equal((uint)i, sequence);
         }
         link.Run(link.NowUs + 500_000);
         Assert.Equal(100, link.DeliveredToB.Count);
@@ -32,10 +34,31 @@ public sealed class ChannelDeliveryTests
     public void A_lost_datagram_is_recovered_one_resend_interval_later()
     {
         var link = new LossyLink(50_000, dropAToB: i => i == 0);
-        link.A.TryEnqueue(Msg(0), out _);
+        Assert.True(link.A.TryEnqueue(Msg(0), out _));
         link.Run(300_000);
         var delivered = Assert.Single(link.DeliveredToB);
         Assert.InRange(delivered.ArrivalUs, 50_000 + 16_667 - 1000, 50_000 + 16_667 + 1000);
+    }
+
+    [Fact]
+    public void A_lost_acknowledgement_is_repeated_without_a_second_delivery()
+    {
+        var link = new LossyLink(5_000, dropBToA: i => i == 0);
+        Assert.True(link.A.TryEnqueue(Msg(7), out _));
+        link.Run(10_000);
+        Assert.Single(link.SentBToAAt);
+        Assert.Equal(1, link.A.Unacknowledged);
+
+        link.Run(100_000);
+        Assert.Equal(2, link.SentAToBAt.Count);
+        Assert.Equal(2, link.SentBToAAt.Count);
+        var delivered = Assert.Single(link.DeliveredToB);
+        Assert.Equal(Msg(7), delivered.Payload);
+        Assert.Equal(5_000, delivered.ArrivalUs);
+        Assert.Equal(1u, link.A.AcknowledgedByPeer);
+        Assert.Equal(0, link.A.Unacknowledged);
+        Assert.Equal(long.MaxValue, link.A.NextPollUs);
+        Assert.Equal(long.MaxValue, link.B.NextPollUs);
     }
 
     [Fact]
@@ -69,7 +92,7 @@ public sealed class ChannelDeliveryTests
     public void The_sender_repeats_every_resend_interval_until_acknowledged()
     {
         var sender = new ChannelDelivery();
-        sender.TryEnqueue(Msg(0), out _);
+        Assert.True(sender.TryEnqueue(Msg(0), out _));
         Assert.Equal(long.MinValue, sender.NextPollUs);
         Assert.NotNull(sender.Poll(0));
         Assert.Equal(16_667, sender.NextPollUs);
@@ -90,7 +113,7 @@ public sealed class ChannelDeliveryTests
     public void Acknowledged_messages_are_no_longer_repeated()
     {
         var sender = new ChannelDelivery();
-        sender.TryEnqueue(Msg(0), out _);
+        Assert.True(sender.TryEnqueue(Msg(0), out _));
         sender.Poll(0);
         var receipt = sender.Receive(Frame(1), 5_000);
         Assert.True(receipt.AcknowledgementAdvanced);
@@ -104,8 +127,8 @@ public sealed class ChannelDeliveryTests
     public void An_acknowledgement_that_goes_backwards_is_ignored()
     {
         var sender = new ChannelDelivery();
-        sender.TryEnqueue(Msg(0), out _);
-        sender.TryEnqueue(Msg(1), out _);
+        Assert.True(sender.TryEnqueue(Msg(0), out _));
+        Assert.True(sender.TryEnqueue(Msg(1), out _));
         sender.Receive(Frame(2), 0);
         var receipt = sender.Receive(Frame(1), 1);
         Assert.True(receipt.Ok);
@@ -150,17 +173,30 @@ public sealed class ChannelDeliveryTests
     [InlineData(25, 50), InlineData(16, 16)]
     public void Two_busy_ends_stay_under_the_flood_limit(int aEveryMs, int bEveryMs)
     {
+        const int durationMs = 10_000;
         var link = new LossyLink(30_000);
-        link.Run(10_000_000, now =>
+        link.Run(durationMs * 1000L, now =>
         {
             if (now % (aEveryMs * 1000L) == 0)
-                link.A.TryEnqueue(Msg((int)(now / 1000)), out _);
+                Assert.True(link.A.TryEnqueue(Msg((int)(now / 1000)), out _));
             if (now % (bEveryMs * 1000L) == 0)
-                link.B.TryEnqueue(Msg((int)(now / 1000)), out _);
+                Assert.True(link.B.TryEnqueue(Msg((int)(now / 1000)), out _));
         });
-        foreach (var sent in new[] { link.SentAToBAt, link.SentBToAAt })
-            for (var second = 1; second < 10; second++)
-                Assert.True(sent.Count(t => t >= second * 1_000_000L && t < (second + 1) * 1_000_000L) < 150, $"second {second}");
+        link.Run(link.NowUs + 500_000);
+
+        foreach (var (sender, everyMs, sent, delivered) in new[]
+        {
+            (link.A, aEveryMs, link.SentAToBAt, link.DeliveredToB),
+            (link.B, bEveryMs, link.SentBToAAt, link.DeliveredToA),
+        })
+        {
+            Assert.Equal(0, sender.Unacknowledged);
+            Assert.Equal(1 + durationMs / everyMs, delivered.Count);
+            for (var i = 0; i < delivered.Count; i++)
+                Assert.Equal(Msg(i * everyMs), delivered[i].Payload);
+            for (var second = 0; second < durationMs / 1000; second++)
+                Assert.InRange(sent.Count(t => t >= second * 1_000_000L && t < (second + 1) * 1_000_000L), 1, 149);
+        }
     }
 
     [Fact]
@@ -190,7 +226,7 @@ public sealed class ChannelDeliveryTests
     public void An_acknowledgement_of_unsent_messages_is_an_error()
     {
         var sender = new ChannelDelivery();
-        sender.TryEnqueue(Msg(0), out _);
+        Assert.True(sender.TryEnqueue(Msg(0), out _));
         var receipt = sender.Receive(Frame(2), 0);
         Assert.False(receipt.Ok);
         Assert.Equal("acknowledges unsent messages", receipt.Error);
@@ -204,12 +240,31 @@ public sealed class ChannelDeliveryTests
         Assert.Empty(receipt.Delivered);
     }
 
-    [Fact]
-    public void An_oversized_or_empty_payload_throws()
+    [Theory]
+    [InlineData(0), InlineData(1101)]
+    public void An_oversized_or_empty_payload_throws(int length)
     {
         var sender = new ChannelDelivery();
-        Assert.Throws<ArgumentException>(() => sender.TryEnqueue([], out _));
-        Assert.Throws<ArgumentException>(() => sender.TryEnqueue(new byte[1101], out _));
+        var error = Assert.Throws<ArgumentException>("payload", () => sender.TryEnqueue(new byte[length], out _));
+        Assert.StartsWith("payload must be 1 to 1100 bytes", error.Message, StringComparison.Ordinal);
+        Assert.Equal(0u, sender.Sent);
+    }
+
+    [Fact]
+    public void A_new_message_that_fills_the_last_byte_is_due_immediately()
+    {
+        var sender = new ChannelDelivery();
+        Assert.True(sender.TryEnqueue(new byte[1100], out _));
+        Assert.NotNull(sender.Poll(0));
+        Assert.True(sender.TryEnqueue(new byte[82], out _));
+        Assert.Equal(long.MinValue, sender.NextPollUs);
+
+        var datagram = sender.Poll(1);
+        Assert.NotNull(datagram);
+        Assert.Equal(1200, datagram.Length);
+        Assert.Equal([0u, 1u], ChannelFrame.Decode(datagram).Messages.Select(m => m.Sequence));
+        Assert.Equal(2u, sender.Carried);
+        Assert.Null(sender.Poll(16_667));
     }
 
     [Fact]
@@ -217,18 +272,20 @@ public sealed class ChannelDeliveryTests
     {
         var sender = new ChannelDelivery();
         for (var i = 0; i < 5; i++)
-            sender.TryEnqueue(Msg(i), out _);
+            Assert.True(sender.TryEnqueue(Msg(i), out _));
         var frame = ChannelFrame.Decode(sender.Poll(0)!);
         Assert.Equal(5, frame.Messages.Count);
         Assert.Null(sender.Poll(1));
     }
 
-    [Fact]
-    public void Large_messages_go_one_per_datagram_without_a_busy_loop()
+    [Theory]
+    [InlineData(83), InlineData(1100)]
+    public void A_message_that_does_not_fit_waits_for_an_acknowledgement(int secondLength)
     {
         var sender = new ChannelDelivery();
-        for (var i = 0; i < 3; i++)
-            sender.TryEnqueue(new byte[1100], out _);
+        Assert.True(sender.TryEnqueue(new byte[1100], out _));
+        Assert.True(sender.TryEnqueue(new byte[secondLength], out _));
+        Assert.True(sender.TryEnqueue(new byte[1100], out _));
         var first = ChannelFrame.Decode(sender.Poll(0)!);
         Assert.Equal([0u], first.Messages.Select(m => m.Sequence));
         Assert.Null(sender.Poll(0));

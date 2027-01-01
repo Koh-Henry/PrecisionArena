@@ -135,7 +135,7 @@ public partial class RankedLobbyScreen : Control
         if (!Displays(_app)) return;
 
         GetViewport().SetInputAsHandled();
-        _router.LeaveRanked(_app);
+        _router.LeaveRanked();
     }
 
     internal static bool Displays(RankedCoordinator app) =>

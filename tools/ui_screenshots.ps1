@@ -17,8 +17,15 @@ if (-not $godot -or -not (Test-Path -LiteralPath $godot -PathType Leaf)) {
 dotnet build (Join-Path $client 'PrecisionArena.Client.csproj') --configuration Debug 2>&1 | Tee-Object -FilePath (Join-Path $logs 'ui-screenshots-build.log')
 if ($LASTEXITCODE -ne 0) { [Console]::Error.WriteLine("client build failed ($LASTEXITCODE)"); exit $LASTEXITCODE }
 
-& $godot --headless --path $client --import 2>&1 | Tee-Object -FilePath (Join-Path $logs 'ui-screenshots-import.log')
+$engineError = '(?m)^[ \t]*(?:SCRIPT )?ERROR:'
+$importLog = Join-Path $logs 'ui-screenshots-import.log'
+Set-Content -LiteralPath $importLog -Value $null
+& $godot --headless --path $client --import 2>&1 | Tee-Object -FilePath $importLog
 if ($LASTEXITCODE -ne 0) { [Console]::Error.WriteLine("import failed ($LASTEXITCODE)"); exit $LASTEXITCODE }
+if ((Get-Content -LiteralPath $importLog -Raw) -cmatch $engineError) {
+    [Console]::Error.WriteLine("import logged an engine error (see $importLog)")
+    exit 1
+}
 
 $names = @(
     'menu', 'countdown', 'round', 'results', 'settings', 'history',
@@ -33,9 +40,17 @@ foreach ($size in $Sizes) {
 
     # Windowed on purpose: a headless run renders nothing. The harness has its own frame watchdog, so the run always ends.
     $log = Join-Path $logs "ui-screenshots-$size.log"
+    # Tee-Object leaves the previous log intact when the process emits nothing.
+    Set-Content -LiteralPath $log -Value $null
     & $godot --path $client --resolution $size res://diagnostics/smoke_test.tscn -- "--ui-capture=$out" 2>&1 | Tee-Object -FilePath $log
-    if ($LASTEXITCODE -ne 0 -or (Get-Content -LiteralPath $log -Raw) -notmatch 'UI CAPTURE PASS') {
-        [Console]::Error.WriteLine("capture at $size failed (exit $LASTEXITCODE)")
+    $code = $LASTEXITCODE
+    $text = Get-Content -LiteralPath $log -Raw
+    if ($text -cmatch $engineError) {
+        [Console]::Error.WriteLine("capture at $size logged an engine error (see $log)")
+        exit 1
+    }
+    if ($code -ne 0 -or -not $text -or $text -cnotmatch '(?m)^UI CAPTURE PASS\r?$') {
+        [Console]::Error.WriteLine("capture at $size failed (exit $code)")
         exit 1
     }
 

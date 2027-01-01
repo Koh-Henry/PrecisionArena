@@ -1,49 +1,44 @@
 using System;
-using System.Linq;
+using System.Reflection;
+using System.Runtime.CompilerServices;
 using Xunit;
 
 namespace PrecisionArena.Protocol.Tests;
 
 public sealed class DtoShapeTests
 {
-    private static Type[] DtoTypes() =>
-        typeof(ProtocolVersion).Assembly.GetExportedTypes()
-            .Where(t => (t.Name.EndsWith("Dto", StringComparison.Ordinal)
-                    && t.Name is not ("ChaosStateDto" or "TimingRulesDto" or "BestEntryDto" or "LeaderboardEntryDto"))
-                || t.Name is "ShotRequest" or "SessionStartRequest" or "SessionSnapshot" or "SessionError")
-            .ToArray();
-
     [Fact]
-    public void There_are_exactly_eight_sealed_dto_records()
+    public void Practice_payloads_are_sealed_records_with_init_only_properties_and_no_seed()
     {
-        var types = DtoTypes();
-        Assert.Equal(8, types.Length);
-        Assert.All(types, t => Assert.True(t.IsSealed, t.Name));
+        CheckRecord(Samples.Start(), start => start with { });
+        CheckRecord(Samples.Rules(), rules => rules with { });
+        CheckRecord(Samples.Shot(), shot => shot with { });
+        CheckRecord(Samples.Outcome(), outcome => outcome with { });
+        CheckRecord(Samples.Snapshot(), snapshot => snapshot with { });
+        CheckRecord(Assert.Single(Samples.Snapshot().Targets), target => target with { });
+        CheckRecord(Samples.Result(), result => result with { });
+        CheckRecord(Samples.Error(), error => error with { });
+    }
+
+    private static void CheckRecord<T>(T value, Func<T, T> copy) where T : class, IEquatable<T>
+    {
+        Assert.True(typeof(T).IsSealed, typeof(T).Name);
+        Assert.Equal(value, copy(value));
+        Assert.Empty(typeof(T).GetFields(BindingFlags.Public | BindingFlags.Instance));
+        foreach (var property in typeof(T).GetProperties(BindingFlags.Public | BindingFlags.Instance))
+        {
+            Assert.DoesNotContain("seed", property.Name, StringComparison.OrdinalIgnoreCase);
+            Assert.NotNull(property.SetMethod);
+            Assert.Contains(typeof(IsExternalInit), property.SetMethod.ReturnParameter.GetRequiredCustomModifiers());
+        }
     }
 
     [Fact]
-    public void No_dto_carries_a_seed()
-    {
-        foreach (var type in DtoTypes())
-            Assert.DoesNotContain(type.GetProperties(), p => p.Name.Contains("Seed", StringComparison.OrdinalIgnoreCase));
-    }
-
-    [Fact]
-    public void Records_compare_by_value_and_support_with()
+    public void Shot_request_equality_includes_the_click_position()
     {
         var a = Samples.Shot();
-        Assert.Equal(a, a with { });
         Assert.NotEqual(a, a with { X = a.X + 1 });
-    }
-
-    [Fact]
-    public void Sample_builders_produce_all_dtos()
-    {
-        Assert.Single(Samples.Snapshot().Targets);
-        Assert.Equal("Hit", Samples.Outcome().Status);
-        Assert.Equal("LocalPractice", Samples.Result().Origin);
-        Assert.Equal("invalid_payload", Samples.Error().Code);
-        Assert.Equal("custom_practice", Samples.Custom().RulesetId);
+        Assert.NotEqual(a, a with { Y = a.Y + 1 });
     }
 }
 
@@ -114,7 +109,8 @@ public sealed class ShotRequestLimitsTests
 public sealed class SessionStartLimitsTests
 {
     [Fact]
-    public void Valid_preset_request_is_accepted() => Assert.Null(PayloadLimits.Validate(Samples.Start()));
+    public void A_version_one_preset_request_is_accepted() =>
+        Assert.Null(PayloadLimits.Validate(Samples.Start() with { SchemaVersion = 1 }));
 
     [Fact]
     public void Valid_custom_request_is_accepted() => Assert.Null(PayloadLimits.Validate(Samples.Custom()));

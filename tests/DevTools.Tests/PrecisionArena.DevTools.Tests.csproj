@@ -3,11 +3,11 @@
     <TargetFramework>net10.0</TargetFramework>
     <IsPackable>false</IsPackable>
     <IsTestProject>true</IsTestProject>
-    <!-- Only the test projects consume packages, so only they lock (see the Simulation.Tests csproj). -->
     <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
     <RootNamespace>PrecisionArena.DevTools.Tests</RootNamespace>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="../TestRepository.cs" Link="TestRepository.cs" />
     <ProjectReference Include="../../tools/DevTools/PrecisionArena.DevTools.csproj" />
     <ProjectReference Include="../DevTools.Fixtures/FakeClient/FakeClient.csproj" />
     <!-- The export fixture inspects the real managed assemblies without starting either adapter. -->

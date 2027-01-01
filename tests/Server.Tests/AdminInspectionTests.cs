@@ -5,6 +5,7 @@ using System.Linq;
 using System.Threading.Tasks;
 using PrecisionArena.Ranked;
 using Xunit;
+using static PrecisionArena.Server.Tests.RankedFileFixture;
 
 namespace PrecisionArena.Server.Tests;
 
@@ -23,7 +24,6 @@ public sealed class AdminInspectionTests
         var (exit, stdout, stderr) = await Server(file.DatabasePath, "admin", "stats");
         Assert.Equal(0, exit);
         Assert.Contains("replays=2", stdout);
-        Assert.DoesNotContain("Steam", stderr);
         Assert.Empty(stderr);
 
         var verified = await Server(file.DatabasePath, "admin", "verify", "all");
@@ -46,6 +46,10 @@ public sealed class AdminInspectionTests
             Assert.DoesNotContain(typo, stderr);
         }
 
+        var usage = await Server(typo, "admin");
+        Assert.Equal(2, usage.Exit);
+        Assert.Empty(usage.Output);
+        Assert.Contains("invalidate <roundId> <reason|--undo>", usage.Error);
         var invalid = await Server(typo, "admin", "stats", "unexpected");
         Assert.Equal(2, invalid.Exit);
         Assert.Contains("Usage", invalid.Error);
@@ -66,7 +70,7 @@ public sealed class AdminInspectionTests
         ];
         foreach (string[] command in malformed)
         {
-            var (exit, stdout, stderr) = Run("", command);
+            var (exit, stdout, stderr) = RunAdmin("", command);
             Assert.Equal(2, exit);
             Assert.Empty(stdout);
             Assert.Contains("Usage", stderr);
@@ -78,10 +82,10 @@ public sealed class AdminInspectionTests
     public void Inspection_refuses_an_unknown_schema_without_changing_it()
     {
         using var file = new RankedFileFixture();
-        Execute(file, "PRAGMA user_version = 2");
+        file.Execute("PRAGMA user_version = 2");
         byte[] before = File.ReadAllBytes(file.DatabasePath);
 
-        var (exit, stdout, stderr) = Run(file.DatabasePath, "verify", "all");
+        var (exit, stdout, stderr) = RunAdmin(file.DatabasePath, "verify", "all");
         Assert.Equal(1, exit);
         Assert.Empty(stdout);
         Assert.NotEmpty(stderr);
@@ -100,7 +104,7 @@ public sealed class AdminInspectionTests
         Save(file, Completed, 4, 3);
         Save(file, Completed, 5, 4);
         Save(file, Aborted, 6, 5);
-        Execute(file, """
+        file.Execute("""
             UPDATE players SET blocked = 1, block_reason = 'private' WHERE steam = '2';
             INSERT INTO players(steam, blocked) VALUES ('6', 1), ('7', 0);
             UPDATE rounds SET invalidated = 1, invalid_reason = 'private' WHERE round_id = 4;
@@ -109,7 +113,7 @@ public sealed class AdminInspectionTests
             DELETE FROM replays WHERE round_id = 6;
             """);
 
-        var (exit, stdout, stderr) = Run(file.DatabasePath, "stats");
+        var (exit, stdout, stderr) = RunAdmin(file.DatabasePath, "stats");
         Assert.Equal(0, exit);
         Assert.Empty(stderr);
         Assert.Equal("players=7 blocked=2 completed=5 aborted=1 invalidated=1 replays=5 eligible=1", stdout.Trim());
@@ -122,12 +126,12 @@ public sealed class AdminInspectionTests
         Save(file, Aborted, 0);
         Save(file, Completed, 42);
 
-        var (exit, stdout, stderr) = Run(file.DatabasePath, "verify", "0");
+        var (exit, stdout, stderr) = RunAdmin(file.DatabasePath, "verify", "0");
         Assert.Equal(0, exit);
         Assert.Contains("checked=1 failed=0", stdout);
         Assert.Empty(stderr);
 
-        var missing = Run(file.DatabasePath, "verify", "9223372036854775807");
+        var missing = RunAdmin(file.DatabasePath, "verify", "9223372036854775807");
         Assert.Equal(1, missing.Exit);
         Assert.Contains("checked=1 failed=1", missing.Output);
         Assert.Contains("missing", missing.Error);
@@ -141,10 +145,10 @@ public sealed class AdminInspectionTests
         Save(file, Completed, 42);
         Save(file, Aborted, 43);
         string secret = Completed.Envelope.RoundKey;
-        Execute(file, "UPDATE replays SET gzip = x'ff' WHERE round_id = 42");
+        file.Execute("UPDATE replays SET gzip = x'ff' WHERE round_id = 42");
         byte[] before = File.ReadAllBytes(file.DatabasePath);
 
-        var (exit, stdout, stderr) = Run(file.DatabasePath, "verify", "all");
+        var (exit, stdout, stderr) = RunAdmin(file.DatabasePath, "verify", "all");
         Assert.Equal(1, exit);
         Assert.Contains("checked=3 failed=1", stdout);
         Assert.Contains("round=42", stderr);
@@ -160,7 +164,7 @@ public sealed class AdminInspectionTests
         Save(file, Aborted, 0);
         Save(file, Completed, 42);
         Save(file, Aborted, 43);
-        Execute(file, """
+        file.Execute("""
             DELETE FROM replays WHERE round_id = 0;
             PRAGMA foreign_keys = OFF;
             INSERT INTO replays(round_id, gzip) VALUES (99, x'ff');
@@ -170,7 +174,7 @@ public sealed class AdminInspectionTests
             UPDATE rounds SET board = 'old' WHERE round_id = 43;
             """);
 
-        var (exit, stdout, stderr) = Run(file.DatabasePath, "verify", "all");
+        var (exit, stdout, stderr) = RunAdmin(file.DatabasePath, "verify", "all");
         Assert.Equal(1, exit);
         Assert.Contains("checked=4 failed=4", stdout);
         Assert.Contains("round=0 mismatches=missing", stderr);
@@ -181,33 +185,11 @@ public sealed class AdminInspectionTests
         Assert.DoesNotContain(Completed.Envelope.RoundKey, stdout + stderr);
     }
 
-    private static (int Exit, string Output, string Error) Run(string path, params string[] args)
-    {
-        using var output = new StringWriter();
-        using var error = new StringWriter();
-        int exit = AdminCommand.Run(args, path, output, error);
-        return (exit, output.ToString(), error.ToString());
-    }
-
-    private static void Execute(RankedFileFixture file, string sql)
-    {
-        using var db = file.Database.Open(false);
-        using var command = db.CreateCommand();
-        command.CommandText = sql;
-        command.ExecuteNonQuery();
-    }
-
     private static void Save(RankedFileFixture file, RankedRoundRecord record, long id, ulong player = 1)
     {
         var store = new RankedStore(file.Database);
         store.CheckIn(player, DateTimeOffset.UnixEpoch);
-        var envelope = record.Envelope with
-        {
-            RoundId = id,
-            SteamId = player,
-            Shots = record.Envelope.Shots.Select(shot => shot with { ClaimedRoundId = id }).ToArray(),
-        };
-        store.Save(record with { Envelope = envelope }, DateTimeOffset.UnixEpoch);
+        store.Save(WithIdentity(record, id, player), DateTimeOffset.UnixEpoch);
     }
 
     private static async Task<(int Exit, string Output, string Error)> Server(string path, params string[] args)

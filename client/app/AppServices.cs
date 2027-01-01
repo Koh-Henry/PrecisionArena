@@ -28,7 +28,10 @@ public sealed class AppServices
         Recorder = new PracticeRecorder(loaded.History, HistoryStore, new ReplayArchive(files, dataDirectory));
         CustomCursor = new CustomCursorImage(dataDirectory);
         CursorLooks.Init(CustomCursor);
-        string? customMessage = CustomCursor.Load() is null ? null : "Custom cursor image could not be loaded; Clean ring is used.";
+        string? imageError = CustomCursor.Load();
+        string? customMessage = Settings.CursorLook == CursorLooks.CustomId && CustomCursor.Texture is null
+            ? $"Custom cursor image unavailable. {imageError ?? "The file is missing."} Clean ring is used."
+            : null;
         string joined = string.Join(" ", new[] { settingsMessage, loaded.Message, customMessage }.Where(m => m is not null));
         StartupMessage = joined.Length == 0 ? null : joined;
         Protection = new ProtectionGuard(protection, GD.PushWarning);
@@ -56,7 +59,7 @@ public sealed class AppServices
     /// <summary>The player's own cursor image, loaded at startup.</summary>
     public CustomCursorImage CustomCursor { get; }
 
-    /// <summary>Raised by <see cref="UpdateSettings"/> after the new settings are stored.</summary>
+    /// <summary>Raised by <see cref="UpdateSettings"/> after applying the settings, before attempting to save them.</summary>
     public event Action<PracticeSettings>? SettingsChanged;
 
     /// <summary>Practice never depends on it; a failure only changes its status.</summary>
@@ -68,8 +71,9 @@ public sealed class AppServices
     /// <summary>Process start to the first menu frame, set once by Main when diagnostics are on.</summary>
     public long? StartupMs { get; set; }
 
-    /// <summary>The last round that reached Running and ended, for diagnostics and the smoke harness.</summary>
+#if DEBUG
     public CompletedRound? LastRound { get; private set; }
+#endif
 
     public RecordOutcome? LastRecord { get; private set; }
 
@@ -105,23 +109,14 @@ public sealed class AppServices
     public ISessionClient CreateSession()
     {
         var session = new LocalPracticeSession(Clock, _entropy);
-        long running = LocalPracticeSession.NoRound;
-        session.StateChanged += snapshot =>
-        {
-            Diagnostics?.OnSnapshot(snapshot);
-            if (snapshot.State == SessionStates.Running && snapshot.RoundId != running)
-            {
-                running = snapshot.RoundId;
-                Protection.BeginRound(snapshot.RoundId);
-            }
-        };
+        PracticeRoundMonitoring.Attach(session, Protection.BeginRound, Diagnostics);
         session.Completed += _ => OnRoundEnded(session);
         return session;
     }
 
     public RecordOutcome? RecordFor(long roundId) => LastRecord?.Summary.RoundId == roundId ? LastRecord : null;
 
-    /// <summary>Applies and saves settings; null on success, otherwise a message.</summary>
+    /// <summary>Applies settings for this session and saves synchronously between rounds. A save failure returns a message.</summary>
     public string? UpdateSettings(PracticeSettings settings)
     {
         Settings = settings;
@@ -138,7 +133,9 @@ public sealed class AppServices
         }
 
         RoundsEnded++;
+#if DEBUG
         LastRound = round;
+#endif
         if (!round.SelfCheck.Passed)
         {
             GD.PushError($"Replay self-check failed for round {round.Result.RoundId}: {string.Join("; ", round.SelfCheck.Mismatches.Take(5))}");
@@ -166,6 +163,10 @@ public sealed class AppServices
             if (LastDiagnosticsSave.Error is { } error)
             {
                 GD.PushWarning("Diagnostics not saved: " + error);
+            }
+            else if (LastDiagnosticsSave.Warning is { } warning)
+            {
+                GD.PushWarning(warning);
             }
         }
     }

@@ -2,6 +2,7 @@ using System;
 using System.IO;
 using System.Linq;
 using System.Xml.Linq;
+using PrecisionArena.Tests;
 using Xunit;
 
 namespace PrecisionArena.ClientCore.Tests;
@@ -38,7 +39,7 @@ public class ArchitectureTests
     [Fact]
     public void The_game_references_only_the_shared_libraries_and_ranked_adapters()
     {
-        string project = File.ReadAllText(Path.Combine(RepoRoot(), "client", "PrecisionArena.Client.csproj"));
+        string project = File.ReadAllText(Path.Combine(TestRepository.FindRoot(), "client", "PrecisionArena.Client.csproj"));
 
         Assert.Contains("PrecisionArena.ClientCore.Channel.csproj", project);
         Assert.Contains("PrecisionArena.ClientCore.Steam.csproj", project);
@@ -87,23 +88,12 @@ public class ArchitectureTests
     [InlineData("client/instrumentation")]
     public void Views_do_not_use_Simulation_types(string folder)
     {
-        string dir = Path.Combine(RepoRoot(), folder);
+        string dir = Path.Combine(TestRepository.FindRoot(), folder);
         string[] files = Directory.Exists(dir) ? Directory.GetFiles(dir, "*.cs", SearchOption.AllDirectories) : Array.Empty<string>();
 
         foreach (string file in files)
         {
             Assert.DoesNotContain("PrecisionArena.Simulation", File.ReadAllText(file), StringComparison.Ordinal);
         }
-    }
-
-    internal static string RepoRoot()
-    {
-        var dir = new DirectoryInfo(AppContext.BaseDirectory);
-        while (dir is not null && !File.Exists(Path.Combine(dir.FullName, "PrecisionArena.sln")))
-        {
-            dir = dir.Parent;
-        }
-
-        return dir?.FullName ?? throw new InvalidOperationException("PrecisionArena.sln not found above the test output directory");
     }
 }

@@ -78,7 +78,8 @@ public partial class MainMenu : Control
         box.AddChild(play);
         StartButton = Ui.Primary("Start practice", () => _router.ShowPractice(_services.Settings.ToStartRequest(_mode)));
         play.AddChild(StartButton);
-        play.AddChild(Ui.Button("Ranked", _router.OpenRanked));
+        Button ranked = Ui.Button("Ranked", _router.OpenRanked);
+        play.AddChild(ranked);
         var more = new HBoxContainer { Alignment = BoxContainer.AlignmentMode.Center };
         more.AddThemeConstantOverride("separation", 17);
         box.AddChild(more);
@@ -96,6 +97,9 @@ public partial class MainMenu : Control
             MessageLabel = message;
             box.AddChild(message);
         }
+
+        if (DisplayServer.GetName() == "headless" && ranked.IsInsideTree() && !ranked.Disabled)
+            GD.Print("PA Ranked menu ready v1");
     }
 
     /// <summary>Shows the custom-practice line for the selected mode, or nothing when the mode runs its preset rules.</summary>

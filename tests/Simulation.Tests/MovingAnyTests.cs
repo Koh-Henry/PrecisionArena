@@ -31,6 +31,15 @@ public class MovingAnyTests
     public void RoundDiv_rounds_half_away_from_zero(long n, long d, long expected) =>
         Assert.Equal(expected, IntMath.RoundDiv(n, d));
 
+    [Theory]
+    [InlineData(1, 512, 13)]
+    [InlineData(63, 13, 512)]
+    [InlineData(107, -446, 252)] // -14256 / 32 = -445.5
+    [InlineData(129, -512, -13)]
+    [InlineData(213, 252, -446)]
+    public void Scaling_rounds_both_components_of_an_oblique_heading(int heading, long x, long y) =>
+        Assert.Equal((x, y), Directions.Scaled(512, heading));
+
     [Fact]
     public void MovingAny_preset_is_pinned_and_valid()
     {
@@ -88,6 +97,16 @@ public class MovingAnyTests
                 Assert.InRange(c.Y, b.MinCy, b.MaxCy);
             }
         }
+    }
+
+    [Fact]
+    public void Largest_legal_radius_still_allows_reflection_on_both_axes()
+    {
+        Ruleset rules = Ruleset.MovingAnyClickV1 with { TargetRadius = 64 };
+        Assert.Empty(RulesetValidator.Validate(rules));
+        var corner = new TargetSpawn(0, 0, 471_040, 256_000, 32);
+
+        Assert.Equal(new LogicalPoint(470_678, 255_638), TargetMotion.Center(corner, rules, 1));
     }
 
     [Fact]

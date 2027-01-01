@@ -34,10 +34,12 @@ public class LaunchOptionsTests
     public void Accumulation_modes(string arg, InputAccumulation expected) => Assert.Equal(expected, Parse(arg).Accumulation);
 
     [Fact]
-    public void M0_smoke_is_known()
+    public void M0_smoke_is_recognized_alongside_other_launch_options()
     {
-        LaunchOptions options = Parse("--m0-smoke");
+        LaunchOptions options = Parse("--diagnostics", "--m0-smoke", "--input-accumulation=off-during-rounds");
         Assert.True(options.M0Smoke);
+        Assert.Equal(DiagnosticsLevel.Timing, options.Diagnostics);
+        Assert.Equal(InputAccumulation.OffDuringRounds, options.Accumulation);
         Assert.Empty(options.Warnings);
     }
 
@@ -52,6 +54,7 @@ public class LaunchOptionsTests
     {
         LaunchOptions options = Parse(arg);
         Assert.Equal(new[] { warning }, options.Warnings);
+        Assert.False(options.M0Smoke);
         Assert.Equal(DiagnosticsLevel.Off, options.Diagnostics);
         Assert.Equal(InputAccumulation.Default, options.Accumulation);
     }

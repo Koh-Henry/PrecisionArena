@@ -8,8 +8,7 @@ namespace PrecisionArena.Ranked;
 /// <summary>
 /// Server-side ranked round. Wraps <see cref="RoundSimulation"/> in round ticks while each target keeps its own
 /// target clock, measured from when the server spawned it. Not thread-safe: the host serializes calls.
-/// Time never runs backwards: a call made with a time earlier than the round's start, or than one the round has
-/// already seen, acts, and is recorded, at the latest time seen.
+/// The feed, spawns and settlement advance monotonically. Shot age uses the time of first receipt.
 /// </summary>
 public sealed class RankedRound
 {
@@ -48,7 +47,12 @@ public sealed class RankedRound
         _setup = setup;
         _startUs = startUs;
         _latestUs = startUs;
-        _pings = new List<PingSample>(setup.RecentPings);
+        _pings = new List<PingSample>(setup.RecentPings.Count);
+        foreach (PingSample sample in setup.RecentPings)
+        {
+            NotePing(sample);
+        }
+
         _sim = new RoundSimulation(Rules, new RankedTargetSource(setup.RoundKey, Rules));
     }
 
@@ -61,12 +65,21 @@ public sealed class RankedRound
     public RankedRoundRecord Record =>
         _record ?? throw new InvalidOperationException("The round has not ended.");
 
-    public void NotePing(PingSample sample) => _pings.Add(sample);
+    public void NotePing(PingSample sample)
+    {
+        _pings.Add(sample);
+        _latestUs = Math.Max(_latestUs, sample.ReceivedUs);
+    }
 
     public IReadOnlyList<RankedEvent> Advance(long nowUs)
     {
-        nowUs = NotBefore(nowUs);
         var events = new List<RankedEvent>();
+        AdvanceTo(NotBefore(nowUs), events);
+        return events;
+    }
+
+    private void AdvanceTo(long nowUs, List<RankedEvent> events)
+    {
         if (Phase == RankedPhase.Countdown && nowUs >= _startUs + CountdownUs)
         {
             SpawnFirst(nowUs, events);
@@ -76,21 +89,18 @@ public sealed class RankedRound
         {
             RunFeed(nowUs, events);
         }
-
-        return events;
     }
 
-    /// <summary>
-    /// Judges one shot as of its arrival (spec "Shots"). The round is advanced to the arrival first, and the result
-    /// starts with that advance's events.
-    /// </summary>
-    public IReadOnlyList<RankedEvent> Shot(long arrivalUs, RankedShotClaim claim)
+    /// <summary>A completed round is final. While a target is live, scheduler wakeups cannot age a claim.</summary>
+    public IReadOnlyList<RankedEvent> Shot(long arrivalUs, RankedShotClaim claim, long? handledUs = null)
     {
-        arrivalUs = NotBefore(arrivalUs);
-        var events = new List<RankedEvent>(Advance(arrivalUs));
+        arrivalUs = Math.Max(_startUs, arrivalUs);
+        var events = new List<RankedEvent>();
+        AdvanceTo(NotBefore(Math.Max(arrivalUs, handledUs ?? arrivalUs)), events);
         switch (Phase)
         {
             case RankedPhase.Countdown:
+            case RankedPhase.Running or RankedPhase.Ending when arrivalUs - _startUs < _targets[0].SpawnUs:
                 RecordShot(claim, arrivalUs, null, null, null, RankedRejectReasons.NotRunning, null, 0);
                 events.Add(Decided(claim, ShotStatus.Rejected, RankedRejectReasons.NotRunning));
                 break;
@@ -139,10 +149,6 @@ public sealed class RankedRound
 
     private int RttTicks => RttMath.EstimateTicks(_pings, _pings.Count, _setup.Timing.PingWindow);
 
-    /// <summary>
-    /// The later of timeUs and the latest time seen, which it becomes. The host's scheduler can advance the round
-    /// before the receive loop hands over a shot that arrived earlier; that shot is then judged at the later time.
-    /// </summary>
     private long NotBefore(long timeUs) => _latestUs = Math.Max(timeUs, _latestUs);
 
     private int ClockAt(long nowUs) => _startTick + RankedTicks.FromMicroseconds(nowUs - _spawnUs);
@@ -191,6 +197,7 @@ public sealed class RankedRound
         {
             Phase = RankedPhase.Ending;
             _deadline = end + _setup.Timing.EndWait(RttTicks);
+            _targets[^1] = _targets[^1] with { EndWait = new RankedEndWait(nowUs - _startUs, _pings.Count) };
         }
 
         if (Phase == RankedPhase.Ending && clock >= _deadline)
@@ -217,54 +224,49 @@ public sealed class RankedRound
             _roundTickBase,
             _setup.Timing.MaxAgeTicks,
             Rules.DurationTicks);
-        if (facts.RoundMatches && claim.Sequence > _lastSequence)
-        {
-            _lastSequence = claim.Sequence;
-        }
-
-        int age = clock - claim.TargetTick;
+        _lastSequence = facts.NextSequence;
         string? failure = ShotChecks.FirstFailure(facts);
         if (failure is not null)
         {
-            RecordShot(claim, arrivalUs, clock, age, null, failure, null, 0);
+            RecordShot(claim, arrivalUs, clock, facts.Age, null, failure, null, 0);
             events.Add(Decided(claim, ShotStatus.Rejected, failure));
             return;
         }
 
         int window = _setup.Timing.Window(RttTicks);
-        int roundTick = _roundTickBase + claim.TargetTick;
+        int roundTick = facts.RoundTick;
         ShotDecision decision = _sim.Submit(new AcceptedShot(claim.Sequence, roundTick, claim.X, claim.Y));
         int charge = 0;
         if (decision.Status == ShotStatus.Hit)
         {
             _hits++;
-            charge = Math.Max(0, age - window);
+            charge = facts.HitCharge(window);
         }
         else if (decision.Status == ShotStatus.Miss)
         {
             _misses++;
         }
 
-        RecordShot(claim, arrivalUs, clock, age, window, null, roundTick, charge);
+        RecordShot(claim, arrivalUs, clock, facts.Age, window, null, roundTick, charge);
         events.Add(Decided(claim, decision.Status, decision.Reason is { } reason ? Camel(reason.ToString()) : null));
         if (decision.Status == ShotStatus.Hit)
         {
-            SpawnNext(roundTick, charge, arrivalUs, events);
+            SpawnNext(roundTick, charge, _latestUs, events);
         }
     }
 
-    private void SpawnNext(int hitTick, int charge, long arrivalUs, List<RankedEvent> events)
+    private void SpawnNext(int hitTick, int charge, long handledUs, List<RankedEvent> events)
     {
         _sim.AdvanceTo(Math.Min(hitTick + 1, Rules.DurationTicks));
         if (_sim.State == RoundState.Completed)
         {
             Phase = RankedPhase.Completed;
             events.Add(new RoundEndedEvent(_sim.Result, null));
-            _record = BuildRecord(RoundState.Completed, null, arrivalUs);
+            _record = BuildRecord(RoundState.Completed, null, handledUs);
             return;
         }
 
-        StartTarget(_sim.ActiveTarget!.Value, charge, arrivalUs, events);
+        StartTarget(_sim.ActiveTarget!.Value, charge, handledUs, events);
     }
 
     private ShotDecidedEvent Decided(RankedShotClaim claim, ShotStatus status, string? reason) =>
@@ -288,7 +290,10 @@ public sealed class RankedRound
             reason is null,
             reason,
             roundTick,
-            charge));
+            charge)
+        {
+            HandledUs = _latestUs == arrivalUs ? null : _latestUs - _startUs,
+        });
 
     private static string Camel(string name) => JsonNamingPolicy.CamelCase.ConvertName(name);
 

@@ -1,7 +1,7 @@
 using System;
 using System.Globalization;
-using System.Linq;
 using System.IO;
+using System.Linq;
 
 namespace PrecisionArena.Server;
 
@@ -10,8 +10,10 @@ public static class AdminCommand
 {
     public static int Run(string[] args, string databasePath, TextWriter output, TextWriter error)
     {
+        string failure = "Ranked command failed. Check Ranked:DatabasePath and the database.";
         try
         {
+            int exit;
             switch (args)
             {
                 case ["stats"]:
@@ -20,39 +22,60 @@ public static class AdminCommand
                     return AdminInspection.Verify(databasePath, null, output, error);
                 case ["verify", var id] when TryRoundId(id, out long roundId):
                     return AdminInspection.Verify(databasePath, roundId, output, error);
-                case ["invalidate", var round, var reason] when TryRoundId(round, out _)
-                    && (reason == "--undo" || (ValidReason(reason) && !reason.StartsWith("--", StringComparison.Ordinal))):
-                case ["block" or "unblock" or "forget", var steam] when IsSteamId(steam):
+                case ["invalidate", var round, "--undo"] when TryRoundId(round, out long restoreId):
+                    exit = Changes().UndoInvalidation(restoreId);
+                    break;
+                case ["invalidate", var round, var reason] when TryRoundId(round, out long hideId)
+                    && ValidReason(reason) && !reason.StartsWith("--", StringComparison.Ordinal):
+                    exit = Changes().Invalidate(hideId, reason);
+                    break;
+                case ["block", var player] when IsSteamId(player):
+                    exit = Changes().Block(player);
+                    break;
                 case ["block", var player, var note] when IsSteamId(player) && ValidReason(note):
+                    exit = Changes().Block(player, note);
+                    break;
+                case ["unblock", var player] when IsSteamId(player):
+                    exit = Changes().Unblock(player);
+                    break;
+                case ["forget", var target] when IsSteamId(target):
+                    exit = Changes().Forget(target, confirm: false);
+                    break;
                 case ["forget", var target, "--confirm"] when IsSteamId(target):
+                    failure = "Erasure failed. Stop the server and check Ranked:DatabasePath.";
+                    exit = Changes().Forget(target, confirm: true);
+                    break;
                 case ["backup", var path] when HasText(path):
-                    // Reject typos before creating even a maintenance lock or a backup reservation.
-                    if (!File.Exists(databasePath))
-                    {
-                        throw new FileNotFoundException();
-                    }
-
-                    int exit = AdminChanges.Run(new RankedDatabase(databasePath), args, output);
-                    if (exit != 0)
-                    {
-                        error.WriteLine("Ranked command target not found.");
-                    }
-
-                    return exit;
+                    failure = "Backup failed. Check Ranked:DatabasePath, database integrity and the new destination.";
+                    Changes().Backup(path);
+                    return 0;
                 default:
                     return Usage(error);
             }
+
+            if (exit != 0)
+            {
+                error.WriteLine("Ranked command target not found.");
+            }
+
+            return exit;
         }
         catch (Exception)
         {
             // Exceptions can contain paths, SQL parameters or replay data.
-            error.WriteLine(args switch
-            {
-                ["forget", _, "--confirm"] => "Erasure failed. Stop the server and check Ranked:DatabasePath.",
-                ["backup", _] => "Backup failed. Check Ranked:DatabasePath, database integrity and the new destination.",
-                _ => "Ranked command failed. Check Ranked:DatabasePath and the database.",
-            });
+            error.WriteLine(failure);
             return 1;
+        }
+
+        AdminChanges Changes()
+        {
+            // Reject typos before creating even a maintenance lock or a backup reservation.
+            if (!File.Exists(databasePath))
+            {
+                throw new FileNotFoundException();
+            }
+
+            return new AdminChanges(new RankedDatabase(databasePath), output);
         }
     }
 
@@ -67,7 +90,7 @@ public static class AdminCommand
     private static bool HasText(string text) => !string.IsNullOrWhiteSpace(text) && !text.Contains('\0');
 
     private static bool ValidReason(string text) =>
-        text.Length <= 200 && HasText(text) && !text.Any(char.IsControl);
+        !string.IsNullOrWhiteSpace(text) && text.Length <= 200 && !text.Any(char.IsControl);
 
     private static int Usage(TextWriter error)
     {
