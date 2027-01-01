@@ -148,7 +148,8 @@ public class ChannelRoundTests
         var error = await game.Wss.ReceiveAsync<ServerErrorMessage>(Timeout);
         Assert.Equal(RankedErrorCodes.ProtocolViolation, error.Code);
         Assert.Equal(WebSocketCloseStatus.PolicyViolation, await game.Wss.WaitForCloseAsync(Timeout));
-        var record = Assert.Single(server.Store.Snapshot());
+        // A flooded channel can close while the abort is still in the writer's queue.
+        var record = await StoredRecordAsync(server, Timeout);
         Assert.Equal((round.Id, "protocolViolation"), (record.Envelope.RoundId, record.Envelope.End.AbortReason));
         Assert.Empty(StoredRounds.AuditFailures(server.Store));
     }
@@ -287,7 +288,7 @@ public class ChannelRoundTests
         Assert.Equal(WebSocketCloseStatus.PolicyViolation, await game.Wss.WaitForCloseAsync(wait));
         // Lost, not failed: no error came before the close.
         await Assert.ThrowsAsync<InvalidOperationException>(() => game.Wss.ReceiveAsync<RankedServerMessage>(Quiet));
-        var record = Assert.Single(server.Store.Snapshot());
+        var record = await StoredRecordAsync(server, Timeout);
         Assert.Equal((round.Id, "connectionLost"), (record.Envelope.RoundId, record.Envelope.End.AbortReason));
         Assert.Empty(StoredRounds.AuditFailures(server.Store));
     }

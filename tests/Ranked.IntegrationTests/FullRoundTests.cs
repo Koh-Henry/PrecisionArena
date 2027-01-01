@@ -14,6 +14,8 @@ namespace PrecisionArena.Ranked.IntegrationTests;
 // Inside the namespace: PrecisionArena.RankedBot (the namespace) would otherwise hide the RankedBot class from a file-level using.
 using PrecisionArena.RankedBot;
 
+// Restart and withdrawal own their loopback servers and can run together.
+// Keep the FullRoundTests suffix for the existing test filter.
 public class FullRoundTests
 {
     private const ulong Player = 76561198000000001;
@@ -116,6 +118,12 @@ public class FullRoundTests
         Assert.Null(abort.Rank);
         return (saved.Rank, saved.Score, reports[1].Result.Score);
     }
+}
+
+public class WithdrawalFullRoundTests
+{
+    private const ulong Player = 76561198000000001;
+    private const ulong OtherPlayer = 76561198000000002;
 
     [Fact(Timeout = 150_000)]
     public async Task Withdrawal_leaves_the_other_round_playable()
@@ -159,7 +167,15 @@ public class FullRoundTests
         Assert.Equal(OtherPlayer, Assert.Single(records, r => r.Envelope.RoundId == survivor.Result.RoundId).Envelope.SteamId);
         Assert.Empty(StoredRounds.AuditFailures(server.Store));
     }
+}
 
+// The two bots must run together, but the loopback timing assertions need a quiet host.
+[CollectionDefinition(nameof(LoopbackTiming), DisableParallelization = true)]
+public sealed class LoopbackTiming { }
+
+[Collection(nameof(LoopbackTiming))]
+public class ConcurrentFullRoundTests
+{
     [Fact(Timeout = 150_000)]
     public async Task Two_bots_play_full_ranked_rounds_at_once_and_get_official_results()
     {
