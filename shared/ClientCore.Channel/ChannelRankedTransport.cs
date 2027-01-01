@@ -114,6 +114,8 @@ public sealed class ChannelRankedTransport : IRankedTransport
     /// <summary>Raised once, with the reason, when the connection ends; never after <see cref="Dispose"/>.</summary>
     public event Action<string>? Closed;
 
+    public RankedTransportFailure Failure { get; private set; }
+
     public ChannelState ChannelState
     {
         get
@@ -312,7 +314,7 @@ public sealed class ChannelRankedTransport : IRankedTransport
         catch (ChannelPinMismatchException)
         {
             // Not the server it claims to be: there's no falling back to WSS.
-            Close(PinMismatchReason);
+            Close(PinMismatchReason, failure: RankedTransportFailure.PinMismatch);
             return;
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -590,7 +592,7 @@ public sealed class ChannelRankedTransport : IRankedTransport
     }
 
     /// <summary>Ends the transport: both paths are torn down, nothing more is sent, and <see cref="Closed"/> is raised once.</summary>
-    private void Close(string reason, bool disposeWss = true)
+    private void Close(string reason, bool disposeWss = true, RankedTransportFailure failure = RankedTransportFailure.None)
     {
         ChannelLink? link;
         Timer? timer;
@@ -601,6 +603,7 @@ public sealed class ChannelRankedTransport : IRankedTransport
                 return;
             }
 
+            Failure = failure;
             _ended = true;
             link = _link;
             _link = null;

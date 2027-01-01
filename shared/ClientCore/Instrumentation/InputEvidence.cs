@@ -4,7 +4,10 @@ namespace PrecisionArena.ClientCore;
 
 public enum InputSampleKind { Motion, Press, Release }
 
-/// <summary>One mouse event: session-clock microseconds and arena-local logical units, unclamped. Diagnostics only; never scoring.</summary>
+/// <summary>
+/// One mouse event with a session-clock timestamp in microseconds. Practice applies sensitivity to raw motion,
+/// clamps the virtual cursor to the arena and records its position in logical units. Synthetic positions pass through unchanged.
+/// </summary>
 public readonly record struct InputSample(InputSampleKind Kind, long TimestampUs, float X, float Y);
 
 /// <summary>P4 seam: a bounded, incremental evidence sink. Called from input callbacks, so it must be O(1) and allocation-free.</summary>

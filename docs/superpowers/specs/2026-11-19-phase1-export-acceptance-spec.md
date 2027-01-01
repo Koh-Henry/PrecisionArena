@@ -81,12 +81,12 @@ Rejected alternatives:
 | `ClientCore/Protection/UnprotectedSession` | Always `(Unprotected, "none", null)`; every call is a no-op. The only implementation that ships in Phase 1. |
 | `ClientCore/Instrumentation/LaunchOptions` | `static LaunchOptions Parse(IReadOnlyList<string> userArgs)` → `DiagnosticsLevel Diagnostics` (`Off`, `Timing`, `Samples`), `InputAccumulation Accumulation` (`Default`, `OffDuringRounds`), `IReadOnlyList<string> Warnings` |
 | `IInputEvidenceSink`, `NullInputEvidenceSink`, `BoundedInputRecorder` | `void Record(in InputSample sample)`. The recorder preallocates 16,384 samples and has `Reset(long roundId)`, `Stored`, `Dropped` per kind, `Totals` per kind and an interval histogram per kind. |
-| `InputSample`, `InputSampleKind` | `readonly record struct InputSample(InputSampleKind Kind, long TimestampUs, float X, float Y)`, with arena-local logical units, unclamped; `InputSampleKind { Motion, Press, Release }` |
+| `InputSample`, `InputSampleKind` | `readonly record struct InputSample(InputSampleKind Kind, long TimestampUs, float X, float Y)`, with the virtual cursor position in arena logical units. `InputSampleKind { Motion, Press, Release }` |
 | `LatencyHistogram` | Fixed buckets (Rules). `Add(long us)`, `Count`, `Min`, `Max`, `Sum`, `Percentile(double p)`, sparse export |
 | `ShotTimingTracker` | Per round: `OnSubmitted(int seq, long callbackUs, int presentedTick)`, `OnResolved(ShotOutcomeDto o, long nowUs)`, `OnPostDraw(long nowUs)`, `Unresolved`, `PendingOverflow` |
 | `FrameStats`, `PumpStats` | Frame interval and process time; pump duration and ticks advanced per pump |
-| `RoundDiagnostics` | Owns one round's recorder, tracker and stats, plus environment and memory snapshots. `DiagnosticsReport Build(CompletedRound, RecordOutcome?)`. |
-| `DiagnosticsReport`, `DiagnosticsSerializer`, `DiagnosticsArchive` | Schema v1 JSON (Data & API). The archive writes `diagnostics/<yyyyMMddTHHmmssfffZ>-<roundId>.json` through `IFileStore` with temp-then-move, keeps the newest 20, and reports failures without ever being fatal. |
+| `RoundDiagnostics` | Times practice pumps and owns the recorder, tracker, stats, environment and memory readings for one round. `DiagnosticsReport Build(CompletedRound, DateTimeOffset)`. |
+| `DiagnosticsReport`, `DiagnosticsSerializer`, `DiagnosticsArchive` | Schema v2 JSON (Data & API). The archive writes `diagnostics/<yyyyMMddTHHmmssfffZ>-<roundId>.json` through `IFileStore` with temp-then-move, keeps the newest 20, and reports failures without ever being fatal. |
 | `client/instrumentation/InputEvidenceTap` | `Node` added to `PracticeScreen` only at `Samples` level. `_Input` reads the clock first, then records motion, press and release while the round is Running. It never marks events handled and does no I/O. |
 | `client/instrumentation/FrameProbe` | `Node` added at `Timing` level or above. Records the frame interval and `Performance` process time per frame, and connects `RenderingServer.FramePostDraw` to the tracker. |
 | `SessionController`, `InputRouter`, `PracticeScreen` (changed) | With diagnostics on: `Pump()` is timed with `Stopwatch.GetTimestamp()`, and the router reports `(sequence, timestamp, presented.Tick)` after `SubmitShot`. With `OffDuringRounds`, the screen saves and clears `Input.UseAccumulatedInput` when Running starts and restores it when the round ends and in `_ExitTree`. |
@@ -186,16 +186,16 @@ The preset stays as it is: `Windows Desktop`, `exclude_filter="diagnostics/*"`, 
 
 ### Protection seam
 - `UnprotectedSession` is the only shipped implementation. Its status proves nothing and is never shown as a trust claim. It is not persisted, and "Local Practice — unverified" is unchanged. Main logs one startup line: `Protection: unprotected (none)`.
-- `Initialize` runs once at startup. `BeginRound` runs when a round's first `running` snapshot arrives (inside `Pump`). `EndRound` runs in the deferred end-of-frame record call, because `Completed` can be raised inside `Stop()` from an input handler. Nothing calls the seam per frame or from an input callback.
+- `Initialize` runs once at startup. `PracticeRoundMonitoring` calls `BeginRound` once inside `Pump` when the round first runs. If that same pump aborts before display, the terminal snapshot and matching `LastRound` identify the round. Cancelling a countdown has no result and triggers neither call. `EndRound` runs in the deferred end-of-frame record call because an input handler can call `Stop()` and raise `Completed`.
 - Practice never depends on it. `AppServices` catches any exception from the seam, switches to `(Failed, provider, exception type)`, logs a warning, and carries on (parent §4.5: a missing component is normal in Phase 1).
 - The `--m0-smoke` path (exported property, signal and shared-library hash) is kept unchanged as the binding fixture for P3, and the R1 spikes reuse its pattern.
 
 ### Instrumentation
 - **Off by default.** `-- --diagnostics` selects `Timing`; `-- --diagnostics=samples` selects `Samples`. `--input-accumulation=default|off-during-rounds` picks the accumulation behaviour; `Default` leaves Godot's setting alone. Unknown, duplicate or malformed arguments each add a warning, which is logged at startup and otherwise ignored. `--m0-smoke` is a known argument and behaves as before.
 - **Input callbacks stay cheap.** The tap and router do O(1) array or histogram updates only: no I/O, no per-event allocation, no per-event logging. Disk writes happen only in the deferred end-of-round record.
-- **Capture window:** from a round's first `running` snapshot to its terminal event. Countdown, menus, results and screen transitions are excluded. Startup is measured once per launch, from `Process.StartTime` to the first menu frame, and copied into each report.
+- **Capture window** spans the first `running` snapshot through the terminal snapshot. Memory deltas include synchronous replay self-check and exclude deferred history, replay writes and report construction. If the first pump after countdown aborts before display, both memory readings occur at the terminal snapshot. Its report identifies the round and abort reason, with one timed pump and no frame or input samples. Startup is measured once per launch, from `Process.StartTime` to the first menu frame, and copied into each report.
 - **Clocks:** event timestamps (callback, decision, post-draw, frame interval) use `ISessionClock`, the same base as `CallbackTimestampUs`, so the smoke harness's manual clock drives them. Durations (pump time) use `Stopwatch`.
-- **Recorder.** It keeps the first 16,384 samples of a round and counts every later one as dropped, per kind. Totals and interval histograms cover every event, dropped or not, so delivery-rate measurements never depend on capacity. It records only while Running; focus loss ends the round anyway. Positions come from `MakeInputLocal` in logical units and are unclamped. They are diagnostics only and never feed scoring.
+- **Recorder** keeps the first 16,384 samples of a round and counts every later one as dropped, per kind. Totals and interval histograms cover every event, including drops. It records only while Running. Each position comes from the virtual cursor after applying the event, including motion sensitivity and clamping to the arena. Samples never feed scoring.
 - **Shot timing.** For each shot the router submitted, the tracker records:
   - callback → decision: the clock when `ShotResolved` is handled in the pump
   - decision → post-draw: the first `FramePostDraw` after it
@@ -207,11 +207,11 @@ The preset stays as it is: `Windows Desktop`, `exclude_filter="diagnostics/*"`, 
 - **Histogram buckets:** 10 µs wide below 1 ms, 100 µs wide from 1 ms to 100 ms, 10 ms wide from 100 ms to 10 s, then one overflow bucket. `Percentile(p)` takes rank `ceil(p × n)` (1-based) and returns the upper bound of the bucket holding it, capped at the exact `Max`. Count, sum, min and max are exact. A negative input counts as 0 and increments `NegativeSamples`. Histograms are serialized sparsely, as `[upperBoundUs, count]` pairs.
 - **Per-frame and per-round values:**
   - every frame: interval and process time
-  - every pump: duration, and ticks advanced (from consecutive running snapshots; histogram 0..32 plus overflow)
+  - the full duration of each pump that starts, advances or ends a round, and its tick delta from the previous pump (initial tick 0, histogram 0..32 plus overflow). A separate `Stop()` contributes no pump.
   - stalls: frame intervals over 50 ms and over 250 ms
   - at round start and end: GC counts for generations 0–2, `GC.GetAllocatedBytesForCurrentThread()`, `GC.GetTotalMemory(false)`, `Environment.WorkingSet` and `OS.GetStaticMemoryUsage()`
   - render CPU and GPU time where the renderer reports it, otherwise recorded as unavailable
-- A report holds no seed and nothing that isn't already in history or the replay, apart from the samples.
+- Each report pairs the round identity and outcome with the runtime environment, measurements and optional input samples. It omits the seed.
 
 ### Benchmark (`DevTools bench`)
 - Run `-c Release` on AC power. Warm-up rounds are discarded; the default is 20 measured rounds.
@@ -302,22 +302,22 @@ The preset stays as it is: `Windows Desktop`, `exclude_filter="diagnostics/*"`, 
 - **Inventory:** `{ schemaVersion: 1, buildId, config, fileCount, totalBytes, files: [{ path, bytes, sha256 }], pck: { formatVersion, engineVersion, flags, entryCount, entries: [{ path, bytes, encrypted }] } }`
 - **Check report:** `{ schemaVersion: 1, buildId, config, passed, violations: [{ rule, path, detail }] }`
 - **Build info:** `{ buildId, commit, dirty, config, godotVersion, dotnetSdk, createdUtc, exportLog, zip: { file, bytes, sha256 } | null }`
-- **Diagnostics report** (`schemaVersion: 1`, camelCase, strict options as for history, `NewLine = "\n"`, at most 8 MiB, which a full sample buffer stays well under):
+- **Diagnostics report** uses `schemaVersion: 2`, camelCase, strict options as for history and `NewLine = "\n"`. Readers enforce the 8 MiB limit before parsing and reject unsupported versions before binding the v2 environment.
   - identity: `roundId`, `rulesetId`, `rulesHash`, `terminal`, `abortReason`, `recordedAtUtc`
   - environment:
     - `buildKind`: `editor`, `debug` or `release`
     - `godotVersion`, `runtime`, `os`, `cpu`
     - `adapter`, `adapterVendor`, `renderingDriver`
     - `vsync`, `maxFps`, `refreshHz`, `windowMode`, `windowSize`, `screenScale`
-    - `diagnostics`, `inputAccumulation`, `startupMs`
+    - `diagnostics`, `inputAccumulation`, `sensitivityHundredths`, `cursorLook`, `cursorTrail`, `startupMs`
   - measurements:
     - `frames` (interval and process histograms, stall counts)
     - `pumps` (duration histogram, ticks histogram, max)
-    - `shots` (`submitted`, `resolved`, `unresolved`, `pendingOverflow`, `adapterRejected`, three latency histograms, a presented-lag histogram)
+    - `shots` (`submitted`, `resolved`, `unresolved`, `awaitingPostDraw`, `pendingOverflow`, `rejected`, three latency histograms, a presented-lag histogram)
     - `input` (presses seen by the tap, ignored-outside, per-kind totals, stored and dropped counts, interval histograms)
     - `memory` (start and end snapshots)
     - `render` (CPU and GPU histograms, or `null`)
-  - `samples`: `[[kind, tUs, x, y], …]`, present only at `Samples` level
+  - `samples` holds `[[kind, tUs, x, y], …]` at the `Samples` level and `null` at the `Timing` level
 - **Launch arguments:** after `--`: `--m0-smoke`, `--diagnostics[=timing|samples]`, `--input-accumulation=default|off-during-rounds`. Engine options such as `--disable-vsync`, `--max-fps` and `--headless` go before `--`.
 
 ## Security

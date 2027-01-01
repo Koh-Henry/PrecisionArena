@@ -25,8 +25,10 @@ if (-not $godot -or -not (Test-Path -LiteralPath $godot -PathType Leaf)) {
 }
 
 # 1. Build ID: UTC time, short commit, and -dirty when the working tree has changes.
-$commit = (git -C $root rev-parse HEAD).Trim()
-$dirty = [bool](git -C $root status --porcelain)
+try { $source = & (Join-Path $PSScriptRoot 'release_source.ps1') }
+catch { Fail $_.Exception.Message 2 }
+$commit = $source.Commit
+$dirty = $source.Dirty
 $buildId = [DateTime]::UtcNow.ToString("yyyyMMdd'T'HHmmss'Z'", [Globalization.CultureInfo]::InvariantCulture) + '-' + $commit.Substring(0, 7) + ($dirty ? '-dirty' : '')
 
 # 2. A fresh output folder, deleted only after checking it is inside artifacts/.

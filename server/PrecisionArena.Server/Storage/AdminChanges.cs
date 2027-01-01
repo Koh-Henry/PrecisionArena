@@ -4,51 +4,42 @@ using System.IO;
 namespace PrecisionArena.Server;
 
 /// <summary>Local owner operations on arguments validated by AdminCommand.</summary>
-internal static class AdminChanges
+internal sealed class AdminChanges(RankedDatabase database, TextWriter output)
 {
-    public static int Run(RankedDatabase database, string[] args, TextWriter output)
+    public void Backup(string destination)
     {
-        if (args is ["backup", var destination])
-        {
-            RankedBackup.Create(database, destination);
-            output.WriteLine("Backup verified.");
-            return 0;
-        }
+        RankedBackup.Create(database, destination);
+        output.WriteLine("Backup verified.");
+    }
 
-        if (args is ["forget", var steam])
-        {
-            return Forget(database, steam, false, output);
-        }
+    public int Invalidate(long roundId, string reason) => SaveDecision("""
+        UPDATE rounds SET invalidated = 1,
+            invalid_reason = CASE WHEN invalidated = 0 THEN $reason ELSE invalid_reason END
+        WHERE round_id = $id
+        """, roundId, reason);
 
-        if (args is ["forget", var target, "--confirm"])
-        {
-            return Forget(database, target, true, output);
-        }
+    public int UndoInvalidation(long roundId) => SaveDecision(
+        "UPDATE rounds SET invalidated = 0, invalid_reason = NULL WHERE round_id = $id", roundId);
 
+    public int Block(string steam, string? reason = null) => SaveDecision("""
+        INSERT INTO players(steam, blocked, block_reason) VALUES ($id, 1, $reason)
+        ON CONFLICT(steam) DO UPDATE SET blocked = 1, block_reason = excluded.block_reason
+        """, steam, (object?)reason ?? DBNull.Value);
+
+    public int Unblock(string steam) => SaveDecision(
+        "UPDATE players SET blocked = 0, block_reason = NULL WHERE steam = $id", steam);
+
+    private int SaveDecision(string sql, object id, object? reason = null)
+    {
         using var db = database.Open(readOnly: false);
         using var tx = db.BeginTransaction();
         using var command = db.CreateCommand();
         command.Transaction = tx;
-        command.CommandText = args[0] switch
+        command.CommandText = sql;
+        command.Parameters.AddWithValue("$id", id);
+        if (reason is not null)
         {
-            "invalidate" when args[2] == "--undo" =>
-                "UPDATE rounds SET invalidated = 0, invalid_reason = NULL WHERE round_id = $id",
-            "invalidate" => """
-                UPDATE rounds SET invalidated = 1,
-                    invalid_reason = CASE WHEN invalidated = 0 THEN $reason ELSE invalid_reason END
-                WHERE round_id = $id
-                """,
-            "block" => """
-                INSERT INTO players(steam, blocked, block_reason) VALUES ($id, 1, $reason)
-                ON CONFLICT(steam) DO UPDATE SET blocked = 1, block_reason = excluded.block_reason
-                """,
-            "unblock" => "UPDATE players SET blocked = 0, block_reason = NULL WHERE steam = $id",
-            _ => throw new ArgumentException("Unknown ranked command."),
-        };
-        command.Parameters.AddWithValue("$id", args[1]);
-        if (args is ["block", ..] or ["invalidate", _, not "--undo"])
-        {
-            command.Parameters.AddWithValue("$reason", args.Length == 3 ? args[2] : DBNull.Value);
+            command.Parameters.AddWithValue("$reason", reason);
         }
 
         if (command.ExecuteNonQuery() != 1)
@@ -61,7 +52,7 @@ internal static class AdminChanges
         return 0;
     }
 
-    private static int Forget(RankedDatabase database, string steam, bool confirm, TextWriter output)
+    public int Forget(string steam, bool confirm)
     {
         using var lease = confirm ? database.AcquireMaintenance() : null;
         using var db = database.Open(readOnly: !confirm);

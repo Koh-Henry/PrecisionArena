@@ -1,14 +1,17 @@
 using System.Collections.Generic;
 using System.Linq;
+using PrecisionArena.ClientCore;
 
 namespace PrecisionArena.Client;
 
 /// <summary>The one ordered list of cursor looks. Add a look by adding its class and one entry here.</summary>
 public static class CursorLooks
 {
-    public const string DefaultId = "ring";
+    public const string DefaultId = PracticeSettings.DefaultCursorLook;
 
     private static readonly CustomImageLook Custom = new();
+
+    public static string CustomId => Custom.Id;
 
     public static IReadOnlyList<ICursorLook> All { get; } = new ICursorLook[]
     {

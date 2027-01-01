@@ -1,5 +1,4 @@
 using System;
-using System.Collections.Generic;
 using Xunit;
 
 namespace PrecisionArena.Protocol.Tests;
@@ -37,20 +36,17 @@ public sealed class ChannelFrameTests
         var trailing = new byte[valid.Length + 1];
         valid.CopyTo(trailing, 0);
         var zeroLength = new byte[] { 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0 };
-        var tooLong = new byte[] { 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0x04, 0x4D };
         var repeated = new byte[] { 1, 0, 0, 0, 0, 2, 0, 0, 0, 4, 0, 1, 1, 0, 0, 0, 4, 0, 1, 1 };
         var decreasing = new byte[] { 1, 0, 0, 0, 0, 2, 0, 0, 0, 4, 0, 1, 1, 0, 0, 0, 3, 0, 1, 1 };
         return new TheoryData<string, byte[]>
         {
             { "empty", [] },
-            { "oversize", new byte[ChannelLimits.MaxDatagramBytes + 1] },
             { "version", wrongVersion },
             { "truncated header", valid[..4] },
             { "truncated message header", valid[..9] },
             { "truncated payload", valid[..^1] },
             { "trailing bytes", trailing },
             { "zero length", zeroLength },
-            { "length over 1100", tooLong },
             { "repeated sequence", repeated },
             { "decreasing sequence", decreasing },
         };
@@ -65,16 +61,56 @@ public sealed class ChannelFrameTests
     }
 
     [Fact]
-    public void Encoding_more_than_1200_bytes_throws()
+    public void Decode_limits_the_complete_datagram_even_when_both_messages_fit()
     {
-        var messages = new List<ChannelMessage> { new(0, new byte[1100]), new(1, new byte[1100]) };
-        Assert.Throws<ArgumentException>(() => ChannelFrame.Encode(0, messages));
+        static byte[] Frame(byte secondLength) =>
+        [
+            1, 0, 0, 0, 0, 2,
+            0, 0, 0, 0, 0x04, 0x4C, .. new byte[1100],
+            0, 0, 0, 1, 0, secondLength, .. new byte[secondLength],
+        ];
+
+        var full = Frame(82);
+        Assert.Equal(1200, full.Length);
+        Assert.Equal(full, ChannelFrame.Encode(0, [new(0, new byte[1100]), new(1, new byte[82])]));
+        var decoded = ChannelFrame.Decode(full);
+        Assert.True(decoded.Ok);
+        Assert.Collection(decoded.Messages,
+            first => Assert.Equal(1100, first.Payload.Length),
+            second => Assert.Equal(82, second.Payload.Length));
+
+        var over = Frame(83);
+        Assert.Equal(1201, over.Length);
+        Assert.Equal("datagram exceeds 1200 bytes", ChannelFrame.Decode(over).Error);
+    }
+
+    [Fact]
+    public void Decode_limits_a_complete_message_even_when_the_datagram_fits()
+    {
+        static byte[] Frame(int length) =>
+            [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, (byte)(length >> 8), (byte)length, .. new byte[length]];
+
+        var decoded = ChannelFrame.Decode(Frame(1100));
+        Assert.True(decoded.Ok);
+        Assert.Equal(1100, Assert.Single(decoded.Messages).Payload.Length);
+        Assert.Equal("message length out of range", ChannelFrame.Decode(Frame(1101)).Error);
+    }
+
+    [Fact]
+    public void Encoding_1201_bytes_throws_even_when_both_messages_fit()
+    {
+        var error = Assert.Throws<ArgumentException>("messages", () =>
+            ChannelFrame.Encode(0, [new(0, new byte[1100]), new(1, new byte[83])]));
+        Assert.StartsWith("datagram exceeds 1200 bytes", error.Message, StringComparison.Ordinal);
     }
 
     [Theory]
     [InlineData(0), InlineData(1101)]
-    public void Encoding_a_payload_outside_1_to_1100_bytes_throws(int length) =>
-        Assert.Throws<ArgumentException>(() => ChannelFrame.Encode(0, [new ChannelMessage(0, new byte[length])]));
+    public void Encoding_a_payload_outside_1_to_1100_bytes_throws(int length)
+    {
+        var error = Assert.Throws<ArgumentException>("messages", () => ChannelFrame.Encode(0, [new(0, new byte[length])]));
+        Assert.StartsWith("payload must be 1 to 1100 bytes", error.Message, StringComparison.Ordinal);
+    }
 
     [Fact]
     public void A_frame_with_no_messages_round_trips()

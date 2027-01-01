@@ -8,6 +8,7 @@ namespace PrecisionArena.Server;
 /// <summary>The messages a ranked round sends the game: one for each round event, plus the round's start.</summary>
 public static class RoundMessages
 {
+    /// <summary>Maps live round events. A terminal event requires <see cref="Settled"/> and a save receipt.</summary>
     public static RankedServerMessage ToMessage(long roundId, RankedEvent e)
     {
         ArgumentNullException.ThrowIfNull(e);
@@ -38,7 +39,6 @@ public static class RoundMessages
                 Hits = d.Hits,
                 Misses = d.Misses,
             },
-            RoundEndedEvent r => Ended(roundId, r),
             _ => throw new ArgumentException($"No message maps {e.GetType().Name}.", nameof(e)),
         };
     }
@@ -63,13 +63,11 @@ public static class RoundMessages
     };
 
     /// <summary>Only a committed save can supply official standings.</summary>
-    public static RoundEndedMessage Settled(long roundId, RoundEndedEvent ended, SaveReceipt receipt) =>
-        Ended(roundId, ended) with { NewBest = receipt.NewBest, Rank = receipt.Rank };
-
-    /// <summary>The abort reason is the round's exact ranked name.</summary>
-    private static RoundEndedMessage Ended(long roundId, RoundEndedEvent e)
+    public static RoundEndedMessage Settled(long roundId, RoundEndedEvent ended, SaveReceipt receipt)
     {
-        RoundResult r = e.Result;
+        ArgumentNullException.ThrowIfNull(ended);
+        ArgumentNullException.ThrowIfNull(receipt);
+        RoundResult r = ended.Result;
         return new RoundEndedMessage
         {
             RoundId = roundId,
@@ -77,9 +75,9 @@ public static class RoundMessages
             {
                 RoundState.Completed => RankedTerminals.Completed,
                 RoundState.Aborted => RankedTerminals.Aborted,
-                _ => throw new ArgumentException($"A round that ended cannot be {r.Terminal}.", nameof(e)),
+                _ => throw new ArgumentException($"A round that ended cannot be {r.Terminal}.", nameof(ended)),
             },
-            AbortReason = e.AbortReason,
+            AbortReason = ended.AbortReason,
             Score = r.Score,
             Hits = r.Hits,
             Misses = r.Misses,
@@ -88,8 +86,8 @@ public static class RoundMessages
             AccuracyBasisPoints = r.AccuracyBasisPoints,
             MedianAcquisitionTicks = r.MedianAcquisitionTicks,
             MeanAcquisitionTicksX1000 = r.MeanAcquisitionTicksX1000,
-            NewBest = false,
-            Rank = null,
+            NewBest = receipt.NewBest,
+            Rank = receipt.Rank,
         };
     }
 }

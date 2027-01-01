@@ -85,14 +85,14 @@ public sealed class ChannelSession
     /// <see cref="Send"/> for the round scheduler, which ticks every connection on its one thread and so must never wait
     /// on one session. <paramref name="next"/> makes the datagram from <paramref name="state"/>, and both it and the send
     /// run under the session's lock, but only if that lock is free at once. While a DTLS receive holds it, as it does for
-    /// up to a millisecond on a datagram that yields no record, neither runs and this returns false: the caller tries
-    /// again on its next tick, and what was due then is still due. Once closed, <paramref name="next"/> doesn't run.
+    /// up to a millisecond on a datagram that yields no record, neither runs. The caller tries again on its next tick
+    /// and the datagram is still due. Once closed, <paramref name="next"/> doesn't run.
     /// </summary>
-    internal bool TrySend<TState>(Func<TState, byte[]?> next, TState state)
+    internal void SendIfIdle<TState>(Func<TState, byte[]?> next, TState state)
     {
         if (!_gate.TryEnter())
         {
-            return false;
+            return;
         }
 
         Exception? failure = null;
@@ -110,7 +110,6 @@ public sealed class ChannelSession
         }
 
         CloseIfFailed(failure);
-        return true;
     }
 
     private static void CheckSize(ReadOnlySpan<byte> datagram)

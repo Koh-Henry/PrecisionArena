@@ -14,7 +14,7 @@ public static class RttMath
             largest = Math.Max(largest, samples[i].RttUs);
         }
 
-        // Round up: the tick whose first microsecond is at or after the RTT.
+        // RTT is a duration rounded up to whole ticks, not a timestamp on the target clock.
         long ticks = (largest * RankedTicks.TickRate + 999_999) / 1_000_000;
         return (int)ticks;
     }

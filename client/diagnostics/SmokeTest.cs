@@ -238,21 +238,7 @@ public partial class SmokeTest : Node
         }
     }
 
-    private static IEnumerable<Label> Labels(Node node)
-    {
-        foreach (Node child in node.GetChildren())
-        {
-            if (child is Label label)
-            {
-                yield return label;
-            }
-
-            foreach (Label nested in Labels(child))
-            {
-                yield return nested;
-            }
-        }
-    }
+    private static IEnumerable<Label> Labels(Node node) => Controls(node).OfType<Label>();
 
     /// <summary>The control's centre X (and Y when given) is on the target within 1 logical unit; the failure names the screen, the control path and its rect.</summary>
     private static void CheckCentred(string screen, Control control, float x = 960f, float? y = null)
@@ -333,13 +319,6 @@ public partial class SmokeTest : Node
         }
     }
 
-    /// <summary>A click in window pixels, transformed by the stretch like real OS input.</summary>
-    private void ClickWindow(Vector2 windowPosition)
-    {
-        GetViewport().PushInput(new InputEventMouseButton { ButtonIndex = MouseButton.Left, Pressed = true, Position = windowPosition, GlobalPosition = windowPosition });
-        GetViewport().PushInput(new InputEventMouseButton { ButtonIndex = MouseButton.Left, Pressed = false, Position = windowPosition, GlobalPosition = windowPosition });
-    }
-
     private T Screen<T>()
         where T : Node =>
         Router.Current as T ?? throw new SmokeFailure($"expected {typeof(T).Name}, current is {Router.Current?.GetType().Name ?? "none"}");
@@ -379,7 +358,7 @@ public partial class SmokeTest : Node
     private static void Aim(PracticeScreen practice, float x, float y) => practice.Pointer.Place(new Vector2(x, y));
 
     private void Motion(float dx, float dy) =>
-        GetViewport().PushInput(new InputEventMouseMotion { ScreenRelative = new Vector2(dx, dy), Relative = new Vector2(dx, dy) }, true);
+        GetViewport().PushInput(new InputEventMouseMotion { ScreenRelative = new Vector2(dx, dy), Relative = new Vector2(dx, dy) * 0.5f }, true);
 
     private void Key(Key key)
     {

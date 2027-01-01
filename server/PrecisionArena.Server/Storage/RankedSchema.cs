@@ -107,7 +107,7 @@ internal static class RankedSchema
             ON rounds(board, terminal, invalidated, steam, score DESC, misses, seq)
             """;
         command.ExecuteNonQuery();
-        EnsureBoard(db, tx, RankedRound.RulesHash, RankedTargetSource.GeneratorVersion, TimingRules.V1.Version);
+        EnsureCurrentBoard(db, tx);
         tx.Commit();
     }
 
@@ -135,7 +135,7 @@ internal static class RankedSchema
         }
 
         // Only v1 tables and their indexes are recognized. A BEFORE INSERT trigger could run
-        // even if EnsureBoard encounters an existing board and resolves the conflict by doing nothing.
+        // even if EnsureCurrentBoard encounters an existing board and resolves the conflict by doing nothing.
         command.CommandText = "SELECT sql FROM sqlite_schema WHERE type <> 'index' AND name NOT GLOB 'sqlite_*'";
         int count = 0;
         using (var reader = command.ExecuteReader())
@@ -158,9 +158,8 @@ internal static class RankedSchema
         }
     }
 
-    internal static string EnsureBoard(SqliteConnection db, SqliteTransaction tx, string rulesHash, int generator, int timing)
+    private static void EnsureCurrentBoard(SqliteConnection db, SqliteTransaction tx)
     {
-        string board = RankedBoard.IdFor(rulesHash, generator, timing);
         using var command = db.CreateCommand();
         command.Transaction = tx;
         command.CommandText = """
@@ -169,15 +168,13 @@ internal static class RankedSchema
             SELECT 1 FROM boards
             WHERE board = $board AND rules_hash = $hash AND generator = $generator AND timing = $timing;
             """;
-        command.Parameters.AddWithValue("$board", board);
-        command.Parameters.AddWithValue("$hash", rulesHash);
-        command.Parameters.AddWithValue("$generator", generator);
-        command.Parameters.AddWithValue("$timing", timing);
+        command.Parameters.AddWithValue("$board", RankedBoard.CurrentId);
+        command.Parameters.AddWithValue("$hash", RankedRound.RulesHash);
+        command.Parameters.AddWithValue("$generator", RankedTargetSource.GeneratorVersion);
+        command.Parameters.AddWithValue("$timing", TimingRules.V1.Version);
         if (command.ExecuteScalar() is not 1L)
         {
             throw new InvalidDataException("Ranked board pins do not match.");
         }
-
-        return board;
     }
 }

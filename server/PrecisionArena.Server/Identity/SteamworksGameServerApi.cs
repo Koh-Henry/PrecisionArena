@@ -8,7 +8,8 @@ namespace PrecisionArena.Server;
 
 /// <summary>
 /// The real Steam game server behind <see cref="ISteamGameServerApi"/> (Steamworks.NET). Exempt from coverage: no test loads
-/// Valve's natives. Every call, the logon retry included, happens on the verifier's pump thread.
+/// Valve's natives. The host initializes Steam before starting the verifier and shuts it down after the
+/// verifier exits. Session operations, callbacks and logon retries run on the verifier's pump thread.
 /// </summary>
 [ExcludeFromCodeCoverage]
 public sealed partial class SteamworksGameServerApi : ISteamGameServerApi, IDisposable

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Threading;
 using System.Threading.Channels;
 using System.Threading.Tasks;
@@ -17,6 +18,7 @@ namespace PrecisionArena.Ranked.TestSupport;
 /// </summary>
 public sealed class RawChannelClient : IAsyncDisposable
 {
+    public const string ServerClosed = "closed by the server";
     private static readonly TimeSpan ConnectTimeout = TimeSpan.FromSeconds(10);
 
     private readonly ChannelLink _link;
@@ -141,6 +143,11 @@ public sealed class RawChannelClient : IAsyncDisposable
         catch (ChannelClosedException)
         {
             string reason = _closed.Task.IsCompleted ? _closed.Task.Result : "disposed";
+            if (reason != ServerClosed)
+            {
+                throw new IOException($"the channel ended ({reason}) before a {typeof(T).Name} arrived");
+            }
+
             throw new InvalidOperationException($"the channel closed ({reason}) before a {typeof(T).Name} arrived");
         }
 
@@ -149,13 +156,28 @@ public sealed class RawChannelClient : IAsyncDisposable
             return message;
         }
 
-        throw new InvalidOperationException(received.Message is null
-            ? $"expected {typeof(T).Name}, but the server sent a bad message on the channel: {received.Error}"
-            : $"expected {typeof(T).Name}, but received {received.Message} on the channel");
+        if (received.Message is null)
+        {
+            throw new InvalidDataException($"expected {typeof(T).Name}, but the server sent a bad message on the channel: {received.Error}");
+        }
+
+        throw new InvalidCastException($"expected {typeof(T).Name}, but received {received.Message.GetType().Name} on the channel");
     }
 
     /// <summary>Waits for the server to close the session or the link to fail, and returns the link's reason.</summary>
     public Task<string> WaitForCloseAsync(TimeSpan timeout) => _closed.Task.WaitAsync(timeout);
+
+    /// <summary>Returns the link's close reason only if no messages or invalid datagrams remain to be read.</summary>
+    public async Task<string> ReceiveCloseAsync(TimeSpan timeout)
+    {
+        string reason = await WaitForCloseAsync(timeout);
+        if (_inbox.Reader.TryPeek(out var pending))
+        {
+            throw new InvalidDataException($"expected channel close, but received {pending.Message?.GetType().Name ?? pending.Error}");
+        }
+
+        return reason;
+    }
 
     /// <summary>Stops polling and closes the socket; calling it again does nothing.</summary>
     public ValueTask DisposeAsync()

@@ -103,13 +103,7 @@ public partial class CursorPreview : Control
         float diameter = _size * DrawScale;
         if (_showTrail)
         {
-            long now = (long)Time.GetTicksUsec();
-            for (int i = 0; i < _trail.Count; i++)
-            {
-                TrailPoint p = _trail[i];
-                float fresh = 1f - Mathf.Clamp((now - p.TimestampUs) / (float)CursorTrail.WindowUs, 0f, 1f);
-                _look.Draw(this, new Vector2(p.X, p.Y), diameter * (0.6f + 0.4f * fresh), 1f, 0.25f * fresh);
-            }
+            _look.DrawTrail(this, _trail, (long)Time.GetTicksUsec(), diameter, 1f);
         }
 
         _look.Draw(this, _position, diameter, 1f, 1f);

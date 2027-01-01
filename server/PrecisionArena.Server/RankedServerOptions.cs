@@ -1,3 +1,5 @@
+using System;
+
 namespace PrecisionArena.Server;
 
 /// <summary>The "Ranked" configuration section.</summary>
@@ -81,4 +83,55 @@ public sealed class RankedServerOptions
 
     /// <summary>How often the server asks the store about blocks and reads the free disk space.</summary>
     public int StoreWatchIntervalMs { get; set; } = 1000;
+
+    /// <summary>Checked before binding either listener. The registry and start limiter constructors check their own limits.</summary>
+    internal void Validate()
+    {
+        // Zero asks the OS for a listening port, but cannot be advertised to a client.
+        if (Port is < 0 or > 65535)
+        {
+            throw new ArgumentOutOfRangeException(nameof(Port), Port, "Ranked:Port must be a port from 0 to 65535.");
+        }
+
+        if (ChannelPort is < 0 or > 65535)
+        {
+            throw new ArgumentOutOfRangeException(nameof(ChannelPort), ChannelPort, "Ranked:ChannelPort must be a port from 0 to 65535.");
+        }
+
+        if (ChannelAdvertisedPort is < 1 or > 65535)
+        {
+            throw new ArgumentOutOfRangeException(nameof(ChannelAdvertisedPort), ChannelAdvertisedPort, "Ranked:ChannelAdvertisedPort must be a port from 1 to 65535.");
+        }
+
+        if (ShutdownDrainMs < 0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(ShutdownDrainMs), ShutdownDrainMs, "Ranked:ShutdownDrainMs must not be negative.");
+        }
+
+        ArgumentOutOfRangeException.ThrowIfNegative(MinFreeDiskMb);
+        Positive(nameof(StoreWatchIntervalMs), StoreWatchIntervalMs);
+        Positive(nameof(MaxTcpConnections), MaxTcpConnections);
+        Positive(nameof(MaxTcpConnectionsPerAddress), MaxTcpConnectionsPerAddress);
+        Positive(nameof(TlsHandshakeTimeoutMs), TlsHandshakeTimeoutMs);
+        Positive(nameof(HelloTimeoutMs), HelloTimeoutMs);
+        Positive(nameof(VerifyTimeoutMs), VerifyTimeoutMs);
+        Positive(nameof(PongTimeoutMs), PongTimeoutMs);
+        Positive(nameof(OutboxCapacity), OutboxCapacity);
+        Positive(nameof(ChannelSwitchWindowMs), ChannelSwitchWindowMs);
+        Positive(nameof(KeepAliveIntervalMs), KeepAliveIntervalMs);
+        Positive(nameof(KeepAliveTimeoutMs), KeepAliveTimeoutMs);
+        Positive(nameof(MaxMessagesPerSecond), MaxMessagesPerSecond);
+        Positive(nameof(MaxShotsPerSecond), MaxShotsPerSecond);
+        Positive(nameof(MaxShotsPerRound), MaxShotsPerRound);
+        Positive(nameof(StatsIntervalMs), StatsIntervalMs);
+        Positive(nameof(ChannelMaxUnverifiedPerAddressPerSecond), ChannelMaxUnverifiedPerAddressPerSecond);
+
+        static void Positive(string name, int value)
+        {
+            if (value < 1)
+            {
+                throw new ArgumentOutOfRangeException(name, value, $"Ranked:{name} must be at least 1.");
+            }
+        }
+    }
 }

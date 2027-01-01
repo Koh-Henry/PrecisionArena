@@ -11,9 +11,8 @@ public sealed class InMemoryRoundStore : IRoundStore
     private readonly Lock _gate = new();
     private readonly List<RankedRoundRecord> _records = new();
 
-    public Admission CheckIn(ulong steamId, DateTimeOffset now) => new(false, null);
     public Admission? CheckIn(ulong steamId, DateTimeOffset now, Func<bool> canAdmit) =>
-        canAdmit() ? CheckIn(steamId, now) : null;
+        canAdmit() ? new Admission(false, null) : null;
 
     public SaveReceipt Save(RankedRoundRecord record, DateTimeOffset finishedUtc)
     {

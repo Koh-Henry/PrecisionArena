@@ -62,7 +62,7 @@ public partial class SmokeTest
             Misses = 0,
             Expired = 0,
         };
-        probe.Apply(big, rules);
+        probe.Apply(big, rules, HudStats.From(big, rules));
         yield return true;
         yield return true;
         Check(probe.ScoreText == "999,900", $"the huge score reads '{probe.ScoreText}'");
@@ -220,7 +220,9 @@ public partial class SmokeTest
 
             SessionResultDto result = Screen<ResultsScreen>().Model.Result;
             Check(result.Terminal == SessionStates.Completed, $"{mode} round ended {result.Terminal}");
-            Check(_main.Services.LastRound!.SelfCheck.Passed, $"{mode} replay self-check failed");
+            CompletedRound completed = _main.Services.LastRound!;
+            Check(PracticeModes.FromTargetMode(completed.Rules.Mode) == mode, $"requested {mode}, ran {completed.Rules.Mode}");
+            Check(completed.SelfCheck.Passed, $"{mode} replay self-check failed");
             if (mode == PracticeMode.Chaos)
             {
                 Check(result.Expired == 0, $"chaos expired {result.Expired} targets");
@@ -291,6 +293,9 @@ public partial class SmokeTest
         Check(report.Input is { TapPresses: 3, RouterSubmitted: 2, RouterIgnoredOutsideArena: 1, Consistent: true }, $"input {report.Input.TapPresses}/{report.Input.RouterSubmitted}/{report.Input.RouterIgnoredOutsideArena}");
         Check(report.Samples is { Count: 6 } && report.Input.Press!.Total == 3 && report.Input.Release!.Total == 3, $"samples {report.Samples?.Count}");
         Check(report.Frames.IntervalUs.Count > 0 && report.Pumps.DurationUs.Count > 0, "no frame or pump timing");
+        // At 200 ms per frame the round advances at most 24 ticks, below the histogram's overflow bucket.
+        long advanced = report.Pumps.TicksPerPump.Select((count, ticks) => count * ticks).Sum();
+        Check(report.Pumps.TicksPerPump[^1] == 0 && advanced == 7_200, $"pump histogram accounts for {advanced} of 7200 ticks");
         Check(report.Environment.Diagnostics == "samples", $"environment says {report.Environment.Diagnostics}");
         Click(Ui.Centre(Screen<ResultsScreen>().MenuButton));
         foreach (bool s in WaitFor<MainMenu>())
@@ -310,7 +315,7 @@ public partial class SmokeTest
             yield return s;
         }
 
-        long round = Screen<PracticeScreen>().RoundId;
+        long round = Screen<PracticeScreen>().LastSnapshot!.RoundId;
         Key(Godot.Key.Escape);
         foreach (bool s in WaitFor<MainMenu>())
         {
@@ -352,6 +357,41 @@ public partial class SmokeTest
         {
             yield return s;
         }
+
+        foreach (bool step in FirstPumpAbort()) yield return step;
+    }
+
+    private IEnumerable<bool> FirstPumpAbort()
+    {
+        _scenario = "S12 first-pump abort";
+        var spy = new SpyProtection();
+        Launch(LaunchOptions.Default with { Diagnostics = DiagnosticsLevel.Samples }, protection: spy);
+        foreach (bool step in WaitFor<MainMenu>()) yield return step;
+        Click(Ui.Centre(Screen<MainMenu>().StartButton));
+        foreach (bool step in WaitFor<PracticeScreen>()) yield return step;
+
+        // Hold the clock still until the session fixes the countdown epoch. Jump to tick 31,
+        // beyond the 30-tick backlog limit, before any running snapshot can be presented.
+        PracticeScreen practice = Screen<PracticeScreen>();
+        for (int frame = 0; frame < 10 && practice.LastSnapshot is null; frame++) yield return true;
+        SessionSnapshot countdown = practice.LastSnapshot ?? throw new SmokeFailure("missing countdown snapshot");
+        Check(countdown.State == SessionStates.Countdown, $"expected countdown, saw {countdown.State}");
+        long id = countdown.RoundId;
+        _clock.Advance(3_258_334);
+        foreach (bool step in WaitFor<ResultsScreen>()) yield return step;
+
+        SessionResultDto result = Screen<ResultsScreen>().Model.Result;
+        Check(result.RoundId == id && result is { Terminal: SessionStates.Aborted, AbortReason: "timingDiscontinuity" },
+            $"unexpected first-pump result {result.RoundId}/{result.Terminal}/{result.AbortReason}");
+        Check(spy.Calls.SequenceEqual(["init", $"begin {id}", $"end {id}"]), $"protection calls were {string.Join(", ", spy.Calls)}");
+        string folder = Path.Combine(_dataDirectory, DiagnosticsArchive.DirectoryName);
+        string[] files = Directory.GetFiles(folder, $"*-{id}.json");
+        Check(files.Length == 1, $"expected a single report for round {id}, found {files.Length} ({_main.Services.LastDiagnosticsSave?.Error})");
+        ClientCore.DiagnosticsReport report = DiagnosticsSerializer.Parse(File.ReadAllBytes(files[0]));
+        Check(report.RoundId == id && report.Terminal == result.Terminal && report.AbortReason == result.AbortReason,
+            $"unexpected first-pump report {report.RoundId}/{report.Terminal}/{report.AbortReason}");
+        Check(report.Pumps.DurationUs.Count == 1 && report.Pumps.TicksPerPump[0] == 1 && report.Pumps.TicksPerPump.Sum() == 1,
+            $"expected one zero-tick pump for round {id}");
     }
 
     /// <summary>S13: off-during-rounds turns accumulation off only while Running, and restores it at round end and when the screen leaves.</summary>
@@ -458,6 +498,7 @@ public partial class SmokeTest
         }
 
         Check(_main.Services.LastRound!.Rules.Mode == Simulation.TargetMode.Moving, "second round was not moving");
+        Check(_main.Services.LastRound.SelfCheck.Passed, "moving replay self-check failed");
         Check(Screen<ResultsScreen>().Model.Result.Terminal == SessionStates.Completed, "moving round did not complete");
         long previousRound = Screen<ResultsScreen>().Model.Result.RoundId;
 
@@ -487,7 +528,7 @@ public partial class SmokeTest
                 yield return s;
             }
 
-            roundIds.Add(practice.RoundId);
+            roundIds.Add(practice.LastSnapshot!.RoundId);
             Key(Godot.Key.R);
             yield return true;
         }
@@ -497,7 +538,8 @@ public partial class SmokeTest
             yield return s;
         }
 
-        roundIds.Add(practice.RoundId);
+        long escapedId = practice.LastSnapshot!.RoundId;
+        roundIds.Add(escapedId);
         Check(roundIds.Count == 4, $"expected 4 distinct rounds, saw {roundIds.Count}");
         Check(_main.Services.RoundsEnded - endedBefore == 3, $"expected 3 restart results, saw {_main.Services.RoundsEnded - endedBefore}");
         int targetViews = CountDescendants<TargetView>(practice);
@@ -526,7 +568,9 @@ public partial class SmokeTest
         _scenario = "S6";
         PracticeSummary last = _main.Services.Recorder.History.Entries[^1];
         Check(last is { Terminal: PracticeSummary.Aborted, AbortReason: "menu" }, $"last summary is {last.Terminal}/{last.AbortReason}");
-        Check(File.Exists(_main.Services.HistoryStore.MainPath), "history file was not written");
+        HistoryParse onDisk = HistoryJson.Parse(File.ReadAllBytes(_main.Services.HistoryStore.MainPath));
+        Check(last.RoundId == escapedId && onDisk.Kind == HistoryParseKind.Valid && onDisk.Summaries.LastOrDefault() == last,
+            $"Escape round {last.RoundId} missing from saved history: {onDisk.Error}");
 
         foreach (bool s in RestartAtTheDeadline())
         {
@@ -595,7 +639,7 @@ public partial class SmokeTest
         Check(Screen<MainMenu>().Message?.Contains("restored", StringComparison.Ordinal) == true, $"recovery message was '{Screen<MainMenu>().Message}'");
         Check(_main.Services.Recorder.History.Entries.Count == saved - 1, $"backup held {_main.Services.Recorder.History.Entries.Count}, expected {saved - 1}");
 
-        // S9: window-pixel clicks map to the same logical points at several window sizes; a resize during a round aborts it.
+        // S9: viewport placement, device motion and virtual-cursor shots at several window sizes, then a resize abort.
         _scenario = "S9";
         Window root = GetTree().Root;
         Vector2I original = root.Size;

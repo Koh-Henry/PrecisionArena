@@ -1,6 +1,5 @@
 using System;
 using System.IO;
-using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using PrecisionArena.ClientCore;
@@ -127,21 +126,8 @@ public sealed class RankedGameTests : IDisposable
         using var lease = database.AcquireMaintenance();
         database.Initialize();
         var store = new RankedStore(database);
-        var round = RankedRecordSerializer.Deserialize(File.ReadAllText(
-            Path.Combine(AppContext.BaseDirectory, "fixtures", "ranked_rounds", "completed_with_charges.json")));
-        var now = DateTimeOffset.UtcNow;
         // A tie makes the friend's global rank observable even when only that row is shown.
-        foreach (var (id, roundId) in new[] { (Player, 1L), (Friend, 2L) })
-        {
-            var envelope = round.Envelope with
-            {
-                SteamId = id,
-                RoundId = roundId,
-                Shots = round.Envelope.Shots.Select(shot => shot with { ClaimedRoundId = roundId }).ToArray(),
-            };
-            store.CheckIn(id, now);
-            store.Save(round with { Envelope = envelope }, now);
-        }
+        StoredRounds.SeedTiedScores(store, [Player, Friend], DateTimeOffset.UtcNow);
 
         await using var server = await TestServer.StartAsync(roundStore: store);
         var environment = new LoopbackRankedEnvironment(server, Player, friends: [Player, Friend]);

@@ -1,14 +1,22 @@
 #!/usr/bin/env bash
-# Runs the ranked network gate under netem inside WSL2. Usage: network_gate.sh <A|B|C|all> <binary dir> <reports dir> [rounds|wss|handshakes]
+# Runs the ranked network gate under netem inside WSL2.
 # It never installs anything: run it as root with iproute2 (tc) already present.
 set -euo pipefail
 
-profiles_arg="${1:?usage: network_gate.sh <A|B|C|all> <binary dir> <reports dir> [rounds|wss|handshakes]}"
-bin_dir="${2:?usage: network_gate.sh <A|B|C|all> <binary dir> <reports dir> [rounds|wss|handshakes]}"
-reports="${3:?usage: network_gate.sh <A|B|C|all> <binary dir> <reports dir> [rounds|wss|handshakes]}"
+if [[ -z ${1:-} || -z ${2:-} || -z ${3:-} || $# -gt 4 ]]; then
+    echo "usage: network_gate.sh <A|B|C|all> <binary dir> <reports dir> [rounds|wss|handshakes]" >&2
+    exit 2
+fi
+profiles_arg="$1"
+bin_dir="$2"
+reports="$3"
 
-if [ "$(id -u)" -ne 0 ] || ! command -v tc >/dev/null 2>&1; then
-    echo "iproute2 (tc) is needed; install it with the owner's go-ahead" >&2
+if [ "$(id -u)" -ne 0 ]; then
+    echo "Run the network gate as root to shape loopback traffic." >&2
+    exit 1
+fi
+if ! command -v tc >/dev/null 2>&1; then
+    echo "Missing tc (iproute2). The gate never installs prerequisites." >&2
     exit 1
 fi
 

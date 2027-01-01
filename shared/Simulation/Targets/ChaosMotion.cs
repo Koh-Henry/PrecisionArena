@@ -6,9 +6,15 @@ namespace PrecisionArena.Simulation;
 public readonly record struct ChaosState(long XQ8, long YQ8, long VxQ8, long VyQ8, long DxQ8, long DyQ8, int Timer);
 
 /// <summary>
-/// Stepped Chaos motion: the velocity steers toward a desired velocity chosen at random times, with occasional
-/// snaps, and mirrors at the bounds. Integer-only; the order of draws and arithmetic is binding.
+/// Chaos v1 steers or snaps toward a desired velocity and mirrors at the bounds.
+/// Replays depend on the exact draw order and integer arithmetic.
 /// </summary>
+/// <remarks>
+/// V1 keeps the rounded heading components at spawn and for each desired velocity.
+/// Their vector length can slightly exceed <see cref="SpeedMaxQ8"/> even though the drawn speed cannot.
+/// <see cref="Step"/> caps the velocity before moving. Capping the initial state would change
+/// the first steering calculation and requires a new motion version.
+/// </remarks>
 public sealed class ChaosMotion
 {
     public const long SpeedMinQ8 = 32_768;
@@ -37,7 +43,7 @@ public sealed class ChaosMotion
         _state = new ChaosState((long)spawn.Cx << 8, (long)spawn.Cy << 8, vx, vy, dx, dy, timer);
     }
 
-    /// <summary>For tests: starts from an explicit state and a generator seed.</summary>
+    /// <summary>Resumes from an explicit state with the supplied seed for future draws.</summary>
     public ChaosMotion(Ruleset rules, ChaosState state, ulong rngSeed)
     {
         _rng = new PracticeRngV1(rngSeed);
@@ -114,7 +120,6 @@ public sealed class ChaosMotion
         return ((long)b.MinCx << 8, (long)b.MaxCx << 8, (long)b.MinCy << 8, (long)b.MaxCy << 8);
     }
 
-    // Heading is drawn before speed.
     private (long X, long Y) Draw()
     {
         int heading = _rng.NextInt32(0, Directions.Count);

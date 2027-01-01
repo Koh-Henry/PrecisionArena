@@ -28,7 +28,7 @@ public class SaveDeliveryTests
         await using var server = await TestServer.StartAsync(roundStore: new FailedStore(code));
         var clock = new StopwatchClock();
         var transport = new ChannelRankedTransport(clock);
-        using var game = new RankedConnection(transport, clock);
+        using var game = new RankedConnection(transport);
         var holding = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         using var release = new ManualResetEventSlim(false);
         var started = new TaskCompletionSource<long>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -96,19 +96,28 @@ public class SaveDeliveryTests
         await using var other = await SignedInAsync(server, Player + 1);
         try
         {
-            await game.SendAsync(Shot(id, 0));
+            var target = await game.NextAsync<TargetSpawnedMessage>();
+            Assert.Equal((id, 0, 0), (target.RoundId, target.TargetId, target.StartTick));
+            // The change proves the preceding tick is old enough to judge. The corner is outside every target.
+            var changed = await game.NextAsync<TargetChangedMessage>();
+            await game.SendAsync(Shot(id, 0) with { TargetTick = changed.TargetTick - 1, X = PayloadLimits.MinX, Y = PayloadLimits.MinY });
             await game.StopAsync(id);
             await store.Entered.WaitAsync(Timeout);
 
             // Each read requires this exact next frame. An early result fails on either path.
             var decision = await game.NextAsync<ShotDecidedMessage>();
-            Assert.Equal((id, 0), (decision.RoundId, decision.Sequence));
+            Assert.Equal((id, 0, "miss", 0, 1), (decision.RoundId, decision.Sequence, decision.Status, decision.Hits, decision.Misses));
             await game.AnswerPingAsync();
             await game.SendAsync(Shot(id, 1));
+            await game.SendAsync(Shot(id ^ 1, 2));
             await game.SendAsync(new StopRoundMessage { RoundId = id, Reason = RankedStopReasons.Menu });
             await game.SendAsync(new StartRoundMessage());
             var late = await game.NextAsync<ShotDecidedMessage>();
-            Assert.Equal((1, "notRunning"), (late.Sequence, late.Reason));
+            Assert.Equal((id, 1, "rejected", "notRunning", 0, 1),
+                (late.RoundId, late.Sequence, late.Status, late.Reason, late.Hits, late.Misses));
+            var unrelated = await game.NextAsync<ShotDecidedMessage>();
+            Assert.Equal((id ^ 1, 2, "notRunning", 0, 0),
+                (unrelated.RoundId, unrelated.Sequence, unrelated.Reason, unrelated.Hits, unrelated.Misses));
             var refusal = await game.NextAsync<ServerErrorMessage>();
             Assert.Equal("busy", refusal.Code);
 
@@ -125,6 +134,7 @@ public class SaveDeliveryTests
 
         var ended = await game.NextAsync<RoundEndedMessage>();
         Assert.Equal((id, "aborted", "restart"), (ended.RoundId, ended.Terminal, ended.AbortReason));
+        Assert.Equal((0, 1, 0), (ended.Hits, ended.Misses, ended.Rejected));
         Assert.True(file.Verifies(id));
         // A duplicate result would arrive before the next roundStarting.
         await game.StartAsync();
@@ -154,10 +164,10 @@ public class SaveDeliveryTests
             Assert.Equal(2, server.RunningRounds);
             Assert.Equal("replaced", (await old.ReceiveAsync<ServerErrorMessage>(Timeout)).Code);
             Assert.InRange(elapsed.Elapsed, TimeSpan.FromSeconds(1.9), Timeout);
-            Assert.Equal(WebSocketCloseStatus.PolicyViolation, await old.WaitForCloseAsync(Timeout));
+            Assert.Equal(WebSocketCloseStatus.PolicyViolation, await old.ReceiveCloseAsync(Timeout));
             if (channel is not null)
             {
-                await Assert.ThrowsAsync<InvalidOperationException>(() => channel.ReceiveAsync<RankedServerMessage>(Timeout));
+                Assert.Equal(RawChannelClient.ServerClosed, await channel.ReceiveCloseAsync(Timeout));
             }
 
             Assert.Equal(2, server.RunningRounds);
@@ -315,8 +325,12 @@ public class SaveDeliveryTests
         var error = await wss.ReceiveAsync<ServerErrorMessage>(Timeout);
         Assert.Equal(forced ? "protocolViolation" : failure, error.Code);
         Assert.DoesNotContain("private", error.Message);
-        Assert.Equal(WebSocketCloseStatus.PolicyViolation, await wss.WaitForCloseAsync(Timeout));
-        await Assert.ThrowsAsync<InvalidOperationException>(() => game.NextAsync<RankedServerMessage>());
+        Assert.Equal(WebSocketCloseStatus.PolicyViolation, await wss.ReceiveCloseAsync(Timeout));
+        if (channel is not null)
+        {
+            Assert.Equal(RawChannelClient.ServerClosed, await channel.ReceiveCloseAsync(Timeout));
+        }
+
         Assert.Equal(1, server.Stats.TakeSnapshot(0).SaveFailures);
         Assert.Equal(0, server.RunningRounds);
         Assert.Equal(1, store.Submissions);
@@ -448,8 +462,7 @@ public class SaveDeliveryTests
                 }
             }
 
-            Assert.Equal(WebSocketCloseStatus.PolicyViolation, await wss.WaitForCloseAsync(TimeSpan.FromSeconds(10)));
-            await Assert.ThrowsAsync<InvalidOperationException>(() => wss.ReceiveAsync<RankedServerMessage>(Timeout));
+            Assert.Equal(WebSocketCloseStatus.PolicyViolation, await wss.ReceiveCloseAsync(TimeSpan.FromSeconds(10)));
             Assert.Equal(1, server.RunningRounds);
         }
         finally
@@ -574,8 +587,6 @@ public class SaveDeliveryTests
             var database = new RankedDatabase(DatabasePath);
             database.Initialize();
             Store = new RankedStore(database);
-            Store.CheckIn(Player, DateTimeOffset.UtcNow);
-            Store.CheckIn(Player + 1, DateTimeOffset.UtcNow);
         }
 
         public bool Verifies(long id) =>

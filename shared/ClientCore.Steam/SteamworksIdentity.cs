@@ -66,6 +66,7 @@ public sealed class SteamworksIdentity : IRankedIdentity
         catch
         {
             api.TicketReady -= OnTicketReady;
+            api.ShutdownRequested -= OnShutdownRequested;
             api.Shutdown();
             _stop.Dispose();
             throw;

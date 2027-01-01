@@ -6,8 +6,6 @@ namespace PrecisionArena.Server;
 /// <summary>The writer serializes saves and probes. Sign-in and board reads run independently.</summary>
 public interface IRoundStore
 {
-    Admission CheckIn(ulong steamId, DateTimeOffset now) => CheckIn(steamId, now, static () => true)!;
-
     /// <summary>
     /// Check admission after lookup, immediately before committing first-seen data. Return null and
     /// roll back if the connection or verification has already been lost.

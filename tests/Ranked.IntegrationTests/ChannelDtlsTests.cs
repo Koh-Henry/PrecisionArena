@@ -77,7 +77,8 @@ public class ChannelDtlsTests
         var pair = Handshake(client, server, ChannelCredentials.FromCertificate(certificate), CertificatePin.Compute(other));
 
         await Assert.ThrowsAsync<ChannelPinMismatchException>(() => pair.Client.WaitAsync(Patience));
-        await Assert.ThrowsAnyAsync<Exception>(() => pair.Server.WaitAsync(Patience));
+        var alert = await Assert.ThrowsAsync<TlsFatalAlertReceived>(() => pair.Server.WaitAsync(Patience));
+        Assert.Equal(AlertDescription.bad_certificate, alert.AlertDescription);
     }
 
     /// <summary>A client that trusts any certificate and offers whatever the test says, to probe what the server refuses.</summary>
@@ -111,7 +112,7 @@ public class ChannelDtlsTests
         public TlsCredentials? GetClientCredentials(BcCertificateRequest certificateRequest) => null;
     }
 
-    private static async Task AssertServerRefuses(OfferingClient offering)
+    private static async Task AssertServerRefuses(OfferingClient offering, short expectedAlert)
     {
         using var certificate = TestCertificates.CreateServer();
         var (client, server) = DatagramPipe.Create();
@@ -120,21 +121,23 @@ public class ChannelDtlsTests
         var accepted = Task.Run(() => ChannelDtlsServer.Accept(credentials, server, null));
         var connected = Task.Run(() => new DtlsClientProtocol().Connect(offering, client));
 
-        await Assert.ThrowsAnyAsync<Exception>(() => accepted.WaitAsync(Patience));
-        await Assert.ThrowsAnyAsync<Exception>(() => connected.WaitAsync(Patience));
+        var sent = await Assert.ThrowsAsync<TlsFatalAlert>(() => accepted.WaitAsync(Patience));
+        var received = await Assert.ThrowsAsync<TlsFatalAlertReceived>(() => connected.WaitAsync(Patience));
+        Assert.Equal(expectedAlert, sent.AlertDescription);
+        Assert.Equal(expectedAlert, received.AlertDescription);
     }
 
     [Fact]
     public Task A_client_offering_only_dtls_1_0_is_refused() =>
         AssertServerRefuses(new OfferingClient(
             ProtocolVersion.DTLSv10.Only(),
-            [CipherSuite.TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256]));
+            [CipherSuite.TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256]), AlertDescription.protocol_version);
 
     [Fact]
     public Task A_client_offering_no_allowed_cipher_suite_is_refused() =>
         AssertServerRefuses(new OfferingClient(
             ProtocolVersion.DTLSv12.Only(),
-            [CipherSuite.TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256]));
+            [CipherSuite.TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256]), AlertDescription.handshake_failure);
 
     [Fact]
     public async Task The_handshake_survives_a_lost_flight()

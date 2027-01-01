@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using Xunit;
 
@@ -47,7 +48,23 @@ public class MouseAndCursorSettingsTests
         Assert.DoesNotContain("CursorLook", none);
     }
 
-    [Theory, InlineData("1.234", 123), InlineData("0.05", 10), InlineData("9", 500), InlineData("2.5", 250), InlineData("abc", null), InlineData("NaN", null), InlineData("1,5", null)]
+    [Theory]
+    [InlineData("1.234", 123)]
+    [InlineData("1.00499", 100)]
+    [InlineData("1.005", 101)]
+    [InlineData("0.105", 11)]
+    [InlineData(" 2.675e0 ", 268)]
+    [InlineData("0.05", 10)]
+    [InlineData("9", 500)]
+    [InlineData("2.5", 250)]
+    [InlineData("1e300", 500)]
+    [InlineData("-1e300", 10)]
+    [InlineData("1e-300", 10)]
+    [InlineData("1e309", null)]
+    [InlineData("abc", null)]
+    [InlineData("NaN", null)]
+    [InlineData("-Infinity", null)]
+    [InlineData("1,5", null)]
     public void ParseSensitivity_clamps_and_rounds(string text, int? expected) => Assert.Equal(expected, PracticeSettings.ParseSensitivity(text));
 
     [Fact]
@@ -87,8 +104,12 @@ public class CustomCursorImageRulesTests
     }
 
     [Theory, InlineData(20000, 20000), InlineData(8, 8), InlineData(513, 16), InlineData(16, 513), InlineData(0, 64)]
-    public void Bad_sizes_fail_from_the_header_alone(int w, int h) =>
-        Assert.Equal("The image must be 16 to 512 pixels on each side.", CustomCursorImageRules.CheckPng(PngHeader(w, h)));
+    public void Bad_sizes_fail_from_the_header_alone(int w, int h)
+    {
+        using var input = new MemoryStream(PngHeader(w, h));
+        Assert.Equal("The image must be 16 to 512 pixels on each side.", CustomCursorImageRules.ReadForDecode(input, out byte[] bytes));
+        Assert.Empty(bytes);
+    }
 
     [Fact]
     public void Huge_declared_sizes_do_not_overflow()
@@ -113,9 +134,22 @@ public class CustomCursorImageRulesTests
     }
 
     [Fact]
-    public void Length_limit_is_one_mebibyte()
+    public void Oversized_cursor_is_refused_before_reading_any_bytes()
     {
-        Assert.Equal("The image is larger than 1 MiB.", CustomCursorImageRules.CheckLength(1_048_577));
-        Assert.Null(CustomCursorImageRules.CheckLength(1_048_576));
+        using var input = new MemoryStream(new byte[1_048_577]);
+        Assert.Equal("The image is larger than 1 MiB.", CustomCursorImageRules.ReadForDecode(input, out byte[] bytes));
+        Assert.Empty(bytes);
+        Assert.Equal(0, input.Position);
+    }
+
+    [Fact]
+    public void A_file_at_the_limit_with_a_valid_header_returns_its_original_bytes_for_decoding()
+    {
+        byte[] png = new byte[1_048_576];
+        PngHeader(64, 64).CopyTo(png, 0);
+        png[^1] = 123;
+        using var input = new MemoryStream(png);
+        Assert.Null(CustomCursorImageRules.ReadForDecode(input, out byte[] bytes));
+        Assert.Equal(png, bytes);
     }
 }

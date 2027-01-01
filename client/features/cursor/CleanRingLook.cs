@@ -7,7 +7,7 @@ public sealed class CleanRingLook : ICursorLook
 {
     private const int Segments = 64;
 
-    public string Id => "ring";
+    public string Id => CursorLooks.DefaultId;
 
     public string DisplayName => "Clean ring";
 

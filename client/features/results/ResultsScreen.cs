@@ -1,4 +1,3 @@
-using System.Globalization;
 using Godot;
 using PrecisionArena.ClientCore;
 using PrecisionArena.Protocol;
@@ -42,7 +41,6 @@ public partial class ResultsScreen : Control
         Panel.AddChild(box);
 
         SessionResultDto r = Model.Result;
-        int rate = Model.Rules.TickRate;
         bool completed = r.Terminal == SessionStates.Completed;
         Label heading = Ui.Text(completed ? "Round complete" : "Round aborted: " + DisplayFormat.AbortReason(r.AbortReason, Model.Record?.Summary.AbortDetail), NeonTheme.HeadingLabel);
         box.AddChild(heading);
@@ -50,17 +48,7 @@ public partial class ResultsScreen : Control
         box.AddChild(Ui.Text(DisplayFormat.Score(r.Score), NeonTheme.ScoreLabel));
         box.AddChild(Ui.Text("SCORE", NeonTheme.StatCaption));
 
-        var grid = new GridContainer { Columns = 3 };
-        grid.AddThemeConstantOverride("h_separation", 29);
-        grid.AddThemeConstantOverride("v_separation", 17);
-        grid.SizeFlagsHorizontal = SizeFlags.ShrinkCenter;
-        box.AddChild(grid);
-        AddStat(grid, string.Create(CultureInfo.InvariantCulture, $"{r.Hits}"), "Hits");
-        AddStat(grid, string.Create(CultureInfo.InvariantCulture, $"{r.Misses}"), "Misses");
-        AddStat(grid, string.Create(CultureInfo.InvariantCulture, $"{r.Expired}"), "Expired");
-        AddStat(grid, DisplayFormat.Accuracy(r.AccuracyBasisPoints), "Accuracy");
-        AddStat(grid, DisplayFormat.Milliseconds(r.MedianAcquisitionTicks, rate), "Median");
-        AddStat(grid, DisplayFormat.MeanMilliseconds(r.MeanAcquisitionTicksX1000, rate), "Mean");
+        box.AddChild(Ui.ResultStatistics(r, Model.Rules.TickRate));
 
         bool newBest = Model.Record?.NewPersonalBest == true;
         Label badge = Ui.Text("NEW PERSONAL BEST", NeonTheme.BadgeLabel);
@@ -97,14 +85,6 @@ public partial class ResultsScreen : Control
 
         label.AutowrapMode = TextServer.AutowrapMode.WordSmart;
         label.CustomMinimumSize = new Vector2(MaxWidth, 0);
-    }
-
-    private static void AddStat(GridContainer grid, string value, string caption)
-    {
-        var cell = new VBoxContainer { CustomMinimumSize = new Vector2(173, 0) };
-        cell.AddChild(Ui.Text(value, NeonTheme.StatValue));
-        cell.AddChild(Ui.Text(caption, NeonTheme.StatCaption));
-        grid.AddChild(cell);
     }
 
     public override void _UnhandledInput(InputEvent @event)

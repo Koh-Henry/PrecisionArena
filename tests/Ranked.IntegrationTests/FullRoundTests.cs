@@ -1,12 +1,12 @@
 using System;
 using System.IO;
-using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using PrecisionArena.ClientCore;
 using PrecisionArena.Protocol;
 using PrecisionArena.Ranked.TestSupport;
 using PrecisionArena.Server;
+using PrecisionArena.Simulation;
 using Xunit;
 
 namespace PrecisionArena.Ranked.IntegrationTests;
@@ -59,7 +59,7 @@ public class FullRoundTests
         TestServer server, ulong caller, ulong friend)
     {
         var clock = new StopwatchClock();
-        using var connection = new RankedConnection(new WebSocketRankedTransport(clock), clock);
+        using var connection = new RankedConnection(new WebSocketRankedTransport(clock));
         var welcome = await connection.SignInAsync(server.Endpoint, new FakeSteamIdentity(caller), "restart", "none", default);
         var board = new LeaderboardClient(connection);
         var top = await ReadAsync(board, friends: null);
@@ -165,9 +165,12 @@ public class FullRoundTests
     {
         await using var server = await TestServer.StartAsync();
         var reports = await Task.WhenAll(
-            new RankedBot(server.Endpoint, new FakeSteamIdentity(76561198000000001), new BotOptions(Seed: 1)).PlayRoundAsync(default),
-            new RankedBot(server.Endpoint, new FakeSteamIdentity(76561198000000002), new BotOptions(Seed: 2)).PlayRoundAsync(default));
-        foreach (var r in reports)
+            new RankedBot(server.Endpoint, new FakeSteamIdentity(Player), new BotOptions(Seed: 1)).PlayRoundAsync(default),
+            new RankedBot(server.Endpoint, new FakeSteamIdentity(OtherPlayer), new BotOptions(Seed: 2)).PlayRoundAsync(default));
+        var records = server.Store.Snapshot();
+        Assert.Equal(2, records.Count);
+        Assert.NotEqual(reports[0].Result.RoundId, reports[1].Result.RoundId);
+        foreach (var (player, r) in new[] { (Player, reports[0]), (OtherPlayer, reports[1]) })
         {
             Assert.Equal(("Ranked", "completed"), (r.Result.Origin, r.Result.Terminal));
             Assert.Equal(100 * r.Result.Hits, r.Result.Score);
@@ -176,11 +179,17 @@ public class FullRoundTests
             Assert.Empty(r.Rejections);
             Assert.Equal(RankedTransports.Channel, r.Transport);
             Assert.Equal(0, r.Display.LateChanges);
+
+            var record = Assert.Single(records, saved => saved.Envelope.SteamId == player);
+            var result = r.Result;
+            Assert.Equal(result.RoundId, record.Envelope.RoundId);
+            Assert.Equal(r.Transport, record.Envelope.Transport);
+            Assert.Equal(RoundState.Completed, record.Envelope.End.Terminal);
+            Assert.Equal(RoundState.Completed, record.Replay.Terminal.State);
+            Assert.Equal(new ReplayResult(result.Hits, result.Misses, result.Expired, result.Rejected, result.Score,
+                result.AccuracyBasisPoints, result.MedianAcquisitionTicks, result.MeanAcquisitionTicksX1000), record.Replay.Result);
         }
 
-        Assert.Equal(2, server.Store.Snapshot().Count);
-        Assert.All(server.Store.Snapshot(), x => Assert.Equal(RankedTransports.Channel, x.Envelope.Transport));
         Assert.Empty(StoredRounds.AuditFailures(server.Store));
-        Assert.Equal(reports.Select(r => r.Result.Score).Order(), server.Store.Snapshot().Select(x => x.Replay.Result.Score).Order());
     }
 }

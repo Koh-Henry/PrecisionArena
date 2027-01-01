@@ -15,11 +15,14 @@ $scriptPath = Join-Path $fixture 'tools/package_playtest.ps1'
 $baseline = Join-Path $fixture "artifacts/baselines/$BuildId"
 
 function Invoke-Package([string[]]$Options, [string]$ExpectFailure) {
+    # Some cases expect a nonzero exit. Check both the status and the reason here.
+    $PSNativeCommandUseErrorActionPreference = $false
     $text = & pwsh -NoProfile -File $scriptPath -BuildId $BuildId @Options 2>&1 | Out-String
+    $code = $LASTEXITCODE
     if ($ExpectFailure) {
-        if ($LASTEXITCODE -eq 0 -or $text -notmatch $ExpectFailure) { throw "Expected '$ExpectFailure', got $text" }
+        if ($code -eq 0 -or $text -notmatch $ExpectFailure) { throw "Expected '$ExpectFailure', got $text" }
     }
-    elseif ($LASTEXITCODE -ne 0 -or $text -notmatch "PLAYTEST PASS $BuildId") { throw "Package failed: $text" }
+    elseif ($code -ne 0 -or $text -notmatch "PLAYTEST PASS $BuildId") { throw "Package failed: $text" }
 }
 
 function Get-RehearsalArchive([string]$Mode, [int]$Port, [string]$ExpectedHost = '127.0.0.1') {
@@ -93,6 +96,7 @@ try {
     if ($practicePath -eq $rankedPath -or $before -ne $after) { throw 'Practice archive changed' }
 
     $localHash = (Get-FileHash -LiteralPath $rankedPath).Hash
+    $localChecksum = (Get-FileHash -LiteralPath "$rankedPath.sha256").Hash
     $hosted = @('-Ranked', '-Hosted', '-ServerHost', 'arena.example.test', '-ServerPin', $ServerPin)
     Invoke-Package ($hosted + @('-ServerPort', '7444'))
     $hostedPath = Get-RehearsalArchive 'hosted-playtest' 7444 'arena.example.test'
@@ -154,7 +158,11 @@ try {
     $info.zip.sha256 = (Get-FileHash -LiteralPath $zip).Hash.ToLowerInvariant()
     $info | ConvertTo-Json | Set-Content -LiteralPath $infoPath
     Invoke-Package $replace 'deepest path.*limit 220'
-    Write-Host "RANKED REHEARSAL PASS $BuildId (practice SHA-256 unchanged: $after)"
+    if ((Get-FileHash -LiteralPath (Get-RehearsalArchive 'ranked-playtest' 7444)).Hash -ne $localHash -or
+        (Get-FileHash -LiteralPath "$rankedPath.sha256").Hash -ne $localChecksum) {
+        throw 'Rejected replacement changed the Ranked archive or checksum.'
+    }
+    Write-Host "RANKED REHEARSAL PASS $BuildId (disposable copies only, no local kits published)"
 }
 finally {
     Pop-Location

@@ -52,7 +52,7 @@ internal sealed class RankedSessionDriver
 
     private RankedSessionDriver(int firstChangeTick, bool signIn)
     {
-        Connection = new RankedConnection(Transport, Clock);
+        Connection = new RankedConnection(Transport);
         if (signIn)
         {
             _ = Connection.SignInAsync(new RankedServerEndpoint("127.0.0.1", 4000, "00"), new Identity(), "b1", "none", CancellationToken.None);

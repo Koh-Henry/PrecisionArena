@@ -42,46 +42,8 @@ public static class RankedServerHost
         ArgumentNullException.ThrowIfNull(certificate);
         ArgumentNullException.ThrowIfNull(verifier);
         ArgumentNullException.ThrowIfNull(store);
-        if (options.ChannelAdvertisedPort is < 1 or > 65535)
-        {
-            throw new ArgumentOutOfRangeException(nameof(options), options.ChannelAdvertisedPort, "Ranked:ChannelAdvertisedPort must be a port from 1 to 65535.");
-        }
+        options.Validate();
 
-        if (options.ShutdownDrainMs < 0)
-        {
-            throw new ArgumentOutOfRangeException(nameof(options), options.ShutdownDrainMs, "Ranked:ShutdownDrainMs must not be negative.");
-        }
-
-        if (options.StatsIntervalMs < 1)
-        {
-            throw new ArgumentOutOfRangeException(nameof(options), options.StatsIntervalMs, "Ranked:StatsIntervalMs must be at least 1.");
-        }
-
-        if (options.MaxMessagesPerSecond < 1)
-        {
-            throw new ArgumentOutOfRangeException(nameof(options), options.MaxMessagesPerSecond, "Ranked:MaxMessagesPerSecond must be at least 1.");
-        }
-
-        if (options.MaxShotsPerSecond < 1)
-        {
-            throw new ArgumentOutOfRangeException(nameof(options), options.MaxShotsPerSecond, "Ranked:MaxShotsPerSecond must be at least 1.");
-        }
-
-        if (options.MaxShotsPerRound < 1)
-        {
-            throw new ArgumentOutOfRangeException(nameof(options), options.MaxShotsPerRound, "Ranked:MaxShotsPerRound must be at least 1.");
-        }
-
-        if (options.ChannelMaxUnverifiedPerAddressPerSecond < 1)
-        {
-            throw new ArgumentOutOfRangeException(nameof(options), options.ChannelMaxUnverifiedPerAddressPerSecond, "Ranked:ChannelMaxUnverifiedPerAddressPerSecond must be at least 1.");
-        }
-
-        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(options.MaxTcpConnections);
-        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(options.MaxTcpConnectionsPerAddress);
-        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(options.TlsHandshakeTimeoutMs);
-        ArgumentOutOfRangeException.ThrowIfNegative(options.MinFreeDiskMb);
-        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(options.StoreWatchIntervalMs);
         var startLimiter = new RoundStartLimiter(options.RoundStartBurst, options.RoundStartIntervalMs);
 
         // Built now, so a cap below one fails the build rather than the first connection.

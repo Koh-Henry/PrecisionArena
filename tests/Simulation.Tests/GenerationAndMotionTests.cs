@@ -84,8 +84,17 @@ public class GenerationAndMotionTests
         var source = new ReplayTargetSource(spawns);
 
         Assert.Equal(spawns[0], source.Next(0, 0));
-        Assert.Equal(spawns[1], source.Next(1, 121));
+        Assert.Equal(spawns[1], source.Next(1, 999));
         Assert.Throws<InvalidOperationException>(() => source.Next(2, 242));
+    }
+
+    [Fact]
+    public void Round_assigns_identity_and_timing_even_when_a_source_returns_recorded_metadata()
+    {
+        var recorded = new TargetSpawn(12, 71, 200_000, 150_000, 0, 42);
+        var sim = new RoundSimulation(Ruleset.ChaosClickV1, new ReplayTargetSource([recorded]));
+
+        Assert.Equal(recorded with { Id = 0, SpawnTick = 0 }, Assert.Single(sim.TargetEvents));
     }
 
     [Fact]

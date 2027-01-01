@@ -113,9 +113,6 @@ public partial class Hud : Control
 
     public void SetMode(string text) => _mode.Text = text;
 
-    public void Apply(SessionSnapshot snapshot, PublicRulesetDto rules) =>
-        Render(snapshot, rules, HudStats.From(snapshot, rules));
-
     public void ApplyRanked(SessionSnapshot snapshot, PublicRulesetDto rules, int? countdownSeconds, int? pingMs)
     {
         if (!_ranked || _shownPing != pingMs)
@@ -127,10 +124,10 @@ public partial class Hud : Control
         }
 
         // Ranked countdown ticks stay at zero. Only the displayed digit comes from the receipt clock.
-        Render(snapshot, rules, HudStats.From(snapshot, rules) with { CountdownSeconds = countdownSeconds });
+        Apply(snapshot, rules, HudStats.From(snapshot, rules) with { CountdownSeconds = countdownSeconds });
     }
 
-    private void Render(SessionSnapshot snapshot, PublicRulesetDto rules, HudStats stats)
+    public void Apply(SessionSnapshot snapshot, PublicRulesetDto rules, HudStats stats)
     {
         if (stats.RemainingTicks != _shownRemaining)
         {

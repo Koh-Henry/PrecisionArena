@@ -137,78 +137,71 @@ public partial class SmokeTest
         CheckCentred("History (card scroller)", cardScroll);
     }
 
-    /// <summary>Adds one entry for each configuration from <paramref name="first"/> up to (not including) <paramref name="last"/>, so the history holds that many personal bests.</summary>
+    // Keep synthetic IDs separate from FixedSessionEntropy's round sequence.
+    private const long SeedRoundId = 100_000;
+
+    private static PracticeSummary HistoryEntry(int index, int configuration, PracticeMode mode, bool aborted)
+    {
+        int hits = 10 + index;
+        int misses = index % 7;
+        SessionStartRequest request = PracticeRequests.For(mode, 20 + configuration, 60 + (20 * (configuration % 12)));
+        if (!RulesetCatalog.TryResolve(request, out var rules, out var error))
+        {
+            throw new SmokeFailure(error.Message);
+        }
+
+        return new PracticeSummary(
+            SeedRoundId + index,
+            new DateTimeOffset(2026, 11, 20, 9, 0, 0, TimeSpan.Zero).AddMinutes(index).UtcDateTime.ToString("O", CultureInfo.InvariantCulture),
+            PayloadLimits.LocalPracticeOrigin,
+            aborted ? PracticeSummary.Aborted : PracticeSummary.Completed,
+            aborted ? "focusLoss" : null,
+            null,
+            request.RulesetId,
+            PracticeModes.HistoryName(mode),
+            Simulation.RulesetHash.Compute(rules),
+            rules.RulesetVersion,
+            Simulation.SimulationVersions.SimulationVersion,
+            request.InputCategory,
+            rules.TargetRadius,
+            rules.LifetimeTicks,
+            hits,
+            misses,
+            0,
+            0,
+            hits * 100,
+            hits * 10_000 / (hits + misses),
+            4,
+            4000);
+    }
+
     private void AddMoreBests(PracticeHistory history, int first, int last)
     {
         for (int i = first; i < last; i++)
         {
-            history.Add(new PracticeSummary(
-                2000 + i,
-                new DateTimeOffset(2026, 11, 21, 9, 0, 0, TimeSpan.Zero).AddMinutes(i).UtcDateTime.ToString("O", CultureInfo.InvariantCulture),
-                "LocalPractice",
-                PracticeSummary.Completed,
-                null,
-                null,
-                PayloadLimits.CustomPracticeRulesetId,
-                PracticeSummary.StaticMode,
-                "custom-" + i,
-                1,
-                1,
-                "mouse",
-                20 + i,
-                60 + (20 * i),
-                10 + i,
-                1,
-                0,
-                0,
-                (10 + i) * 100,
-                8000,
-                null,
-                null));
+            history.Add(HistoryEntry(history.Entries.Count, i, PracticeMode.Static, false));
         }
 
         Check(history.Bests().Count == last, $"the history has {history.Bests().Count} bests, expected {last}");
     }
 
-    /// <summary>Fills the empty history with 40 entries (12 personal bests across custom configurations, some aborted) and saves it.</summary>
     private PracticeHistory SeedFullHistory()
     {
         PracticeHistory history = _main.Services.Recorder.History;
         Check(history.Entries.Count == 0, $"the seeded history started with {history.Entries.Count} entries");
-        string[] modes = { PracticeSummary.StaticMode, PracticeSummary.MovingMode, PracticeSummary.MovingAnyMode, PracticeSummary.ChaosMode };
+        PracticeMode[] modes = { PracticeMode.Static, PracticeMode.Moving, PracticeMode.MovingAny, PracticeMode.Chaos };
         for (int i = 0; i < 40; i++)
         {
-            string mode = modes[i % modes.Length];
-            bool aborted = i >= 12 && i % 5 == 0;
-            string rulesHash = "custom-" + (i % 12);
-            history.Add(new PracticeSummary(
-                1000 + i,
-                new DateTimeOffset(2026, 11, 20, 9, 0, 0, TimeSpan.Zero).AddMinutes(i).UtcDateTime.ToString("O", CultureInfo.InvariantCulture),
-                "LocalPractice",
-                aborted ? PracticeSummary.Aborted : PracticeSummary.Completed,
-                aborted ? "focusLoss" : null,
-                null,
-                PayloadLimits.CustomPracticeRulesetId,
-                mode,
-                rulesHash,
-                1,
-                1,
-                "mouse",
-                20 + (3 * (i % 12)),
-                60 + (20 * (i % 12)),
-                10 + i,
-                i % 7,
-                0,
-                0,
-                (10 + i) * 100,
-                8000,
-                null,
-                null));
+            history.Add(HistoryEntry(i, i % 12, modes[i % modes.Length], i >= 12 && i % 5 == 0));
+        }
+
+        if (HistoryJson.Validate(history.Entries) is { } problem)
+        {
+            throw new SmokeFailure(problem);
         }
 
         Check(_main.Services.HistoryStore.Save(history).Saved, "could not save the seeded history");
         Check(history.Bests().Count == 12, $"the seeded history has {history.Bests().Count} bests, expected 12");
-
         return history;
     }
 
@@ -327,7 +320,8 @@ public partial class SmokeTest
         Check(heavyWidth > mediumWidth + 1f, $"weight 900 is not wider than weight 500 ({heavyWidth} vs {mediumWidth}): the variation axis is not applied");
 
         Theme theme = NeonTheme.Build();
-        Check(NeonTheme.Variations.Count >= 15, "the theme lists too few variations");
+        Check(theme.GetTypeVariationBase(NeonTheme.TitleGradientLabel) == "Label" && theme.GetTypeVariationBase(NeonTheme.TitleGlow) == "Label",
+            "the menu title and its glow must both use Label variations");
         foreach ((string name, string baseType) in NeonTheme.Variations)
         {
             Check(theme.GetTypeVariationBase(name) == baseType, $"variation {name} has base '{theme.GetTypeVariationBase(name)}', not '{baseType}'");
@@ -350,7 +344,8 @@ public partial class SmokeTest
         MainMenu menu = Screen<MainMenu>();
         Label? title = Labels(menu).FirstOrDefault(l => l.Text == "Precision Arena" && l.ThemeTypeVariation == NeonTheme.TitleGradientLabel);
         Check(title is not null, "the menu title does not use the TitleGradientLabel variation");
-        Check(ReferenceEquals(title!.Material, TitleGradient.Material()), "the menu title does not carry the TitleGradient material");
+        Check(title!.Material is ShaderMaterial { Shader: not null } material && ReferenceEquals(material, TitleGradient.Material()),
+            "the menu title does not carry the TitleGradient shader material");
         Label? glowTitle = Labels(menu).FirstOrDefault(l => l.ThemeTypeVariation == NeonTheme.TitleGlow);
         Check(glowTitle is not null && glowTitle.Text == title.Text && glowTitle.Material is null && glowTitle.ShowBehindParent && glowTitle.GetParent() == title, "the title glow label is missing, has a material, has other text or is not drawn behind the title");
         Check(!title.HasThemeColorOverride("font_color") && !glowTitle!.HasThemeColorOverride("font_color"), "a title label carries a font colour override");
@@ -389,33 +384,36 @@ public partial class SmokeTest
         }
     }
 
+    private static ResultsModel PersonalBestExample(SessionStartRequest request, long roundId, string? saveError = null)
+    {
+        if (!RulesetCatalog.TryResolve(request, out var rules, out var error))
+        {
+            throw new SmokeFailure(error.Message);
+        }
+
+        var stats = new Simulation.RoundResult(Simulation.RoundState.Completed, null, rules.DurationTicks,
+            Hits: 24, Misses: 3, Expired: 18, Rejected: 0, Score: 2400, AccuracyBasisPoints: 8888,
+            MedianAcquisitionTicks: 25, MeanAcquisitionTicksX1000: 27_500);
+        SessionResultDto result = SessionMapper.Result(roundId, rules, Simulation.RulesetHash.Compute(rules), stats);
+        var summary = new PracticeSummary(roundId, "2026-11-23T00:00:00Z", result.Origin, result.Terminal, null, null,
+            request.RulesetId, PracticeModes.HistoryName(PracticeModes.FromTargetMode(rules.Mode)), result.RulesHash,
+            result.RulesetVersion, result.SimulationVersion, request.InputCategory, rules.TargetRadius, rules.LifetimeTicks,
+            result.Hits, result.Misses, result.Expired, result.Rejected, result.Score, result.AccuracyBasisPoints,
+            result.MedianAcquisitionTicks, result.MeanAcquisitionTicksX1000);
+        if ((PayloadLimits.Validate(result) ?? HistoryJson.Validate([summary])) is { } problem)
+        {
+            throw new SmokeFailure(problem);
+        }
+
+        return new ResultsModel(result, request, RulesetCatalog.ToDto(rules), new RecordOutcome(saveError is null, saveError, true, null, summary));
+    }
+
     /// <summary>S19 (results screen): a new personal best with a long save message shows the badge and the wrapped record line, both inside the panel.</summary>
     private IEnumerable<bool> LongRecordResultsChecks()
     {
         SessionStartRequest request = PracticeRequests.For(PracticeMode.MovingAny, 64, 360);
-        PublicRulesetDto rules = RulesetCatalog.Describe(request)!;
-        var result = new SessionResultDto
-        {
-            RoundId = 2,
-            Origin = "local",
-            Terminal = SessionStates.Completed,
-            AbortReason = null,
-            RulesHash = string.Empty,
-            RulesetVersion = 1,
-            SimulationVersion = 1,
-            ProtocolVersion = 1,
-            Hits = 24,
-            Misses = 3,
-            Expired = 33,
-            Rejected = 0,
-            Score = 2400,
-            AccuracyBasisPoints = 8889,
-            MedianAcquisitionTicks = 25,
-            MeanAcquisitionTicksX1000 = 27_500,
-        };
-        var summary = new PracticeSummary(2, "2026-11-23T00:00:00Z", "local", PracticeSummary.Completed, null, null, "custom", "Moving", string.Empty, 1, 1, "mouse", 64, 360, 24, 3, 33, 0, 2400, 8889, 25, 27_500);
         string message = string.Concat(Enumerable.Repeat("could not write the history file, ", 8));
-        Router.ShowResults(new ResultsModel(result, request, rules, new RecordOutcome(false, message, true, null, summary)));
+        Router.ShowResults(PersonalBestExample(request, 2, message));
         foreach (bool s in WaitFor<ResultsScreen>())
         {
             yield return s;
@@ -624,6 +622,31 @@ public partial class SmokeTest
             (PracticeSettings loaded, string? message) = new SettingsStore(bad).Load();
             Check(loaded.SensitivityHundredths == 100 && loaded.CursorSize == 40 && loaded.CursorLook == "ring", $"hand-edited settings loaded as {loaded}");
             Check(message is not null && message.Contains("SensitivityHundredths") && message.Contains("CursorSize") && message.Contains("CursorLook"), $"reset message is '{message}'");
+
+            if (OperatingSystem.IsWindows())
+            {
+                // A sharing violation blocks both the initial read and its recovery copy.
+                var store = new SettingsStore(temp);
+                var original = PracticeSettings.Defaults with { TargetRadius = 47, MasterVolumePercent = 43 };
+                Check(store.Save(original) is null, "could not seed the locked settings check");
+                string file = Path.Combine(temp, SettingsStore.FileName);
+                byte[] bytes = File.ReadAllBytes(file);
+                using (var locked = new FileStream(file, FileMode.Open, System.IO.FileAccess.ReadWrite, FileShare.None))
+                {
+                    var fallback = store.Load();
+                    Check(fallback.Settings == PracticeSettings.Defaults && fallback.Message is not null,
+                        "a locked settings file was treated as a fresh profile");
+                }
+
+                Check(store.Save(PracticeSettings.Defaults) is not null, "a later save was allowed to discard unread settings");
+                Check(File.ReadAllBytes(file).SequenceEqual(bytes) && store.Load().Settings == original,
+                    "the original settings were not recovered after unlocking");
+                Check(store.Save(PracticeSettings.Defaults) is null, "settings stayed read-only after a successful reload");
+            }
+            else
+            {
+                GD.Print("S17 SKIP Windows file sharing check");
+            }
         }
         finally
         {
@@ -639,6 +662,18 @@ public partial class SmokeTest
         }
 
         Check(_main.Services.Settings.SensitivityHundredths == 321, $"unsubmitted sensitivity text was lost on Escape: {_main.Services.Settings.SensitivityHundredths}");
+
+        // The missing custom PNG must be explained without erasing the player's saved choice.
+        Launch();
+        foreach (bool step in WaitFor<MainMenu>()) yield return step;
+        Check(_main.Services.Settings.CursorLook == "custom" && _main.Pointer.AppliedLookId == "ring",
+            "a missing image should keep the custom setting and use the ring pointer");
+        string? warning = _main.Services.StartupMessage;
+        Check(warning?.Contains("Custom cursor image unavailable", StringComparison.Ordinal) == true &&
+            Screen<MainMenu>().MessageLabel is { } label && label.Text == warning && label.IsVisibleInTree(),
+            $"the missing cursor warning was not shown on the menu: {warning}");
+        Check(_main.Services.UpdateSettings(_main.Services.Settings with { CursorLook = saved.CursorLook }) is null,
+            "could not restore the built-in cursor after testing the missing image");
     }
 
     /// <summary>S16: a valid PNG imports and shows as the custom look and menu pointer; oversized, header-only bomb, non-PNG and over-1-MiB files are refused and leave the stored file alone; a missing stored file falls back to ring.</summary>
@@ -651,11 +686,15 @@ public partial class SmokeTest
         try
         {
             string valid = Path.Combine(temp, "valid.png");
-            Check(Image.CreateEmpty(64, 64, false, Image.Format.Rgba8).SavePng(valid) == Error.Ok, "could not write the 64x64 test PNG");
+            using Image source = Image.CreateEmpty(64, 64, false, Image.Format.Rgba8);
+            source.Fill(Colors.White);
+            Check(source.SavePng(valid) == Error.Ok, "could not write the 64x64 test PNG");
             Check(custom.Import(valid) is null, "a valid 64x64 PNG was refused");
             Check(File.Exists(custom.StoredPath), "the stored custom.png does not exist after import");
-            Check(custom.Texture is not null && custom.Image is not null, "no texture after import");
+            Texture2D texture = custom.Texture ?? throw new SmokeFailure("no texture after import");
+            Check(texture.GetSize() == new Vector2(64, 64) && custom.Image is not null, "incorrect custom texture dimensions after import");
             Check(CursorLooks.Resolve("custom").Id == "custom", "custom did not resolve to custom after import");
+            foreach (bool step in DrawCursorLooks(texture)) yield return step;
             _main.Pointer.Apply(_main.Services.Settings with { CursorLook = "custom" });
             Check(_main.Pointer.AppliedLookId == "custom", "the menu pointer did not apply the custom look");
             byte[] stored = File.ReadAllBytes(custom.StoredPath);
@@ -718,20 +757,49 @@ public partial class SmokeTest
         yield return true;
     }
 
-    /// <summary>S15: the look registry lists ring, glow and accent in order, unknown ids resolve to ring, and every look draws at several sizes and opacities without throwing.</summary>
+    /// <summary>S15: exercise the ordered look registry before import, including the missing-image fallback.</summary>
     private IEnumerable<bool> CursorLookDrawing()
     {
         _scenario = "S15";
         Check(CursorLooks.All.Select(l => l.Id).SequenceEqual(new[] { "ring", "glow", "accent", "custom" }), "look ids are not ring, glow, accent, custom");
         Check(CursorLooks.All.Select(l => l.DisplayName).SequenceEqual(new[] { "Clean ring", "Soft glow", "Accent ring", "Custom image" }), "look display names differ");
         Check(CursorLooks.Resolve("nope").Id == "ring", "an unknown look id did not resolve to ring");
+        Check(CursorLooks.Resolve("custom").Id == "ring", "custom did not fall back to ring before import");
+        foreach (bool step in DrawCursorLooks(null)) yield return step;
+    }
+
+    private IEnumerable<bool> DrawCursorLooks(Texture2D? expectedCustom)
+    {
         LookDrawProbe probe = new();
-        AddChild(probe);
-        yield return true;
-        yield return true;
-        Check(probe.Draws > 0, "the look probe never drew");
-        Check(probe.Failure is null, $"drawing a look threw: {probe.Failure}");
-        probe.QueueFree();
+#if TOOLS
+        CustomImageLook custom = CursorLooks.All.OfType<CustomImageLook>().Single();
+        Texture2D? drawn = null;
+        void OnDraw(CanvasItem canvas, Texture2D texture)
+        {
+            if (canvas == probe) drawn = texture;
+        }
+        custom.TextureDrawn += OnDraw;
+#endif
+        try
+        {
+            AddChild(probe);
+            yield return true;
+            yield return true;
+            Check(probe.Failure is null, $"drawing a look threw: {probe.Failure}");
+            Check(probe.Draws > 0, "the look probe never drew");
+#if TOOLS
+            Check(ReferenceEquals(drawn, expectedCustom), expectedCustom is null
+                ? "the custom look drew a texture before import"
+                : "the custom look did not draw the imported texture");
+#endif
+        }
+        finally
+        {
+#if TOOLS
+            custom.TextureDrawn -= OnDraw;
+#endif
+            probe.QueueFree();
+        }
         yield return true;
     }
 

@@ -686,9 +686,11 @@ internal sealed partial class PlayerConnection : ITickable, IFrameSink
     {
         if (_round is not { } round)
         {
-            // No round, so nothing records it: the decision names the shot's own round.
+            // The record is closed. A late shot must not reset the counts while its result awaits commit.
+            var result = _pending is { } pending && pending.Id == shot.RoundId ? pending.Ended.Result : null;
             PostLocked(RoundMessages.ToMessage(
-                shot.RoundId, new ShotDecidedEvent(shot.Sequence, ShotStatus.Rejected, RankedRejectReasons.NotRunning, shot.TargetId, 0, 0)));
+                shot.RoundId, new ShotDecidedEvent(shot.Sequence, ShotStatus.Rejected, RankedRejectReasons.NotRunning,
+                    shot.TargetId, result?.Hits ?? 0, result?.Misses ?? 0)));
             return;
         }
 
@@ -699,7 +701,7 @@ internal sealed partial class PlayerConnection : ITickable, IFrameSink
         }
 
         var claim = new RankedShotClaim(shot.RoundId, shot.Sequence, shot.TargetId, shot.TargetTick, shot.X, shot.Y);
-        AfterRoundCallLocked(round, round.Shot(arrivalUs, claim));
+        AfterRoundCallLocked(round, round.Shot(arrivalUs, claim, handledUs: ServerClock.NowUs));
     }
 
     /// <summary>A stop for any round but the active one is ignored: an honest client can race the round's end.</summary>
@@ -868,7 +870,18 @@ internal sealed partial class PlayerConnection : ITickable, IFrameSink
         {
             if (_state == ConnectionState.Verifying)
             {
-                if (failure is not null)
+                if (admission is { Blocked: false } && _withdrawnWhileVerifying is null && !_aborted.IsCancellationRequested
+                    && _registry.TrySignIn(steamId, this, identity.Lease, out displaced))
+                {
+                    AcceptLocked(steamId, identity.Session!, admission.Best);
+                    accepted = true;
+                }
+                else if (_registry.IsDraining)
+                {
+                    // The registry can refuse the precommit check or the final sign-in before our drain callback runs.
+                    FailStoppingLocked();
+                }
+                else if (failure is not null)
                 {
                     if (!gaveUp)
                     {
@@ -889,12 +902,6 @@ internal sealed partial class PlayerConnection : ITickable, IFrameSink
                 else if (admission is { Blocked: true })
                 {
                     FailLocked(RankedErrorCodes.Blocked, "this player is blocked");
-                }
-                else if (admission is not null && !_aborted.IsCancellationRequested
-                    && _registry.TrySignIn(steamId, this, identity.Lease, out displaced))
-                {
-                    AcceptLocked(steamId, identity.Session!, admission.Best);
-                    accepted = true;
                 }
                 else
                 {
@@ -928,7 +935,7 @@ internal sealed partial class PlayerConnection : ITickable, IFrameSink
             lock (_gate)
             {
                 return _state == ConnectionState.Verifying && _withdrawnWhileVerifying is null
-                    && !_aborted.IsCancellationRequested && lease.IsCurrent;
+                    && !_aborted.IsCancellationRequested && lease.IsCurrent && !_registry.IsDraining;
             }
         }
 
@@ -1053,13 +1060,12 @@ internal sealed partial class PlayerConnection : ITickable, IFrameSink
     }
 
     /// <summary>
-    /// What a switched connection sends on the channel: round messages, pings, bound (which <see cref="AttachChannel"/>
-    /// enqueues itself, before the switch) and non-closing errors. Every error posted here answers a request; an error
-    /// that closes the connection goes straight to the outbox, so always over WSS.
+    /// A switched connection sends round messages, pings and non-closing errors on the channel.
+    /// Closing errors go straight to the WSS outbox. <see cref="AttachChannel"/> enqueues bound before the switch.
     /// </summary>
     private static bool TravelsOnChannel(RankedServerMessage message) =>
         message is RoundStartingMessage or TargetSpawnedMessage or TargetChangedMessage or ShotDecidedMessage
-            or RoundEndedMessage or PingMessage or BoundMessage or ServerErrorMessage;
+            or RoundEndedMessage or PingMessage or ServerErrorMessage;
 
     /// <summary>An error's message is cut to the channel's limit, so it always fits one channel message.</summary>
     private static byte[] EncodeForChannel(RankedServerMessage message) => RankedCodec.Encode(

@@ -60,7 +60,7 @@ public static class HistoryJson
         HistoryDocument? document;
         try
         {
-            if (PeekSchemaVersion(utf8) > SchemaVersion)
+            if (HasNewerSchema(utf8))
             {
                 return new HistoryParse(HistoryParseKind.NewerSchema, Array.Empty<PracticeSummary>(), null);
             }
@@ -168,14 +168,22 @@ public static class HistoryJson
         return true;
     }
 
-    private static int? PeekSchemaVersion(byte[] utf8)
+    private static bool HasNewerSchema(ReadOnlySpan<byte> utf8)
     {
-        using JsonDocument document = JsonDocument.Parse(utf8, new JsonDocumentOptions { MaxDepth = 8 });
-        return document.RootElement.ValueKind == JsonValueKind.Object
-            && document.RootElement.TryGetProperty("schemaVersion", out JsonElement version)
-            && version.ValueKind == JsonValueKind.Number
-            && version.TryGetInt32(out int value)
-            ? value
-            : null;
+        // A future version may follow deeply nested data. Scan only for a root version, bounded by the
+        // already checked byte count. Deserialization below still enforces depth 8 for supported files.
+        var reader = new Utf8JsonReader(utf8, new JsonReaderOptions { MaxDepth = utf8.Length });
+        while (reader.Read())
+        {
+            if (reader.CurrentDepth == 1 && reader.TokenType == JsonTokenType.PropertyName
+                && reader.ValueTextEquals("schemaVersion"u8) && reader.Read()
+                && reader.TokenType == JsonTokenType.Number && reader.TryGetInt64(out long version)
+                && version > SchemaVersion)
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 }

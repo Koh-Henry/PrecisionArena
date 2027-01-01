@@ -84,7 +84,7 @@ public sealed class LeaderboardCodecTests
         Assert.False(AcceptsIds("[1,0]"));
         Assert.False(AcceptsIds("[18446744073709551616]"));
         Assert.False(AcceptsIds("""["1"]"""));
-        Assert.False(AcceptsIds("[[[[1]]]]"));
+        Assert.False(AcceptsIds("[[1]]"));
         Assert.True(AcceptsPage(""" "entries":[],"yourEntry":null"""));
         Assert.False(AcceptsPage(""" "entries":null,"yourEntry":null"""));
         Assert.False(AcceptsPage(""" "entries":[null],"yourEntry":null"""));

@@ -45,33 +45,27 @@ public class HistoryJsonTests
         Assert.Equal(summaries, parsed.Summaries);
     }
 
-    [Fact]
-    public void Serialize_writes_schema_two_and_schema_one_files_still_load()
-    {
-        Assert.Equal(2, HistoryJson.SchemaVersion);
-        Assert.Contains("\"schemaVersion\": 2", Encoding.UTF8.GetString(HistoryJson.Serialize(new[] { Summaries.Make(1) })));
-
-        string v1 = Encoding.UTF8.GetString(HistoryJson.Serialize(new[] { Summaries.Make(1), Summaries.Make(2, mode: "moving") })).Replace("\"schemaVersion\": 2", "\"schemaVersion\": 1");
-        HistoryParse parsed = HistoryJson.Parse(Encoding.UTF8.GetBytes(v1));
-
-        Assert.Equal(HistoryParseKind.Valid, parsed.Kind);
-        Assert.Equal(2, parsed.Summaries.Count);
-    }
-
     [Theory]
-    [InlineData("chaos")]
-    [InlineData("moving_any")]
-    public void A_schema_one_file_may_not_contain_the_new_modes(string mode)
+    [InlineData("chaos", PracticeMode.Chaos)]
+    [InlineData("moving_any", PracticeMode.MovingAny)]
+    public void A_schema_one_file_may_not_contain_the_new_modes(string mode, PracticeMode practice)
     {
-        string v1 = Encoding.UTF8.GetString(HistoryJson.Serialize(new[] { Summaries.Make(1, mode: mode) })).Replace("\"schemaVersion\": 2", "\"schemaVersion\": 1");
+        PracticeSummary entry = Summaries.Make(1, mode: mode);
+        PracticeSummary played = PracticeSummary.From(Driver.Play(1, practice), DateTimeOffset.UnixEpoch);
+        Assert.Equal((played.RulesetId, played.RulesHash, played.LifetimeTicks), (entry.RulesetId, entry.RulesHash, entry.LifetimeTicks));
+        byte[] v2 = HistoryJson.Serialize(new[] { entry });
+        Assert.Equal(HistoryParseKind.Valid, HistoryJson.Parse(v2).Kind);
 
-        Assert.Equal(HistoryParseKind.Invalid, HistoryJson.Parse(Encoding.UTF8.GetBytes(v1)).Kind);
+        string v1 = Encoding.UTF8.GetString(v2).Replace("\"schemaVersion\": 2", "\"schemaVersion\": 1", StringComparison.Ordinal);
+        HistoryParse rejected = HistoryJson.Parse(Encoding.UTF8.GetBytes(v1));
+        Assert.Equal(HistoryParseKind.Invalid, rejected.Kind);
+        Assert.Contains("schema 1", rejected.Error, StringComparison.Ordinal);
     }
 
     [Fact]
     public void Chaos_entries_keep_the_round_length_as_lifetime_and_moving_any_keeps_its_range()
     {
-        PracticeSummary chaos = Summaries.Make(1, mode: "chaos") with { LifetimeTicks = 7200 };
+        PracticeSummary chaos = Summaries.Make(1, mode: "chaos");
 
         Assert.Null(HistoryJson.Validate(new[] { chaos }));
         Assert.Equal("summaries[0]: lifetimeTicks must be 7200 for chaos", HistoryJson.Validate(new[] { chaos with { LifetimeTicks = 120 } }));
@@ -84,19 +78,38 @@ public class HistoryJsonTests
         Assert.Equal(HistoryParseKind.NewerSchema, HistoryJson.Parse(Encoding.UTF8.GetBytes("""{"schemaVersion": 3, "future": [1, 2]}""")).Kind);
 
     [Theory]
+    [InlineData("""{"schemaVersion":3,"future":[[[[[[[[[0]]]]]]]]]}""")]
+    [InlineData("""{"future":[[[[[[[[[0]]]]]]]]],"schemaVersion":3}""")]
+    [InlineData("""{"schemaVersion":2,"schemaVersion":3,"summaries":[]}""")]
+    [InlineData("""{"schemaVersion":3,"schemaVersion":2,"summaries":[]}""")]
+    public void Any_newer_top_level_version_protects_the_file(string json) =>
+        Assert.Equal(HistoryParseKind.NewerSchema, HistoryJson.Parse(Encoding.UTF8.GetBytes(json)).Kind);
+
+    [Theory]
     [InlineData("""{"schemaVersion": 1, "summaries": [""")]
     [InlineData("""{"schemaVersion": 1, "summaries": [], "extra": 1}""")]
     [InlineData("""{"schemaVersion": 1}""")]
     [InlineData("""{"schemaVersion": 0, "summaries": []}""")]
     [InlineData("""{"schemaVersion": "1", "summaries": []}""")]
     [InlineData("""{"schemaVersion": 1, "summaries": [null]}""")]
+    [InlineData("""{"schemaVersion":2,"summaries":[{"schemaVersion":3}]}""")]
+    [InlineData("""{"schemaVersion":2,"summaries":[],"schemaVersion":2}""")]
     [InlineData("null")]
     public void Malformed_documents_are_invalid(string json) =>
         Assert.Equal(HistoryParseKind.Invalid, HistoryJson.Parse(Encoding.UTF8.GetBytes(json)).Kind);
 
     [Fact]
-    public void Oversized_files_are_invalid_before_parsing() =>
-        Assert.Equal(HistoryParseKind.Invalid, HistoryJson.Parse(new byte[HistoryJson.MaxBytes + 1]).Kind);
+    public void History_accepts_exactly_two_MiB_and_rejects_one_more_byte()
+    {
+        const int limit = 2 * 1024 * 1024;
+        const string empty = """{"schemaVersion":2,"summaries":[]}""";
+        byte[] json = Encoding.UTF8.GetBytes(empty.PadRight(limit));
+        Assert.Equal(HistoryParseKind.Valid, HistoryJson.Parse(json).Kind);
+
+        Array.Resize(ref json, limit + 1);
+        json[^1] = (byte)' ';
+        Assert.Equal(HistoryParseKind.Invalid, HistoryJson.Parse(json).Kind);
+    }
 
     [Theory]
     [MemberData(nameof(InvalidSummaries))]
@@ -188,6 +201,9 @@ public class HistoryStoreTests
         Assert.Equal((HistoryLoadStatus.Corrupt, 0), (loaded.Status, loaded.History.Entries.Count));
         Assert.True(store.WritesEnabled);
         Assert.Single(_files.List(Dir, HistoryStore.FileName + ".corrupt-*"));
+        Assert.True(store.Save(loaded.History).Saved);
+        Assert.True(store.Save(loaded.History).Saved);
+        Assert.Equal("also bad"u8.ToArray(), _files.Files[store.BackupPath + ".corrupt-20261117T200000000Z"]);
     }
 
     [Fact]
@@ -219,6 +235,110 @@ public class HistoryStoreTests
         Assert.False(saved.Saved);
         Assert.Single(_files.Files);
         Assert.Equal(newer, _files.Files.Values.Single());
+    }
+
+    [Fact]
+    public void Saving_without_a_prior_load_still_protects_a_future_backup()
+    {
+        HistoryStore store = Store();
+        Put(Main, Summaries.Make(1));
+        byte[] future = """{"schemaVersion":3}"""u8.ToArray();
+        _files.Files[store.BackupPath] = future;
+
+        Assert.False(store.Save(new PracticeHistory()).Saved);
+        Assert.Equal(future, _files.Files[store.BackupPath]);
+        Assert.Equal(1L, Assert.Single(HistoryJson.Parse(_files.Files[Main]).Summaries).RoundId);
+    }
+
+    [Theory]
+    [InlineData(false, 0)]
+    [InlineData(true, 0)]
+    [InlineData(false, 1)]
+    [InlineData(true, 1)]
+    public void A_deep_future_file_is_safe_in_either_position_even_at_the_read_limit(bool inBackup, int extraBytes)
+    {
+        const int limit = 2 * 1024 * 1024;
+        string nested = new string('[', 100) + "1" + new string(']', 100);
+        byte[] future = Encoding.UTF8.GetBytes($$"""{"future":{{nested}},"schemaVersion":3}""".PadRight(limit + extraBytes));
+        byte[] current = HistoryJson.Serialize(new[] { Summaries.Make(1) });
+        HistoryStore store = Store();
+        _files.Files[Main] = inBackup ? current : future;
+        _files.Files[store.BackupPath] = inBackup ? future : current;
+
+        HistoryLoadResult loaded = store.Load();
+
+        if (extraBytes == 0)
+        {
+            Assert.Equal(HistoryLoadStatus.NewerSchema, loaded.Status);
+        }
+        else
+        {
+            Assert.DoesNotContain("read " + Path.GetFileName(inBackup ? store.BackupPath : Main), _files.Operations);
+        }
+
+        if (inBackup)
+        {
+            Assert.Equal(1L, Assert.Single(loaded.History.Entries).RoundId);
+        }
+
+        Assert.False(store.WritesEnabled);
+        Assert.False(store.Save(loaded.History).Saved);
+        Assert.Equal(inBackup ? current : future, _files.Files[Main]);
+        Assert.Equal(inBackup ? future : current, _files.Files[store.BackupPath]);
+        Assert.Equal(2, _files.Files.Count);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void An_invalid_backup_must_be_copied_aside_before_rotation(bool canCopy)
+    {
+        HistoryStore store = Store();
+        byte[] current = HistoryJson.Serialize(new[] { Summaries.Make(1) });
+        byte[] bad = """{"unknown":"possibly truncated" """u8.ToArray();
+        _files.Files[Main] = current;
+        _files.Files[store.BackupPath] = bad;
+        _files.Fault = (op, _) => op == "copy" && !canCopy ? new IOException("disk full") : null;
+
+        HistoryLoadResult loaded = store.Load();
+        Assert.Equal(1L, Assert.Single(loaded.History.Entries).RoundId);
+        loaded.History.Add(Summaries.Make(2));
+        Assert.Equal(canCopy, store.Save(loaded.History).Saved);
+        if (canCopy)
+        {
+            Assert.Equal(bad, _files.Files[store.BackupPath + ".corrupt-20261117T200000000Z"]);
+            Assert.Equal(current, _files.Files[store.BackupPath]);
+        }
+        else
+        {
+            Assert.False(store.WritesEnabled);
+            Assert.Equal(current, _files.Files[Main]);
+            Assert.Equal(bad, _files.Files[store.BackupPath]);
+        }
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void An_unreadable_backup_leaves_valid_main_visible_but_disables_saves(bool denied)
+    {
+        HistoryStore store = Store();
+        Put(Main, Summaries.Make(1));
+        Put(store.BackupPath, Summaries.Make(2));
+        _files.Fault = (op, path) => op == "read" && path == store.BackupPath
+            ? denied ? new UnauthorizedAccessException("denied") : new IOException("locked")
+            : null;
+
+        HistoryLoadResult loaded = store.Load();
+
+        Assert.Equal(HistoryLoadStatus.Loaded, loaded.Status);
+        Assert.Equal(1L, Assert.Single(loaded.History.Entries).RoundId);
+        Assert.Contains("backup", loaded.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains(denied ? "denied" : "locked", loaded.Message, StringComparison.Ordinal);
+        Assert.Contains("will not be saved", loaded.Message, StringComparison.Ordinal);
+        Assert.False(store.WritesEnabled);
+        Assert.False(store.Save(loaded.History).Saved);
+        Assert.Equal(new[] { "read practice_history_v1.json", "read practice_history_v1.json.bak" }, _files.Operations);
     }
 
     [Fact]
@@ -286,9 +406,47 @@ public class HistoryStoreTests
     [Fact]
     public void An_oversized_main_file_is_treated_as_corrupt()
     {
-        _files.Files[Main] = new byte[HistoryJson.MaxBytes + 1];
+        _files.Files[Main] = Encoding.UTF8.GetBytes("""{"schemaVersion":2,"summaries":[]}""".PadRight(2 * 1024 * 1024 + 1));
 
         Assert.Equal(HistoryLoadStatus.Corrupt, Store().Load().Status);
+        Assert.DoesNotContain("read " + HistoryStore.FileName, _files.Operations);
+    }
+
+    [Fact]
+    public void An_oversized_main_still_allows_read_only_recovery_from_a_good_backup()
+    {
+        HistoryStore store = Store();
+        _files.Files[Main] = new byte[HistoryJson.MaxBytes + 1];
+        Put(store.BackupPath, Summaries.Make(42));
+
+        HistoryLoadResult loaded = store.Load();
+
+        Assert.Equal(HistoryLoadStatus.RecoveredFromBackup, loaded.Status);
+        Assert.Equal(42L, Assert.Single(loaded.History.Entries).RoundId);
+        Assert.Contains("2 MiB", loaded.Message, StringComparison.Ordinal);
+        Assert.False(store.Save(loaded.History).Saved);
+        Assert.Equal("read practice_history_v1.json.bak", Assert.Single(_files.Operations));
+    }
+
+    [Fact]
+    public void A_failed_replace_and_temp_cleanup_leave_both_good_copies_and_report_the_replace_error()
+    {
+        HistoryStore store = Store();
+        Put(Main, Summaries.Make(2));
+        Put(store.BackupPath, Summaries.Make(1));
+        HistoryLoadResult loaded = store.Load();
+        loaded.History.Add(Summaries.Make(3));
+        _files.Fault = (op, _) => op switch
+        {
+            "replace" => new IOException("replace failed"),
+            "delete" => new UnauthorizedAccessException("cleanup failed"),
+            _ => null,
+        };
+
+        Assert.Equal(SaveResult.Failed("replace failed"), store.Save(loaded.History));
+        Assert.Contains("delete " + HistoryStore.FileName + ".tmp", _files.Operations);
+        Assert.Equal(2L, Assert.Single(HistoryJson.Parse(_files.Files[Main]).Summaries).RoundId);
+        Assert.Equal(1L, Assert.Single(HistoryJson.Parse(_files.Files[store.BackupPath]).Summaries).RoundId);
     }
 
     [Fact]
@@ -374,6 +532,66 @@ public class RecorderTests
         Assert.False(outcome.Saved);
         Assert.Equal("Not saved: disk full", outcome.Message);
         Assert.Single(recorder.History.Entries);
+    }
+
+    [Fact]
+    public void Repeated_delivery_retries_unsaved_history_without_writing_a_second_replay()
+    {
+        PracticeRecorder recorder = Recorder();
+        CompletedRound round = Driver.Play(1);
+        string main = Path.Combine("data", HistoryStore.FileName);
+        _files.Fault = (op, path) => op == "write" && path == main + ".tmp" ? new IOException("disk full") : null;
+
+        RecordOutcome first = recorder.Record(round, At, saveReplay: true);
+        RecordOutcome failed = recorder.Record(round, At.AddSeconds(1), saveReplay: true);
+
+        Assert.False(first.Saved);
+        Assert.False(failed.Saved);
+        Assert.Equal("Not saved: disk full", failed.Message);
+        Assert.False(_files.Exists(main));
+        _files.Fault = null;
+        RecordOutcome retried = recorder.Record(round, At.AddSeconds(2), saveReplay: true);
+
+        Assert.True(retried.Saved);
+        Assert.False(retried.NewPersonalBest);
+        Assert.Equal(first.Summary, retried.Summary);
+        Assert.Equal(first.Summary, Assert.Single(HistoryJson.Parse(_files.Files[main]).Summaries));
+        Assert.Single(_files.List(Path.Combine("data", "replays"), "*.json"));
+        Assert.Single(_files.Operations, op => op.StartsWith("write ", StringComparison.Ordinal) && op.EndsWith("-1.json.tmp", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void A_later_successful_save_includes_pending_rounds_and_restores_duplicate_no_op()
+    {
+        PracticeRecorder recorder = Recorder();
+        CompletedRound round = Driver.Play(1);
+        _files.Fault = (op, _) => op == "write" ? new IOException("disk full") : null;
+        Assert.False(recorder.Record(round, At, saveReplay: false).Saved);
+        _files.Fault = null;
+
+        Assert.True(recorder.Record(Driver.Play(2), At.AddMinutes(1), saveReplay: false).Saved);
+        int operations = _files.Operations.Count;
+        Assert.True(recorder.Record(round, At, saveReplay: true).Saved);
+
+        Assert.Equal(operations, _files.Operations.Count);
+        byte[] history = _files.Files[Path.Combine("data", HistoryStore.FileName)];
+        Assert.Equal(new long[] { 1, 2 }, HistoryJson.Parse(history).Summaries.Select(s => s.RoundId));
+    }
+
+    [Fact]
+    public void A_different_summary_with_the_same_round_id_is_not_reported_as_saved()
+    {
+        PracticeRecorder recorder = Recorder();
+        RecordOutcome first = recorder.Record(Driver.Play(1), At, saveReplay: true);
+        int operations = _files.Operations.Count;
+
+        RecordOutcome conflict = recorder.Record(Driver.Play(1, hits: 2), At.AddMinutes(1), saveReplay: true);
+
+        Assert.False(conflict.Saved);
+        Assert.Contains("round ID", conflict.Message, StringComparison.Ordinal);
+        Assert.False(conflict.NewPersonalBest);
+        Assert.Equal(first.Summary, Assert.Single(recorder.History.Entries));
+        Assert.Equal(operations, _files.Operations.Count);
     }
 
     [Fact]

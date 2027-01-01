@@ -482,8 +482,14 @@ internal static class ServerMode
                     case "submit":
                         byte[] ticket = Convert.FromHexString(parts[1]);
                         var steamId = new CSteamID(ulong.Parse(parts[2], CultureInfo.InvariantCulture));
-                        begun[steamId.m_SteamID] = DateTime.UtcNow;
+                        DateTime attemptedAt = DateTime.UtcNow;
                         EBeginAuthSessionResult result = SteamGameServer.BeginAuthSession(ticket, ticket.Length, steamId);
+                        if (result == EBeginAuthSessionResult.k_EBeginAuthSessionResultOK)
+                        {
+                            // A rejected duplicate leaves the original session and its timing intact.
+                            begun[steamId.m_SteamID] = attemptedAt;
+                        }
+
                         Log.Line($"BeginAuthSession steamId={steamId.m_SteamID} len={ticket.Length} sha256[0..6]={Log.Short(ticket)} -> {result} ({(int)result})");
                         break;
                     case "end":

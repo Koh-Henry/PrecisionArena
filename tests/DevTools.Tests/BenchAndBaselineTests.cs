@@ -175,18 +175,20 @@ public class BaselineReportTests
         Assert.Contains("| Motion events / dropped | 10 / 0 |", md, StringComparison.Ordinal);
         Assert.Contains("| Gen0 / Gen2 collections per round (max) | 2 / 0 |", md, StringComparison.Ordinal);
         Assert.Contains("| Render CPU / GPU P99 µs | unavailable |", md, StringComparison.Ordinal);
-        Assert.Contains("| Pumps by ticks advanced | 1:10 33+:4 |", md, StringComparison.Ordinal);
+        Assert.Contains("| Pumps by ticks advanced | 1:5 33+:2 |", md, StringComparison.Ordinal);
+        Assert.DoesNotContain("| Pumps by ticks advanced | 1:10 33+:4 |", md, StringComparison.Ordinal);
         Assert.Contains("| Process P50 µs | P95 | P99 | Max |", md, StringComparison.Ordinal);
         Assert.Contains("| 0 | 0 | 510 | 600 | 600 | 600 |", md, StringComparison.Ordinal);
         Assert.DoesNotContain("WARNING", md, StringComparison.Ordinal);
     }
 
     [Fact]
-    public void Flags_mixed_options_and_failed_consistency()
+    public void Reports_mixed_options_and_input_consistency_separately()
     {
         using var dir = new TempDir();
         Save(dir, "B2", Report(1, "moving_click_v1", "samples", false, new long[] { 3_000 }, vsync: "Disabled"));
         Save(dir, "B2", Report(2, "moving_click_v1", "samples", true, new long[] { 3_000 }));
+        Save(dir, "B2", Report(3, "moving_click_v1", "samples", true, [3_000], vsync: "Disabled"));
         Directory.CreateDirectory(Path.Combine(dir.Path, "B9"));
 
         string md = BaselineReport.Build(dir.Path);
@@ -194,7 +196,62 @@ public class BaselineReportTests
 
         Assert.Contains("WARNING: mixed options in one configuration", md, StringComparison.Ordinal);
         Assert.Contains("| Input consistency | FAILED in 1 of 2 rounds |", md, StringComparison.Ordinal);
+        Assert.Contains("| Input consistency | holds in all 1 rounds |", md, StringComparison.Ordinal);
         Assert.Contains("## B9\n\nNo reports.", md, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_slow_custom_ruleset_cannot_pass_by_sharing_frames_with_a_faster_ruleset()
+    {
+        using var dir = new TempDir();
+        var fast = Report(1, "custom_practice", "timing", null, Enumerable.Repeat(4_000L, 100).ToArray());
+        var slow = Report(2, "custom_practice", "timing", null, [8_000]) with { RulesHash = new string('d', 64) };
+        Save(dir, "B1", fast);
+        Save(dir, "B1", slow with { Pumps = slow.Pumps with { DurationUs = Hist(1_200) } });
+
+        string md = BaselineReport.Build(dir.Path);
+        MarkdownTables.AssertWellFormed(md);
+        string[] groups = md.Split("\nRules hash ", StringSplitOptions.None);
+        string fastGroup = Assert.Single(groups, g => g.Contains(fast.RulesHash, StringComparison.Ordinal));
+        string slowGroup = Assert.Single(groups, g => g.Contains(slow.RulesHash, StringComparison.Ordinal));
+        Assert.Contains("| custom_practice | 1 | 4000 | 4000 | 4000 | 4000 | yes |", fastGroup, StringComparison.Ordinal);
+        Assert.Contains("| custom_practice | 1 | 8000 | 8000 | 8000 | 8000 | no |", slowGroup, StringComparison.Ordinal);
+        Assert.Contains("| Pump P50 / P99 / max µs | 1200 / 1200 / 1200 |", slowGroup, StringComparison.Ordinal);
+        Assert.DoesNotContain("| custom_practice | 2 |", md, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("GTX", 240)]
+    [InlineData("RTX", 144)]
+    public void A_change_of_adapter_or_refresh_rate_keeps_the_slow_environment_visible(string adapter, int hz)
+    {
+        using var dir = new TempDir();
+        Save(dir, "B1", Report(1, "moving_click_v1", "timing", null, Enumerable.Repeat(4_000L, 100).ToArray()));
+        var slow = Report(2, "moving_click_v1", "timing", null, [8_000]);
+        Save(dir, "B1", slow with { Environment = slow.Environment with { Adapter = adapter, RefreshHz = hz } });
+
+        string md = BaselineReport.Build(dir.Path);
+        Assert.Contains("WARNING: mixed options in one configuration", md, StringComparison.Ordinal);
+        string[] groups = md.Split("\n### ", StringSplitOptions.None);
+        string fastGroup = Assert.Single(groups, g => g.StartsWith("Adapter RTX (NVIDIA), driver opengl3, refresh 240 Hz", StringComparison.Ordinal));
+        string slowGroup = Assert.Single(groups, g => g.StartsWith($"Adapter {adapter} (NVIDIA), driver opengl3, refresh {hz} Hz", StringComparison.Ordinal));
+        Assert.Contains("| moving_click_v1 | 1 | 4000 | 4000 | 4000 | 4000 | yes |", fastGroup, StringComparison.Ordinal);
+        Assert.Contains("| moving_click_v1 | 1 | 8000 | 8000 | 8000 | 8000 | no |", slowGroup, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Comparable_rounds_share_percentiles_even_when_startup_time_varies()
+    {
+        using var dir = new TempDir();
+        Save(dir, "B1", Report(1, "moving_click_v1", "timing", null, Enumerable.Repeat(4_000L, 100).ToArray()));
+        var second = Report(2, "moving_click_v1", "timing", null, [8_000]);
+        Save(dir, "B1", second with { Environment = second.Environment with { StartupMs = 950 } });
+
+        string md = BaselineReport.Build(dir.Path);
+        Assert.DoesNotContain("WARNING", md, StringComparison.Ordinal);
+        Assert.Contains("startup 900/950 ms", md, StringComparison.Ordinal);
+        Assert.Contains("| moving_click_v1 | 2 | 4100 | 4100 | 4100 | 8000 | yes |", md, StringComparison.Ordinal);
+        Assert.Contains("| Pumps by ticks advanced | 1:10 33+:4 |", md, StringComparison.Ordinal);
     }
 
     [Fact]

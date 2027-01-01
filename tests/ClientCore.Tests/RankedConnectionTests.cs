@@ -36,7 +36,7 @@ public class RankedConnectionTests
         public static (FakeRankedTransport, RankedConnection) Connection()
         {
             var transport = new FakeRankedTransport();
-            return (transport, new RankedConnection(transport, new FakeClock()));
+            return (transport, new RankedConnection(transport));
         }
     }
 
@@ -76,6 +76,15 @@ public class RankedConnectionTests
     }
 
     [Fact]
+    public void Failed_connection_setup_releases_the_transport()
+    {
+        var failure = new InvalidOperationException("cannot subscribe");
+        var transport = new FakeRankedTransport { SubscribeFailure = failure };
+        Assert.Same(failure, Assert.Throws<InvalidOperationException>(() => new RankedConnection(transport)));
+        Assert.True(transport.Disposed);
+    }
+
+    [Fact]
     public async Task SignIn_sends_hello_with_the_identity_and_claims()
     {
         var (transport, connection) = Fakes.Connection();
@@ -90,11 +99,32 @@ public class RankedConnectionTests
     }
 
     [Fact]
+    public async Task A_welcome_for_a_different_player_never_publishes_ready()
+    {
+        var (transport, connection) = Fakes.Connection();
+        using var owner = connection;
+        var identity = Identity();
+        var signIn = connection.SignInAsync(Fakes.Endpoint, identity, "b1", "none", default);
+        var hello = Assert.IsType<HelloMessage>(await transport.NextSentAsync());
+        transport.Deliver(Fakes.Welcome with { SteamId = hello.SteamId + 1 });
+
+        Assert.NotEqual(RankedConnectionState.Ready, connection.State);
+        Assert.Null(connection.Welcome);
+        // A second welcome must not revive a refused sign-in while its continuation is pending.
+        transport.Deliver(Fakes.Welcome);
+        var failure = await Assert.ThrowsAsync<RankedSignInException>(() => signIn.WaitAsync(TimeSpan.FromSeconds(5)));
+        Assert.Equal(RankedErrorCodes.AuthFailed, failure.Code);
+        Assert.Equal(RankedConnectionState.Closed, connection.State);
+        Assert.Null(connection.Welcome);
+        Assert.Equal(1, identity.Cancels);
+    }
+
+    [Fact]
     public async Task Old_wire_cannot_award_memory_only_results()
     {
         var clock = new FakeClock();
         var transport = new FakeRankedTransport();
-        using var connection = new RankedConnection(transport, clock);
+        using var connection = new RankedConnection(transport);
         using var session = new RankedSessionClient(connection, clock);
         var ends = new List<SessionResultDto>();
         session.Completed += ends.Add;
@@ -177,6 +207,20 @@ public class RankedConnectionTests
     }
 
     [Fact]
+    public async Task Ticket_dispatch_preserves_the_environment_code_and_releases_the_unused_transport()
+    {
+        var (transport, connection) = Fakes.Connection();
+        var identity = new ThrowingTicketIdentity(new RankedEnvironmentException(RankedEnvironmentException.AuthenticationUnavailable));
+        var failure = await Assert.ThrowsAsync<RankedSignInException>(() =>
+            connection.SignInAsync(Fakes.Endpoint, identity, "b1", "none", default));
+
+        Assert.Equal(RankedEnvironmentException.AuthenticationUnavailable, failure.Code);
+        Assert.Equal(RankedConnectionState.Closed, connection.State);
+        Assert.True(transport.Disposed);
+        Assert.Equal(0, identity.Cancels);
+    }
+
+    [Fact]
     public async Task SignIn_fails_when_the_transport_closes_before_the_welcome()
     {
         var (transport, connection) = Fakes.Connection();
@@ -208,11 +252,15 @@ public class RankedConnectionTests
     {
         var (transport, connection) = Fakes.Connection();
         var ticket = new TaskCompletionSource<byte[]>(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var owner = connection;
+        var ticketReadyAtConnect = new List<bool>();
+        transport.OnConnect = () => ticketReadyAtConnect.Add(ticket.Task.IsCompletedSuccessfully);
         var signIn = connection.SignInAsync(Fakes.Endpoint, new PendingTicketIdentity(ticket.Task), "b1", "none", default);
         Assert.Empty(transport.Sent);
 
         ticket.SetResult(new byte[] { 0x0a, 0x0b });
         var hello = Assert.IsType<HelloMessage>(await transport.NextSentAsync());
+        Assert.True(Assert.Single(ticketReadyAtConnect));
         Assert.Equal("0a0b", hello.Ticket);
         transport.Deliver(Fakes.Welcome);
         Assert.Same(Fakes.Welcome, await signIn);
@@ -224,10 +272,13 @@ public class RankedConnectionTests
         var (transport, connection) = Fakes.Connection();
         var ticket = new TaskCompletionSource<byte[]>(TaskCreationOptions.RunContinuationsAsynchronously);
         var identity = new PendingTicketIdentity(ticket.Task);
+        bool connected = false;
+        transport.OnConnect = () => connected = true;
         using var cts = new CancellationTokenSource();
         var signIn = connection.SignInAsync(Fakes.Endpoint, identity, "b1", "none", cts.Token);
         cts.Cancel();
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => signIn);
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => signIn.WaitAsync(TimeSpan.FromSeconds(5)));
+        Assert.False(connected);
         Assert.Empty(transport.Sent);
         Assert.True(transport.Disposed);
         Assert.Equal(RankedConnectionState.Closed, connection.State);

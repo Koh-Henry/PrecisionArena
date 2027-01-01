@@ -68,6 +68,22 @@ public class ConnectionRegistryTests
     }
 
     [Fact]
+    public void A_replacement_verified_before_drain_cannot_take_the_incumbents_registration_during_drain()
+    {
+        var registry = new ConnectionRegistry<Connection>(64, 4, 32);
+        var incumbent = new Connection();
+        Assert.True(registry.TrySignIn(Player, incumbent, new SignInLease(true), out _));
+        var replacement = new SignInLease(true);
+
+        registry.BeginDrain();
+
+        Assert.True(replacement.IsCurrent);
+        Assert.False(registry.TrySignIn(Player, new Connection(), replacement, out var displaced));
+        Assert.Null(displaced);
+        Assert.Same(incumbent, registry.SignedInConnection(Player));
+    }
+
+    [Fact]
     public async Task When_no_rounds_completes_once_the_last_round_ends()
     {
         var registry = new ConnectionRegistry<Connection>(64, 4, 32);
@@ -202,8 +218,11 @@ public class ConnectionRegistryTests
         var a = new Connection();
         var b = new Connection();
 
-        Assert.Null(registry.SignIn(Player, a));
-        Assert.Same(a, registry.SignIn(Player, b));
+        Assert.True(registry.TrySignIn(Player, a, new SignInLease(true), out var first));
+        Assert.Null(first);
+        Assert.True(registry.TrySignIn(Player, b, new SignInLease(true), out var displaced));
+        Assert.Same(a, displaced);
+        Assert.Same(b, registry.SignedInConnection(Player));
     }
 
     [Fact]
@@ -212,13 +231,12 @@ public class ConnectionRegistryTests
         var registry = new ConnectionRegistry<Connection>(64, 4, 32);
         var a = new Connection();
         var b = new Connection();
-        var c = new Connection();
-        registry.SignIn(Player, a);
-        registry.SignIn(Player, b);
+        Assert.True(registry.TrySignIn(Player, a, new SignInLease(true), out _));
+        Assert.True(registry.TrySignIn(Player, b, new SignInLease(true), out _));
 
         registry.SignOut(Player, a);
 
-        Assert.Same(b, registry.SignIn(Player, c));
+        Assert.Same(b, registry.SignedInConnection(Player));
     }
 
     [Fact]
@@ -226,11 +244,11 @@ public class ConnectionRegistryTests
     {
         var registry = new ConnectionRegistry<Connection>(64, 4, 32);
         var a = new Connection();
-        registry.SignIn(Player, a);
+        Assert.True(registry.TrySignIn(Player, a, new SignInLease(true), out _));
 
         registry.SignOut(Player, a);
 
-        Assert.Null(registry.SignIn(Player, new Connection()));
+        Assert.Null(registry.SignedInConnection(Player));
     }
 
     [Theory]

@@ -1,5 +1,6 @@
 using System;
 using System.Buffers;
+using System.IO;
 using System.Net;
 using System.Net.Http;
 using System.Net.Sockets;
@@ -14,10 +15,9 @@ using PrecisionArena.Server;
 namespace PrecisionArena.Ranked.TestSupport;
 
 /// <summary>
-/// A bare WebSocket client for driving the server frame by frame. It accepts any certificate: these tests are
-/// about the server. A background loop reads every frame; pings are answered and skipped while
-/// <see cref="AutoPong"/> is on, a <c>channelOffer</c> waits for <see cref="OfferAsync"/>, and everything else waits
-/// for <see cref="ReceiveAsync{T}"/>.
+/// A bare WebSocket client for driving the server frame by frame. It accepts any certificate. A background loop
+/// answers and skips pings while <see cref="AutoPong"/> is on. By default offers wait for <see cref="OfferAsync"/>
+/// and everything else waits for <see cref="ReceiveAsync{T}"/>.
 /// </summary>
 public sealed class RawRankedClient : IAsyncDisposable
 {
@@ -27,13 +27,15 @@ public sealed class RawRankedClient : IAsyncDisposable
     private readonly SemaphoreSlim _sendLock = new(1, 1);
     private readonly Channel<Received> _inbox = Channel.CreateUnbounded<Received>();
     private readonly Channel<ChannelOfferMessage> _offers = Channel.CreateUnbounded<ChannelOfferMessage>();
+    private readonly bool _separateOffers;
     private readonly Task _receiving;
     private volatile bool _autoPong = true;
     private int _disposed;
 
-    private RawRankedClient(ClientWebSocket socket)
+    private RawRankedClient(ClientWebSocket socket, bool separateOffers)
     {
         _socket = socket;
+        _separateOffers = separateOffers;
         _receiving = ReceiveLoopAsync();
     }
 
@@ -49,9 +51,10 @@ public sealed class RawRankedClient : IAsyncDisposable
 
     /// <summary>
     /// Connects to the server on loopback. With <paramref name="sourceAddress"/> (any 127.x.x.x) the connection comes
-    /// from that address, so the server sees a different client address.
+    /// from that address, so the server sees a different client address. Set <paramref name="separateOffers"/> to false
+    /// to read offers in wire order with the other messages via <see cref="ReceiveAsync{T}"/>.
     /// </summary>
-    public static async Task<RawRankedClient> ConnectAsync(int port, IPAddress? sourceAddress = null)
+    public static async Task<RawRankedClient> ConnectAsync(int port, IPAddress? sourceAddress = null, bool separateOffers = true)
     {
         var socket = new ClientWebSocket();
         socket.Options.KeepAliveInterval = TimeSpan.Zero;
@@ -93,12 +96,14 @@ public sealed class RawRankedClient : IAsyncDisposable
             throw;
         }
 
-        return new RawRankedClient(socket);
+        return new RawRankedClient(socket, separateOffers);
     }
 
     public Task SendAsync(RankedClientMessage message) => SendFrameAsync(RankedCodec.Encode(message), WebSocketMessageType.Text);
 
-    public Task SendRawAsync(string text) => SendFrameAsync(Encoding.UTF8.GetBytes(text), WebSocketMessageType.Text);
+    /// <summary>Optionally split the message at a byte offset, including an empty final continuation at the end.</summary>
+    public Task SendRawAsync(string text, int? splitAfterBytes = null) =>
+        SendFrameAsync(Encoding.UTF8.GetBytes(text), WebSocketMessageType.Text, splitAfterBytes);
 
     public Task SendBinaryAsync(byte[] bytes) => SendFrameAsync(bytes, WebSocketMessageType.Binary);
 
@@ -117,6 +122,11 @@ public sealed class RawRankedClient : IAsyncDisposable
         }
         catch (ChannelClosedException)
         {
+            if (_socket.CloseStatus is null)
+            {
+                throw new EndOfStreamException($"the connection dropped before a {typeof(T).Name} arrived");
+            }
+
             throw new InvalidOperationException($"the connection closed ({_socket.CloseStatus}) before a {typeof(T).Name} arrived");
         }
 
@@ -126,12 +136,15 @@ public sealed class RawRankedClient : IAsyncDisposable
             return message;
         }
 
-        throw new InvalidOperationException(received.Message is null
-            ? $"expected {typeof(T).Name}, but the server sent a bad frame: {received.Error}"
-            : $"expected {typeof(T).Name}, but received {received.Message}");
+        if (received.Message is null)
+        {
+            throw new InvalidDataException($"expected {typeof(T).Name}, but the server sent a bad frame: {received.Error}");
+        }
+
+        throw new InvalidCastException($"expected {typeof(T).Name}, but received {received.Message.GetType().Name}");
     }
 
-    /// <summary>The next <c>channelOffer</c>, which never reaches <see cref="ReceiveAsync{T}"/>; a timeout or a close throws.</summary>
+    /// <summary>The next <c>channelOffer</c> when offers are read separately; a timeout or a close throws.</summary>
     public async Task<ChannelOfferMessage> OfferAsync(TimeSpan timeout)
     {
         using var cancel = new CancellationTokenSource(timeout);
@@ -149,16 +162,18 @@ public sealed class RawRankedClient : IAsyncDisposable
         }
     }
 
+    public static HelloMessage Hello(ulong steamId, byte[]? ticket = null) => new()
+    {
+        ProtocolVersion = RankedProtocol.Version,
+        BuildId = "integration-test",
+        ProtectionStatus = "none",
+        SteamId = steamId,
+        Ticket = Convert.ToHexStringLower(ticket ?? FakeIdentityVerifier.TicketFor(steamId)),
+    };
+
     public async Task<WelcomeMessage> SignInAsync(ulong steamId)
     {
-        await SendAsync(new HelloMessage
-        {
-            ProtocolVersion = RankedProtocol.Version,
-            BuildId = "raw-ranked-client",
-            ProtectionStatus = "none",
-            SteamId = steamId,
-            Ticket = Convert.ToHexStringLower(FakeIdentityVerifier.TicketFor(steamId)),
-        });
+        await SendAsync(Hello(steamId) with { BuildId = "raw-ranked-client" });
         return await ReceiveAsync<WelcomeMessage>(TimeSpan.FromSeconds(5));
     }
 
@@ -167,6 +182,18 @@ public sealed class RawRankedClient : IAsyncDisposable
     {
         await _receiving.WaitAsync(timeout);
         return _socket.CloseStatus;
+    }
+
+    /// <summary>The next thing in the inbox must be its end. Even an undecodable frame fails this check.</summary>
+    public async Task<WebSocketCloseStatus?> ReceiveCloseAsync(TimeSpan timeout)
+    {
+        var status = await WaitForCloseAsync(timeout);
+        if (_inbox.Reader.TryPeek(out var pending))
+        {
+            throw new InvalidDataException($"expected WebSocket close, but received {pending.Message?.GetType().Name ?? pending.Error}");
+        }
+
+        return status;
     }
 
     /// <summary>Closes the connection; calling it again does nothing.</summary>
@@ -189,12 +216,17 @@ public sealed class RawRankedClient : IAsyncDisposable
         _sendLock.Dispose();
     }
 
-    private async Task SendFrameAsync(byte[] bytes, WebSocketMessageType type)
+    private async Task SendFrameAsync(byte[] bytes, WebSocketMessageType type, int? splitAfterBytes = null)
     {
         await _sendLock.WaitAsync();
         try
         {
-            await _socket.SendAsync(bytes.AsMemory(), type, endOfMessage: true, CancellationToken.None);
+            if (splitAfterBytes is int split)
+            {
+                await _socket.SendAsync(bytes.AsMemory(0, split), type, endOfMessage: false, CancellationToken.None);
+            }
+
+            await _socket.SendAsync(bytes.AsMemory(splitAfterBytes ?? 0), type, endOfMessage: true, CancellationToken.None);
         }
         finally
         {
@@ -276,7 +308,7 @@ public sealed class RawRankedClient : IAsyncDisposable
             return;
         }
 
-        if (decoded.Message is ChannelOfferMessage offer)
+        if (_separateOffers && decoded.Message is ChannelOfferMessage offer)
         {
             _offers.Writer.TryWrite(offer);
             return;

@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Globalization;
 using System.IO;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -76,7 +75,7 @@ public sealed record MemorySection(MemorySnapshot Start, MemorySnapshot End);
 
 public sealed record RenderSection(HistogramSummary CpuUs, HistogramSummary GpuUs);
 
-/// <summary>Schema v1. Holds nothing that is not already in history or the replay, apart from the input samples.</summary>
+/// <summary>Schema v2 local report with optional input samples.</summary>
 public sealed record DiagnosticsReport(
     int SchemaVersion,
     long RoundId,
@@ -124,19 +123,27 @@ public static class DiagnosticsSerializer
             throw new InvalidDataException("the report is larger than 8 MiB");
         }
 
-        DiagnosticsReport? report;
         try
         {
-            report = JsonSerializer.Deserialize<DiagnosticsReport>(utf8, Options);
+            // Older environments omit cursor settings that the v2 constructor requires.
+            using JsonDocument document = JsonDocument.Parse(utf8, new JsonDocumentOptions
+            {
+                MaxDepth = Options.MaxDepth,
+                AllowDuplicateProperties = Options.AllowDuplicateProperties,
+            });
+            JsonElement root = document.RootElement;
+            if (root.ValueKind == JsonValueKind.Object && root.TryGetProperty("schemaVersion", out JsonElement version)
+                && version.ValueKind == JsonValueKind.Number && version.TryGetInt32(out int value) && value != SchemaVersion)
+            {
+                throw new InvalidDataException($"schemaVersion {value} is not supported");
+            }
+
+            return root.Deserialize<DiagnosticsReport>(Options) ?? throw new InvalidDataException("the report is null");
         }
         catch (JsonException ex)
         {
             throw new InvalidDataException(ex.Message, ex);
         }
-
-        return report is null ? throw new InvalidDataException("the report is null")
-            : report.SchemaVersion != SchemaVersion ? throw new InvalidDataException($"schemaVersion {report.SchemaVersion} is not supported")
-            : report;
     }
 }
 
@@ -162,42 +169,9 @@ public sealed class DiagnosticsArchive
     public SaveResult Save(DiagnosticsReport report, DateTimeOffset at)
     {
         ArgumentNullException.ThrowIfNull(report);
-        string path = Path.Combine(_directory, string.Create(CultureInfo.InvariantCulture, $"{at.UtcDateTime:yyyyMMddTHHmmssfffZ}-{report.RoundId}.json"));
-        string temp = path + ".tmp";
-        try
-        {
-            byte[] bytes = DiagnosticsSerializer.Serialize(report);
-            if (bytes.Length > DiagnosticsSerializer.MaxBytes)
-            {
-                return SaveResult.Failed("the diagnostics report is larger than 8 MiB");
-            }
-
-            _files.CreateDirectory(_directory);
-            _files.WriteFlushed(temp, bytes);
-            _files.Move(temp, path, overwrite: true);
-            IReadOnlyList<string> saved = _files.List(_directory, "*.json");
-            for (int i = 0; i < saved.Count - MaxFiles; i++)
-            {
-                _files.Delete(saved[i]);
-            }
-
-            return SaveResult.Ok;
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            try
-            {
-                if (_files.Exists(temp))
-                {
-                    _files.Delete(temp);
-                }
-            }
-            catch (Exception cleanup) when (cleanup is IOException or UnauthorizedAccessException)
-            {
-                // The temp name is unique per round, so a leftover never blocks a later save.
-            }
-
-            return SaveResult.Failed(ex.Message);
-        }
+        byte[] bytes = DiagnosticsSerializer.Serialize(report);
+        return bytes.Length > DiagnosticsSerializer.MaxBytes
+            ? SaveResult.Failed("the diagnostics report is larger than 8 MiB")
+            : RoundArchive.Save(_files, _directory, at, report.RoundId, bytes, MaxFiles);
     }
 }
