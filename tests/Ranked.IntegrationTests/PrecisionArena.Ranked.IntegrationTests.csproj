@@ -18,6 +18,8 @@
   </ItemGroup>
   <ItemGroup>
     <None Include="../fixtures/ranked_rounds/*.json" LinkBase="fixtures/ranked_rounds" CopyToOutputDirectory="PreserveNewest" />
+    <!-- Most scenarios wait on sockets or a real match clock. The loopback timing test runs alone. -->
+    <None Update="xunit.runner.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="coverlet.msbuild" Version="[10.1.1]">
