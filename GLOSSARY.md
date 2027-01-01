@@ -222,6 +222,14 @@ _Avoid_: Ban list
 **Invalidated round**:
 A stored round the owner has excluded from the board. Its replay is kept. Undoing the decision restores eligibility under the original tie order.
 
+**Round review**:
+A local admin command that measures stored rounds and flags unusual timing or aim. A flag is a reason to look at a round. It never changes a round or a player.
+_Avoid_: Cheat detection
+
+**Visible time**:
+Ticks from the first tick of a ranked target that was shown to the hit on it. Unlike **Acquisition time**, it leaves out ticks skipped after a late shot.
+_Avoid_: Reaction time
+
 ### Replay and verification
 
 **Replay**:

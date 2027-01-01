@@ -20,7 +20,9 @@ try
     if (args.Length > 0)
     {
         string[] command = args[0] == "admin" ? args[1..] : [];
-        return AdminCommand.Run(command, configuration["Ranked:DatabasePath"] ?? "", Console.Out, Console.Error);
+        return AdminCommand.Run(
+            command, configuration["Ranked:DatabasePath"] ?? "", Console.Out, Console.Error,
+            configuration.GetSection("Ranked:Review"));
     }
 
     var options = configuration.GetSection("Ranked").Get<RankedServerOptions>() ?? new RankedServerOptions();

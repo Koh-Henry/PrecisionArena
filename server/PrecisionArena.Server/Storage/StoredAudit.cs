@@ -8,8 +8,12 @@ namespace PrecisionArena.Server;
 
 internal static class StoredAudit
 {
-    internal static IReadOnlyList<string> Check(SqliteConnection db, long roundId)
+    internal static IReadOnlyList<string> Check(SqliteConnection db, long roundId) => Check(db, roundId, out _);
+
+    /// <summary>Also returns the unpacked record, or null when the round or its replay can't be read.</summary>
+    internal static IReadOnlyList<string> Check(SqliteConnection db, long roundId, out RankedRoundRecord? record)
     {
+        record = null;
         // All four rows must exist in the same snapshot. Finish UTC and invalidation belong only to the host.
         using var command = db.CreateCommand();
         command.CommandText = """
@@ -30,7 +34,6 @@ internal static class StoredAudit
             return ["missing"];
         }
 
-        RankedRoundRecord record;
         try
         {
             record = new StoredReplay((byte[])row["replay_hash"], (byte[])row["gzip"]).Unpack();

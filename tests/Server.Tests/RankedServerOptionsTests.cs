@@ -1,6 +1,7 @@
 using System;
 using System.IO;
 using Microsoft.Extensions.Configuration;
+using PrecisionArena.Ranked;
 using PrecisionArena.Server;
 using Xunit;
 
@@ -66,6 +67,16 @@ public sealed class RankedServerOptionsTests
         var bound = section.Get<RankedServerOptions>();
         Assert.NotNull(bound);
         Assert.Equal(Spec, Limits(bound));
+    }
+
+    [Fact]
+    public void The_shipped_appsettings_hold_every_review_limit_at_its_default()
+    {
+        var path = Path.Combine(RepositoryRoot(), "server", "PrecisionArena.Server", "appsettings.json");
+        var section = new ConfigurationBuilder().AddJsonFile(path, optional: false).Build().GetSection("Ranked:Review");
+
+        Assert.All(typeof(ReviewLimits).GetProperties(), p => Assert.NotNull(section[p.Name]));
+        Assert.Equal(new ReviewLimits(), section.Get<ReviewLimits>());
     }
 
     private static string RepositoryRoot()

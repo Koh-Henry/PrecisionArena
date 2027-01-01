@@ -42,6 +42,7 @@ Before a hosted change follow the [restore suspension procedure](#protect-modera
 | --- | --- |
 | `stats` | Count players, blocks, completed and aborted rounds, invalidations and replays across all boards. `eligible` counts players with a visible best on the current board. |
 | `verify <roundId>`, `verify all` or `verify --all` | Check stored replay pairs, hashes, metadata and replayed results, including hidden rounds. `verify all` continues past mismatches. Read checked and failed counts on stdout and mismatch categories on stderr. |
+| `review <roundId>`, `review all` or `review --all` | Measure saved rounds and flag [unusual timing or aim](#review-unusual-rounds). `all` checks completed rounds that can rank and prints only flagged ones. It changes nothing. |
 | `invalidate <roundId> <reason>` | Hide that result. Keep the round, replay and first reason even if repeated. The next eligible best takes its place. |
 | `invalidate <roundId> --undo` | Clear the invalidation and reason. The original result can rank again unless the player is blocked. Repeating this is safe. |
 | `block <steamId> [reason]` | Store a block even before first sign-in. Repeating the command sets the supplied reason or clears it if omitted. New board reads hide that player and future sign-ins are denied. A running round finishes and is saved without a rank. Once the host sees the block, the next start returns `blocked` and closes that session. |
@@ -52,6 +53,32 @@ Before a hosted change follow the [restore suspension procedure](#protect-modera
 
 Exit code `0` means success. Code `2` means bad syntax and prints usage. Code `1` means an operational failure, missing target or failed verification. Check stderr before proceeding. A replay hash detects accidental changes. Anyone who can replace both the record and hash can also defeat that check.
 
+## Review unusual rounds
+
+`review` helps you choose rounds to look at. **A flag is not proof of cheating.** The limits are guesses that haven't been checked against real players, and a bot with random timing and aim can pass. Never block or invalidate on a flag alone.
+
+~~~text
+round=42 steam=76561198000000001 hits=61 fastHits=0 timingSpread=3.1% centerOffset=2.4% flags=evenTiming,centeredHits
+reviewed=180 flagged=1 failed=0
+limits FastHitMs=100 MinFastHits=3 MinHits=10 MaxTimingSpreadPercent=10 MaxCenterOffsetPercent=10
+~~~
+
+| Flag | Raised when |
+| --- | --- |
+| `fastHits` | At least `MinFastHits` hits came less than `FastHitMs` after the target was first shown. |
+| `evenTiming` | The time to each hit varies by less than `MaxTimingSpreadPercent` of its average. |
+| `centeredHits` | Half of the hits are within `MaxCenterOffsetPercent` of the radius from the target's centre. |
+
+The last two need at least `MinHits` hits. Set either percentage to `0` to turn that flag off.
+
+Reviewing one round that passes verification always prints its line. `-` means the round has no hits, and `flags=none` means nothing was flagged. Limits are compared before rounding, so a flagged value can print as equal to its limit. After a network delay the measured time to a hit can be longer than what the player saw, which can hide a fast hit but never create one.
+
+Change the limits in `Ranked:Review` in `appsettings.json`, or for one run with an environment variable such as `Ranked__Review__MinHits=20`. On the hosted server use environment variables only, because editing a release file fails its checksum. Limits are read on every run and apply to old rounds too. An invalid or misspelled limit stops `review` and nothing else.
+
+Each round is verified first. A round that fails is reported on stderr as in `verify`, is not measured, and makes the exit code `1`. A flagged round does not.
+
+`review all` replays every eligible round, so on a small host run it while few people are playing. The output contains Steam IDs. If you save it, run `umask 077` first and keep it in a restricted directory. Delete saved copies when you erase that player.
+
 ## Protect moderation and erasure during recovery
 
 For the hosted board, keep a **protected off-host restore list**. Each row contains only a snapshot filename and one status, `eligible`, `suspended` or `retired`. Use one operator at a time. Replace the file atomically, make each update durable and read it back before proceeding. Keep player IDs, reasons, counts and secrets out of the list. A new or unlisted copy has no restore permission. If the list is missing, stale, incomplete, duplicated or ambiguous, **no restore is allowed**.
@@ -60,14 +87,14 @@ For the hosted board, keep a **protected off-host restore list**. Each row conta
 2. Before **block, unblock, invalidate, invalidate --undo or forget --confirm**, change every eligible row to `suspended`. Require zero eligible rows before issuing the command. Keep earlier retired rows retired. Never promote an older or in-flight copy after this step.
 3. Check the command outcome against the authoritative store. After interruption or reboot, keep the game offline and both units disabled. Repeat the pause checks with the original state record, re-read the list and check the actual decision. Require zero eligible rows before retrying any change. Recheck identity and preview counts before any repeated erasure. If the outcome cannot be established, stay offline. Never infer success from a lost acknowledgement.
 4. Manually take a **new** post-change snapshot with the timer still disabled. Complete the [off-host transfer and rehearsal](ranked-server-runbook.md#verify-an-off-host-copy). For erasure, run the `forget` preview on the isolated restore and require `Ranked command target not found.` before removing that copy. A local success, failed copy, interrupted transfer or failed verification leaves zero eligible rows. Keep earlier copies suspended or retired. On failure investigate, confirm the current decision and retry with a fresh snapshot. If the host fails mid-change, stay offline until a safe copy can be established.
-5. Retire all earlier entries permanently. For a confirmed erasure, remove all pre-erasure copies on and off the host, including intermediate files, isolated restores, quarantined stores and retained storage versions. Resolve any failed removals before making recovery available. This may reduce the retained history below 14. Mark only the freshly verified ID eligible and read the list back.
+5. Retire all earlier entries permanently. For a confirmed erasure, remove all pre-erasure copies on and off the host, including intermediate files, isolated restores, quarantined stores, retained storage versions and saved `review` output that names the player. Resolve any failed removals before making recovery available. This may reduce the retained history below 14. Mark only the freshly verified ID eligible and read the list back.
 6. Only after the checks above pass, [restore the recorded service state](ranked-server-runbook.md#resume-after-moderation-or-erasure).
 
 Keep host logs restricted under their separate retention policy. Erasure deletes the player and associated records from the selected database. An older snapshot can reverse that deletion or a moderation decision even if its SQLite integrity and replay checks pass.
 
 ## Erase a player
 
-Preview the counts, then stop the server and let all saves drain. Preview again and check the ID and counts before using the exact trailing `--confirm`. Erasure shares an exclusive maintenance lock with server startup. Leave the `.lock` file in place even after shutdown. A subsequent sign-in starts fresh and unblocked.
+Preview the counts, then stop the server and let all saves drain. Preview again and check the ID and counts before using the exact trailing `--confirm`. Erasure shares an exclusive maintenance lock with server startup. Leave the `.lock` file in place even after shutdown. A subsequent sign-in starts fresh and unblocked. Delete any saved [`review` output](#review-unusual-rounds) that names the player.
 
 For a hosted erasure, start with the [restore suspension procedure](#protect-moderation-and-erasure-during-recovery) before draining. Leave the game stopped and both units disabled at boot through erasure, cleanup and recovery checks.
 

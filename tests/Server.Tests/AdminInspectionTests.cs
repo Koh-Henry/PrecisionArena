@@ -63,6 +63,7 @@ public sealed class AdminInspectionTests
             ["verify", "ALL"], ["verify", "0", "extra"], ["verify", ""], ["verify", "+0"],
             ["verify", "-1"], ["verify", " 0"], ["verify", "1.0"], ["verify", "9223372036854775808"],
             ["verify", "0\0"], ["unknown", Completed.Envelope.RoundKey],
+            ["review"], ["review", "ALL"], ["review", "-1"], ["review", "0\0"], ["review", "all", "extra"],
         ];
         foreach (string[] command in malformed)
         {
@@ -181,7 +182,7 @@ public sealed class AdminInspectionTests
         Assert.DoesNotContain(Completed.Envelope.RoundKey, stdout + stderr);
     }
 
-    private static (int Exit, string Output, string Error) Run(string path, params string[] args)
+    internal static (int Exit, string Output, string Error) Run(string path, params string[] args)
     {
         using var output = new StringWriter();
         using var error = new StringWriter();
@@ -189,7 +190,7 @@ public sealed class AdminInspectionTests
         return (exit, output.ToString(), error.ToString());
     }
 
-    private static void Execute(RankedFileFixture file, string sql)
+    internal static void Execute(RankedFileFixture file, string sql)
     {
         using var db = file.Database.Open(false);
         using var command = db.CreateCommand();
@@ -197,7 +198,7 @@ public sealed class AdminInspectionTests
         command.ExecuteNonQuery();
     }
 
-    private static void Save(RankedFileFixture file, RankedRoundRecord record, long id, ulong player = 1)
+    internal static void Save(RankedFileFixture file, RankedRoundRecord record, long id, ulong player = 1)
     {
         var store = new RankedStore(file.Database);
         store.CheckIn(player, DateTimeOffset.UnixEpoch);
@@ -210,7 +211,11 @@ public sealed class AdminInspectionTests
         store.Save(record with { Envelope = envelope }, DateTimeOffset.UnixEpoch);
     }
 
-    private static async Task<(int Exit, string Output, string Error)> Server(string path, params string[] args)
+    internal static Task<(int Exit, string Output, string Error)> Server(string path, params string[] args) =>
+        ServerWith(path, [], args);
+
+    internal static async Task<(int Exit, string Output, string Error)> ServerWith(
+        string path, (string Name, string Value)[] settings, string[] args)
     {
         var start = new ProcessStartInfo("dotnet")
         {
@@ -234,6 +239,11 @@ public sealed class AdminInspectionTests
         }
 
         start.Environment["Ranked__DatabasePath"] = path;
+        foreach (var (name, value) in settings)
+        {
+            start.Environment[name] = value;
+        }
+
         using var process = Process.Start(start)!;
         var output = process.StandardOutput.ReadToEndAsync();
         var error = process.StandardError.ReadToEndAsync();
