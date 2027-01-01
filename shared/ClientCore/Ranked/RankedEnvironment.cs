@@ -16,7 +16,7 @@ public interface IRankedIdentity : ISteamIdentity, ISteamSocial, IDisposable;
 public sealed class SteamSignedOutException()
     : InvalidOperationException("Steam is signed out. Sign in to Steam, then try again.");
 
-/// <summary>Steam startup failure translated by the platform adapter.</summary>
+/// <summary>Steam startup or callback failure translated by the platform adapter.</summary>
 public sealed class RankedEnvironmentException(string code) : Exception(code)
 {
     public const string MissingRuntime = "missingRuntime";

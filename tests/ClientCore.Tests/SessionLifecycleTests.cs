@@ -130,7 +130,7 @@ public class SessionLifecycleTests
     }
 
     [Fact]
-    public void Snapshot_ids_increase_across_rounds_and_each_pump_raises_at_most_one()
+    public void Snapshot_ids_increase_across_rounds_and_repeating_a_timestamp_publishes_no_change()
     {
         var d = new Driver();
         d.StartRunning();
@@ -138,7 +138,9 @@ public class SessionLifecycleTests
         d.Session.Stop(StopReason.Restart);
         d.Session.Start(PracticeRequests.For(PracticeMode.Static));
         d.PumpAt(Driver.TimestampFor(60));
+        int before = d.Log.Snapshots.Count();
         d.PumpAt(Driver.TimestampFor(60));
+        Assert.Equal(before, d.Log.Snapshots.Count());
 
         long[] ids = d.Log.Snapshots.Select(s => s.SnapshotId).ToArray();
         Assert.Equal(Enumerable.Range(1, ids.Length).Select(i => (long)i), ids);

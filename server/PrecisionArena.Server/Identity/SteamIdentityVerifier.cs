@@ -1,16 +1,16 @@
 using System;
-using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Threading;
+using System.Threading.Channels;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
 
 namespace PrecisionArena.Server;
 
 /// <summary>
-/// Proves a Steam ID with Steam's game-server auth. Every Steam call and all per-ID state live on one pump thread; other
-/// threads only queue work, so a session dispose or a cancellation never waits for it. Results complete their tasks
-/// asynchronously, so no caller continuation ever runs on the pump.
+/// After native startup and callback registration, the pump thread owns verification, callbacks and
+/// session cleanup. Other threads queue work without waiting for Steam. Results complete asynchronously.
+/// The host shuts down the native API after this verifier has stopped.
 /// </summary>
 public sealed class SteamIdentityVerifier : IIdentityVerifier, IDisposable
 {
@@ -19,9 +19,10 @@ public sealed class SteamIdentityVerifier : IIdentityVerifier, IDisposable
 
     private readonly ISteamGameServerApi _api;
     private readonly ILogger<SteamIdentityVerifier> _logger;
-    private readonly ConcurrentQueue<Action> _work = new();
+    // Completing the writer closes admission atomically, so stopping never strands a verification.
+    private readonly Channel<Action> _work = Channel.CreateUnbounded<Action>(new UnboundedChannelOptions { SingleReader = true });
+    private readonly object _lifetime = new();
     private readonly Dictionary<ulong, Entry> _entries = new();
-    private readonly ManualResetEventSlim _stop = new(false);
     private Thread? _thread;
     private volatile bool _disposed;
 
@@ -36,61 +37,86 @@ public sealed class SteamIdentityVerifier : IIdentityVerifier, IDisposable
     /// <summary>Starts the pump thread, which calls <see cref="Pump"/> every <see cref="PumpIntervalMs"/>.</summary>
     public void Start()
     {
-        if (_thread != null || _disposed)
+        lock (_lifetime)
         {
-            return;
-        }
+            if (_thread != null || _disposed)
+            {
+                return;
+            }
 
-        _thread = new Thread(PumpLoop) { IsBackground = true, Name = "SteamIdentityVerifier" };
-        _thread.Start();
+            _thread = new Thread(PumpLoop) { IsBackground = true, Name = "SteamIdentityVerifier" };
+            _thread.Start();
+        }
     }
 
-    /// <summary>Runs queued work, then the api's callbacks. Public so tests drive it.</summary>
+    /// <summary>Runs queued work and callbacks. Tests without a background pump drive this directly.</summary>
     public void Pump()
     {
-        while (_work.TryDequeue(out Action? work))
+        if (_thread is { } owner && owner != Thread.CurrentThread)
         {
-            work();
+            throw new InvalidOperationException("The background thread owns the Steam pump.");
         }
 
-        _api.RunCallbacks();
+        if (!_disposed)
+        {
+            DrainWork();
+            _api.RunCallbacks();
+        }
     }
 
     public Task<IdentityResult> VerifyAsync(ulong steamId, ReadOnlyMemory<byte> ticket, Action<string> withdrawn, CancellationToken cancellationToken)
     {
-        if (_disposed)
-        {
-            return Task.FromResult(IdentityResult.Unavailable);
-        }
-
         var tcs = new TaskCompletionSource<IdentityResult>(TaskCreationOptions.RunContinuationsAsynchronously);
         byte[] copy = ticket.ToArray();
-        _work.Enqueue(() => BeginVerify(steamId, copy, withdrawn, tcs, cancellationToken));
+        if (!_work.Writer.TryWrite(() => BeginVerify(steamId, copy, withdrawn, tcs, cancellationToken)))
+        {
+            tcs.SetResult(IdentityResult.Unavailable);
+        }
+
         return tcs.Task;
     }
 
-    /// <summary>Stops the pump thread and ends every open session.</summary>
-    public void Dispose()
+    private void DrainWork()
     {
-        if (_disposed)
-        {
-            return;
-        }
-
-        _disposed = true;
-        _stop.Set();
-        if (_thread != null && _thread != Thread.CurrentThread)
-        {
-            _thread.Join();
-        }
-
-        _api.AuthResponse -= OnAuthResponse;
-        _api.LogOnChanged -= OnLogOnChanged;
-        while (_work.TryDequeue(out Action? work))
+        while (_work.Reader.TryRead(out Action? work))
         {
             work();
         }
+    }
 
+    /// <summary>Signal the pump to end all sessions and wait for it to exit.</summary>
+    public void Dispose()
+    {
+        Thread? owner;
+        lock (_lifetime)
+        {
+            owner = _thread;
+            if (_disposed && owner is null)
+            {
+                return;
+            }
+
+            _disposed = true;
+            _work.Writer.TryComplete();
+            Monitor.Pulse(_lifetime);
+        }
+
+        if (owner is null)
+        {
+            // No background owner. The caller is driving the pump manually.
+            EndSessions();
+        }
+        else if (owner != Thread.CurrentThread)
+        {
+            owner.Join();
+        }
+    }
+
+    private void EndSessions()
+    {
+        _api.AuthResponse -= OnAuthResponse;
+        _api.LogOnChanged -= OnLogOnChanged;
+        DrainWork();
         foreach ((ulong steamId, Entry entry) in _entries)
         {
             entry.Accepted?.Lease.Invalidate();
@@ -99,23 +125,35 @@ public sealed class SteamIdentityVerifier : IIdentityVerifier, IDisposable
         }
 
         _entries.Clear();
-        _stop.Dispose();
     }
 
     private void PumpLoop()
     {
-        while (!_stop.IsSet)
+        try
         {
-            try
+            while (!_disposed)
             {
-                Pump();
-            }
-            catch (Exception ex)
-            {
-                _logger.LogError(ex, "Steam pump failed");
-            }
+                try
+                {
+                    Pump();
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogError(ex, "Steam pump failed");
+                }
 
-            _stop.Wait(PumpIntervalMs);
+                lock (_lifetime)
+                {
+                    if (!_disposed)
+                    {
+                        Monitor.Wait(_lifetime, PumpIntervalMs);
+                    }
+                }
+            }
+        }
+        finally
+        {
+            EndSessions();
         }
     }
 
@@ -175,7 +213,7 @@ public sealed class SteamIdentityVerifier : IIdentityVerifier, IDisposable
         if (ct.CanBeCanceled)
         {
             // The registration is left to the token: its callback only queues work and finds nothing once the entry is done.
-            ct.Register(() => _work.Enqueue(() => CancelPending(steamId, tcs, ct)));
+            ct.Register(() => _work.Writer.TryWrite(() => CancelPending(steamId, tcs, ct)));
         }
     }
 
@@ -310,7 +348,7 @@ public sealed class SteamIdentityVerifier : IIdentityVerifier, IDisposable
         {
             if (Interlocked.Exchange(ref _disposed, 1) == 0)
             {
-                _owner._work.Enqueue(() => _owner.ReleaseSession(_steamId, this));
+                _owner._work.Writer.TryWrite(() => _owner.ReleaseSession(_steamId, this));
             }
         }
     }

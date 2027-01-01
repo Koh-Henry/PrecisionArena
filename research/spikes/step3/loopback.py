@@ -4,7 +4,6 @@ import json
 import os
 from pathlib import Path
 import re
-import signal
 import socket
 import sqlite3
 import subprocess
@@ -14,18 +13,16 @@ import threading
 import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "nativeaot_steam"))
-from run import Admissions, HOST, check_sdk, require
+from run import Admissions, HOST, check_sdk, require, stop_host
 
 EXE = HOST / "PrecisionArena.Server.exe"
 
 
-def verify(db, test, records, env):
+def verify(db, expected, env):
     with closing(sqlite3.connect(db.as_uri() + "?mode=ro", uri=True)) as con:
         rows = con.execute("""SELECT build_id,transport,terminal,protection_status,protocol_version,count(*)
                               FROM rounds GROUP BY 1,2,3,4,5 ORDER BY 1""").fetchall()
-    expected = sorted((info["id"], test, "completed", "files_match" if v == "N" else "none", 3, 3)
-                      for v, info in records.items())
-    require(len(expected) == 3 and rows == expected, "Wrong Ranked build, round count, claim, protocol or transport")
+    require([list(row) for row in rows] == expected, "Wrong Ranked build, round count, claim, protocol or transport")
     audit = subprocess.run([EXE, "admin", "verify", "all"], env=env, cwd=HOST, capture_output=True,
                            timeout=45, text=True, creationflags=subprocess.CREATE_NO_WINDOW)
     require(not audit.returncode and re.search(r"(?m)^checked=9 failed=0$", audit.stdout), "Replay verification failed")
@@ -33,7 +30,7 @@ def verify(db, test, records, env):
 
 
 @contextmanager
-def disposable(output, cert, test, records):
+def disposable(output, cert, test, expected):
     require(test in ("channel", "wss"), "Expected a Ranked transport")
     check_sdk(HOST / "steam_api64.dll")
     with ExitStack() as scope:
@@ -67,17 +64,11 @@ def disposable(output, cert, test, records):
             require(server.poll() is None and events.connected.is_set() and not events.replaced
                     and events.admitted == events.released == 3, "Unexpected Steam session counts")
         finally:
-            if server.poll() is None:
-                try:
-                    server.send_signal(signal.CTRL_BREAK_EVENT)
-                    server.wait(timeout=15)
-                except (OSError, subprocess.TimeoutExpired):
-                    server.terminate()
-                    server.wait(timeout=8)
+            forced = stop_host(server, timeout=15, terminate_timeout=8)
             reader.join(timeout=3)
             server.stdout.close()
-        require(server.returncode == 0, "Local server failed to shut down normally")
-        rows = verify(db, test, records, env)
+        require(not forced and server.returncode == 0, "Local server failed to shut down normally")
+        rows = verify(db, expected, env)
         counts = dict(admitted=events.admitted, released=events.released, checked=9, failed=0, rounds=rows,
                       hostExit=server.returncode)
         (output / f"{test}-audit.json").write_text(json.dumps(counts, indent=2))

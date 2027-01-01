@@ -4,7 +4,7 @@ param(
     [switch]$Jit,
     # Timed launches; the first one is reported apart, since it runs with a cold file cache.
     [int]$Runs = 11,
-    # Turn reflection-based JSON back on, which NativeAOT disables by default.
+    # Enable the runtime JSON reflection default. Both replay readers still use generated metadata.
     [switch]$ReflectionJson
 )
 # Exports the spike as a NativeAOT release build into artifacts/spikes/nativeaot/<runId>/, runs it headless on a golden
@@ -26,10 +26,14 @@ $env:PATH = "$(Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Insta
 
 if (-not (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'NativeAotSpike.sln'))) {
     dotnet new sln --name NativeAotSpike --format sln --output $PSScriptRoot
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
     dotnet sln (Join-Path $PSScriptRoot 'NativeAotSpike.sln') add (Join-Path $PSScriptRoot 'NativeAotSpike.csproj')
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 }
 
 & $godot --headless --path $PSScriptRoot --import 2>&1 | Out-Host
+$importCode = $LASTEXITCODE
+if ($importCode -ne 0) { Write-Output "RESULT import failed (exit $importCode)"; exit $importCode }
 & $godot --headless --path $PSScriptRoot --export-release 'Windows Desktop' (Join-Path $out 'NativeAotSpike.exe') --log-file $log 2>&1 | Out-Host
 $exportCode = $LASTEXITCODE
 # Godot keeps the compiler output, and so the trimming/AOT warnings, in its own build log rather than the export log.
@@ -65,6 +69,8 @@ $warm = @($times | Select-Object -Skip 1 | Sort-Object)
 Write-Output "$Runs runs, $failed failed, last exit $($p.ExitCode); process start to exit: first $($times[0]) ms, then min $($warm[0]) / median $($warm[[int][Math]::Floor($warm.Count / 2)]) / max $($warm[-1]) ms"
 
 dotnet run --project (Join-Path $root 'tools/DevTools') -c Release -- inventory $out --config release --build-id "nativeaot-$runId" --out "$out.inventory.json"
+$inventoryCode = $LASTEXITCODE
+if ($inventoryCode -ne 0) { Write-Output "RESULT inventory failed (exit $inventoryCode)"; exit $inventoryCode }
 $files = Get-ChildItem -LiteralPath $out -Recurse -File | Where-Object { $_.Name -notin 'export.log', 'run.log', 'msbuild_log.txt', 'warnings.txt' }
 Write-Output "files $($files.Count), bytes $(($files | Measure-Object Length -Sum).Sum)"
 Write-Output "RESULT $(if ($failed -eq 0) { 'passed' } else { 'failed' })"

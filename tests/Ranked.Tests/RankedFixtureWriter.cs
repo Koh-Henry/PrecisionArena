@@ -2,6 +2,7 @@ using System;
 using System.IO;
 using System.Text;
 using PrecisionArena.Simulation;
+using PrecisionArena.Tests;
 using Xunit;
 
 namespace PrecisionArena.Ranked.Tests;
@@ -23,22 +24,11 @@ public sealed class RankedFixtureWriter
     [WriteFixturesFact]
     public void Writes_the_ranked_golden_fixtures()
     {
-        string directory = Path.Combine(FindRepositoryRoot(), "tests", "fixtures", "ranked_rounds");
+        string directory = Path.Combine(TestRepository.FindRoot(), "tests", "fixtures", "ranked_rounds");
         Directory.CreateDirectory(directory);
 
         Write(directory, "completed_with_charges", RankedScenarios.SparseCompletedWithCharges());
         Write(directory, "aborted_in_countdown", RankedScenarios.AbortedInCountdown());
-    }
-
-    private static string FindRepositoryRoot()
-    {
-        var dir = new DirectoryInfo(AppContext.BaseDirectory);
-        while (dir is not null && !File.Exists(Path.Combine(dir.FullName, "PrecisionArena.sln")))
-        {
-            dir = dir.Parent;
-        }
-
-        return dir?.FullName ?? throw new InvalidOperationException("PrecisionArena.sln not found above the test output directory.");
     }
 
     private static void Write(string directory, string name, RankedRoundRecord record)

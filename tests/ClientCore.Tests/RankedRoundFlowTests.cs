@@ -617,7 +617,7 @@ public sealed class RankedRoundFlowTests
         Assert.Empty(server.Sent.OfType<StopRoundMessage>());
     }
 
-    private RankedCoordinator NewApp() => new(_environment, _clock, "none");
+    private RankedCoordinator NewApp() => _environment.CreateCoordinator(_clock);
 
     private static void AssertUnconfirmed(RankedCoordinator app)
     {

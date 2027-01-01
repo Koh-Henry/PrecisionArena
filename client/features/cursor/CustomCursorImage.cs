@@ -30,13 +30,7 @@ public sealed class CustomCursorImage
         Texture = null;
         try
         {
-            if (!File.Exists(StoredPath))
-            {
-                return null;
-            }
-
-            byte[] bytes = File.ReadAllBytes(StoredPath);
-            string? message = Decode(bytes, out Image? image);
+            string? message = ReadAndDecode(StoredPath, out _, out Image? image);
             if (message is null)
             {
                 Set(image!);
@@ -44,7 +38,11 @@ public sealed class CustomCursorImage
 
             return message;
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
+        {
+            return null;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException or ArgumentException)
         {
             return DecodeFailure;
         }
@@ -56,14 +54,7 @@ public sealed class CustomCursorImage
         string temp = StoredPath + ".tmp";
         try
         {
-            // Length first, then the header (before any decoder), then the decode. The source path is never read again.
-            if (CustomCursorImageRules.CheckLength(new FileInfo(sourcePath).Length) is { } tooLarge)
-            {
-                return tooLarge;
-            }
-
-            byte[] bytes = File.ReadAllBytes(sourcePath);
-            if (Decode(bytes, out Image? image) is { } message)
+            if (ReadAndDecode(sourcePath, out byte[] bytes, out Image? image) is { } message)
             {
                 return message;
             }
@@ -91,11 +82,11 @@ public sealed class CustomCursorImage
         }
     }
 
-    private static string? Decode(byte[] bytes, out Image? image)
+    private static string? ReadAndDecode(string path, out byte[] bytes, out Image? image)
     {
         image = null;
-        string? message = CustomCursorImageRules.CheckLength(bytes.Length) ?? CustomCursorImageRules.CheckPng(bytes);
-        if (message is not null)
+        using var source = File.OpenRead(path);
+        if (CustomCursorImageRules.ReadForDecode(source, out bytes) is { } message)
         {
             return message;
         }

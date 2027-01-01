@@ -76,7 +76,7 @@ internal sealed record StoredReplay(byte[] Hash, byte[] Gzip)
             string json = Utf8.GetString(bytes);
             var record = RankedRecordSerializer.Deserialize(json);
             if (json != RankedRecordSerializer.Serialize(record)
-                || record.Envelope.FormatVersion != RankedEnvelope.CurrentFormatVersion)
+                || !record.Envelope.IsSupportedFormat())
             {
                 throw new InvalidDataException("Invalid ranked replay format.");
             }

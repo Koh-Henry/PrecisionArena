@@ -4,7 +4,7 @@ import sys
 import tempfile
 import unittest
 
-from cost import schedule, extract_start, summary, compare_frames, validate_reports, validate_display, validate_kit, watch_client
+from cost import schedule, extract_start, summary, validate_reports, validate_display, validate_kit, watch_client
 from report import pooled, work, launch_gates
 
 
@@ -13,7 +13,12 @@ class Costs(unittest.TestCase):
         batches = schedule("foreground")
         self.assertEqual(18, len(batches))
         self.assertEqual(87, sum(n for _, _, n in batches))
-        self.assertEqual(["N", "A", "O"], [v for v, s, _ in batches if s == "B2"])
+        # The order is fixed in research/step3_protocol.md, including the two Ranked transports.
+        expected = [(test, v) for test, order in (("B1", "OAN"), ("B2", "NAO"), ("B3", "ANO"),
+                                                 ("B4", "ONA"), ("channel", "AON"), ("wss", "NOA"))
+                    for v in order]
+        self.assertEqual(expected, [(test, v) for v, test, _ in batches])
+        self.assertEqual(expected[-6:], [(test, v) for v, test, _ in schedule("ranked")])
         for variant in "OAN":
             self.assertEqual(29, sum(n for v, _, n in batches if v == variant))
         self.assertEqual(21, len(schedule("startup")))
@@ -30,11 +35,8 @@ class Costs(unittest.TestCase):
         self.assertRaises(ValueError, extract_start, text.replace("files_match", "checking"), "N", 0)
         self.assertRaises(ValueError, validate_reports, [], "B1", False)
 
-    def test_distinguish_absolute_from_relative_failure(self):
+    def test_summary_uses_nearest_rank(self):
         self.assertEqual(200, summary(range(1, 203))["p99"])
-        self.assertEqual((True, False), compare_frames(1500, 1800))
-        self.assertEqual((False, True), compare_frames(7100, 7000))
-        self.assertEqual((True, True), compare_frames(5000, 5250))
 
     def test_pair_launch_costs_in_execution_blocks_and_keep_peak_and_time_limits_separate(self):
         rows = [dict(variant=v, test="B1", menuMs=ms, peak=123, steady=99, sessionPeak=peak)
@@ -54,6 +56,20 @@ class Costs(unittest.TestCase):
         self.assertEqual(900, pooled([fast, slow])["p99"])
         self.assertEqual(7345, pooled([fast, slow, slow])["p99"])
         self.assertRaises(ValueError, pooled, [dict(fast, count=2)])
+
+    def test_pool_checks_each_maximum_against_the_exclusive_bucket_bounds(self):
+        for upper, lower in ((10, 0), (1000, 990), (1100, 1000), (100_000, 99_900),
+                             (110_000, 100_000), (10_000_000, 9_990_000), (2**63-1, 10_000_000)):
+            item = dict(count=1, buckets=[[upper, 1]], max=lower)
+            self.assertEqual(lower, pooled([item])["max"])
+            self.assertRaises(ValueError, pooled, [dict(item, max=lower-1)])
+            if upper == 2**63-1:
+                self.assertEqual(upper, pooled([dict(item, max=upper)])["max"])
+            else:
+                self.assertRaises(ValueError, pooled, [dict(item, max=upper)])
+        self.assertRaises(ValueError, pooled, [dict(count=1, buckets=[[8000, 1]], max=4000)])
+        self.assertRaises(ValueError, pooled, [dict(count=1, buckets=[[6940, 1]], max=6939)])
+        self.assertRaises(ValueError, pooled, [dict(count=2, buckets=[[900, 1], [900, 1]], max=899)])
 
     def test_work_counts_touched_frames_and_discards_whole_startup_warmup(self):
         rows = [dict(warmup=i == 0, variant="N", workUs=dict(init=[x]), touchedUs=[x]) for i, x in enumerate((501, 430, 419))]

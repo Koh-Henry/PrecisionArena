@@ -10,8 +10,8 @@ namespace PrecisionArena.DevTools;
 
 /// <summary>
 /// Aggregates diagnostics reports for <c>research/performance_baseline.md</c>. Each immediate subfolder of the input is one
-/// configuration (B1, B2, …) holding that configuration's reports, warm-up round already removed. Reports are untrusted:
-/// size-limited and strictly parsed.
+/// configuration (B1, B2, …) holding that configuration's reports, warm-up round already removed. Only rounds with
+/// matching environments, ruleset IDs and rules hashes share statistics. Reports are size-limited and strictly parsed.
 /// </summary>
 public static class BaselineReport
 {
@@ -67,18 +67,37 @@ public static class BaselineReport
             return;
         }
 
-        var options = reports.Select(r => $"{r.Environment.BuildKind}, diagnostics {r.Environment.Diagnostics}, accumulation {r.Environment.InputAccumulation}, vsync {r.Environment.Vsync}, max fps {r.Environment.MaxFps}, {r.Environment.WindowMode} {r.Environment.WindowSize}, sensitivity {(r.Environment.SensitivityHundredths / 100.0).ToString("0.00", CultureInfo.InvariantCulture)}, cursor {r.Environment.CursorLook}, trail {(r.Environment.CursorTrail ? "on" : "off")}").Distinct(StringComparer.Ordinal).ToList();
-        md.Append(CultureInfo.InvariantCulture, $"{reports.Count} rounds; {string.Join(" | ", options)}{(options.Count > 1 ? " — WARNING: mixed options in one configuration" : string.Empty)}\n");
-        DiagnosticsEnvironment env = reports[0].Environment;
-        md.Append(CultureInfo.InvariantCulture, $"Adapter {env.Adapter} ({env.AdapterVendor}), driver {env.RenderingDriver}, refresh {env.RefreshHz:0.##} Hz, Godot {env.GodotVersion}, .NET {env.Runtime}, startup {Join(reports.Select(r => r.Environment.StartupMs))} ms\n\n");
-
-        md.Append("| Mode | Rounds | Frame P50 µs | P95 | P99 | Max | Within 6.94 ms at P99 | Stalls >50 ms | >250 ms | Process P50 µs | P95 | P99 | Max |\n|---|---|---|---|---|---|---|---|---|---|---|---|---|\n");
-        foreach (IGrouping<string, DiagnosticsReport> mode in reports.GroupBy(r => r.RulesetId).OrderBy(g => g.Key, StringComparer.Ordinal))
+        // Startup time is measured per launch. All other environment fields describe the conditions of the round.
+        var environments = reports.GroupBy(r => r.Environment with { StartupMs = null }).ToList();
+        if (environments.Count > 1)
         {
-            Merged frames = Merged.Of(mode.Select(r => r.Frames.IntervalUs));
-            Merged process = Merged.Of(mode.Select(r => r.Frames.ProcessUs));
-            md.Append(CultureInfo.InvariantCulture, $"| {mode.Key} | {mode.Count()} | {frames.P(0.50)} | {frames.P(0.95)} | {frames.P(0.99)} | {frames.Max} | {(frames.P(0.99) is { } p99 && p99 <= FrameBudgetUs ? "yes" : "no")} | {mode.Sum(r => r.Frames.StallsOver50Ms)} | {mode.Sum(r => r.Frames.StallsOver250Ms)} | {process.P(0.50)} | {process.P(0.95)} | {process.P(0.99)} | {process.Max} |\n");
+            md.Append("WARNING: mixed options in one configuration. Each environment is reported separately.\n\n");
         }
+
+        foreach (var environment in environments)
+        {
+            DiagnosticsEnvironment env = environment.Key;
+            md.Append(CultureInfo.InvariantCulture, $"### Adapter {env.Adapter} ({env.AdapterVendor}), driver {env.RenderingDriver}, refresh {env.RefreshHz} Hz\n\n");
+            md.Append(CultureInfo.InvariantCulture, $"{environment.Count()} rounds; {env.BuildKind}, diagnostics {env.Diagnostics}, accumulation {env.InputAccumulation}, vsync {env.Vsync}, max fps {env.MaxFps}, {env.WindowMode} {env.WindowSize}, scale {env.ScreenScale}, sensitivity {env.SensitivityHundredths / 100.0:0.00}, cursor {env.CursorLook}, trail {(env.CursorTrail ? "on" : "off")}\n");
+            md.Append(CultureInfo.InvariantCulture, $"{env.Os}, CPU {env.Cpu}, Godot {env.GodotVersion}, .NET {env.Runtime}, startup {Join(environment.Select(r => r.Environment.StartupMs))} ms\n");
+
+            foreach (var rules in environment.GroupBy(r => (r.RulesetId, r.RulesHash))
+                .OrderBy(g => g.Key.RulesetId, StringComparer.Ordinal).ThenBy(g => g.Key.RulesHash, StringComparer.Ordinal))
+            {
+                Measurements(md, rules);
+            }
+
+            md.Append('\n');
+        }
+    }
+
+    private static void Measurements(StringBuilder md, IGrouping<(string RulesetId, string RulesHash), DiagnosticsReport> reports)
+    {
+        md.Append(CultureInfo.InvariantCulture, $"\nRules hash `{reports.Key.RulesHash}`\n\n");
+        Merged frames = Merged.Of(reports.Select(r => r.Frames.IntervalUs));
+        Merged process = Merged.Of(reports.Select(r => r.Frames.ProcessUs));
+        md.Append("| Mode | Rounds | Frame P50 µs | P95 | P99 | Max | Within 6.94 ms at P99 | Stalls >50 ms | >250 ms | Process P50 µs | P95 | P99 | Max |\n|---|---|---|---|---|---|---|---|---|---|---|---|---|\n");
+        md.Append(CultureInfo.InvariantCulture, $"| {reports.Key.RulesetId} | {reports.Count()} | {frames.P(0.50)} | {frames.P(0.95)} | {frames.P(0.99)} | {frames.Max} | {(frames.P(0.99) is { } p99 && p99 <= FrameBudgetUs ? "yes" : "no")} | {reports.Sum(r => r.Frames.StallsOver50Ms)} | {reports.Sum(r => r.Frames.StallsOver250Ms)} | {process.P(0.50)} | {process.P(0.95)} | {process.P(0.99)} | {process.Max} |\n");
 
         Merged pump = Merged.Of(reports.Select(r => r.Pumps.DurationUs));
         Merged decision = Merged.Of(reports.Select(r => r.Shots.CallbackToDecisionUs));
@@ -106,14 +125,14 @@ public static class BaselineReport
         md.Append(CultureInfo.InvariantCulture, $"| Timing aborts | {reports.Count(r => r.AbortReason == "timingDiscontinuity")} |\n");
     }
 
-    private static string Consistency(List<DiagnosticsReport> reports)
+    private static string Consistency(IEnumerable<DiagnosticsReport> reports)
     {
         List<bool> checks = reports.Where(r => r.Input.Consistent is not null).Select(r => r.Input.Consistent!.Value).ToList();
         return checks.Count == 0 ? "not measured (timing level)" : checks.All(c => c) ? $"holds in all {checks.Count} rounds" : $"FAILED in {checks.Count(c => !c)} of {checks.Count} rounds";
     }
 
     /// <summary>Element-wise sum of the per-round arrays (index = ticks in a pump, last index = overflow), non-zero buckets only.</summary>
-    private static string TicksPerPump(List<DiagnosticsReport> reports)
+    private static string TicksPerPump(IEnumerable<DiagnosticsReport> reports)
     {
         const int expected = PumpStats.MaxTrackedTicks + 2;
         var total = new long[expected];

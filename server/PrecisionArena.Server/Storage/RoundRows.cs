@@ -15,7 +15,7 @@ internal static class RoundRows
     {
         var envelope = record.Envelope;
         var result = record.Replay.Result;
-        if (envelope.SteamId == 0 || envelope.FormatVersion != RankedEnvelope.CurrentFormatVersion
+        if (envelope.SteamId == 0 || !envelope.IsSupportedFormat()
             || !RankedTransports.IsKnown(envelope.Transport) || envelope.BoardId != RankedBoard.CurrentId
             || envelope.GeneratorVersion != RankedTargetSource.GeneratorVersion || envelope.Timing != TimingRules.V1
             || record.Replay.RulesetHash != RankedRound.RulesHash || record.Replay.Ruleset != Ruleset.ChaosClickV1)
@@ -23,7 +23,7 @@ internal static class RoundRows
             throw new InvalidDataException("Invalid ranked identity or pins.");
         }
 
-        string terminal = TerminalName(record) ?? throw new InvalidDataException("Inconsistent ranked terminal.");
+        string terminal = record.TerminalName() ?? throw new InvalidDataException("Inconsistent ranked terminal.");
         using var round = db.CreateCommand();
         round.Transaction = tx;
         round.CommandText = """
@@ -77,25 +77,5 @@ internal static class RoundRows
         }
 
         return seq;
-    }
-
-    // Several exact ranked reasons map to the simulation's single Failure reason.
-    internal static string? TerminalName(RankedRoundRecord record)
-    {
-        var end = record.Envelope.End;
-        var terminal = record.Replay.Terminal;
-        if (end.Terminal != terminal.State)
-        {
-            return null;
-        }
-
-        return terminal.State switch
-        {
-            RoundState.Completed when end.AbortReason is null && terminal.AbortReason is null => "completed",
-            RoundState.Aborted when Array.Exists(Enum.GetValues<RankedAbortReason>(),
-                reason => RankedRound.Name(reason) == end.AbortReason
-                    && RankedRound.ToSimulation(reason) == terminal.AbortReason) => "aborted",
-            _ => null,
-        };
     }
 }

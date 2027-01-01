@@ -77,6 +77,29 @@ public partial class SmokeTest
         Check(_main.Ranked.View == RankedView.Closed && fake.Connections == 1, "Menu reconnected after completion");
     }
 
+#if TOOLS
+    // Observe the coordinator itself only on frame-driven launches. RankedStartupFailures pumps manually.
+    private static Action ObserveRankedPumps(RankedCoordinator app)
+    {
+        ulong? lastFrame = null;
+        ulong? duplicate = null;
+        void OnPump()
+        {
+            ulong frame = Engine.GetProcessFrames();
+            if (lastFrame == frame) duplicate = frame;
+            lastFrame = frame;
+        }
+
+        app.PumpEntered += OnPump;
+        return () =>
+        {
+            app.PumpEntered -= OnPump;
+            Check(lastFrame is not null, "the Ranked coordinator never pumped");
+            Check(duplicate is null, $"Ranked pumped more than once in frame {duplicate}");
+        };
+    }
+#endif
+
     private IEnumerable<bool> RankedEndToEnd(Action<string>? capture = null)
     {
         _scenario = nameof(RankedEndToEnd);
@@ -88,6 +111,7 @@ public partial class SmokeTest
         var custom = PracticeSettings.Defaults with { TargetRadius = 64, LifetimeTicks = 360, SaveReplays = true };
         Check(services.UpdateSettings(custom) is null, "could not enable custom practice");
         foreach (bool step in StartRound()) yield return step;
+        long practiceId = Screen<PracticeScreen>().LastSnapshot!.RoundId;
         Key(Godot.Key.Escape);
         foreach (bool step in WaitFor<MainMenu>()) yield return step;
 
@@ -95,7 +119,13 @@ public partial class SmokeTest
         string History() => Convert.ToBase64String(HistoryJson.Serialize(services.Recorder.History.Entries));
         string Files() => string.Join("\n", Directory.GetFiles(_dataDirectory, "*", SearchOption.AllDirectories)
             .Order().Select(path => path + ":" + Convert.ToBase64String(File.ReadAllBytes(path))));
-        Check(Directory.GetFiles(Path.Combine(_dataDirectory, ReplayArchive.DirectoryName)).Length > 0, "missing practice replay");
+        CompletedRound practice = services.LastRound ?? throw new SmokeFailure("missing completed practice round");
+        Check(practice.Result.RoundId == practiceId && services.LastRecord is { Saved: true, Message: null } record && record.Summary.RoundId == practiceId &&
+            services.Recorder.History.Entries.LastOrDefault() == record.Summary, $"practice round {practiceId} was not recorded");
+        string replays = Path.Combine(_dataDirectory, ReplayArchive.DirectoryName);
+        string[] saved = Directory.Exists(replays) ? Directory.GetFiles(replays, $"*-{practiceId}.json") : [];
+        Check(saved.Length == 1 && File.ReadAllText(saved[0]) == Simulation.ReplaySerializer.Serialize(practice.Replay),
+            $"missing or incorrect practice replay for {practiceId}");
         string historyBefore = History();
         string archiveBefore = Files();
         var menu = Screen<MainMenu>();
@@ -108,6 +138,9 @@ public partial class SmokeTest
             Ui.Centre(menu.StartButton).Y == Ui.Centre(ranked).Y && ranked.GetThemeStylebox("normal") is StyleBoxFlat,
             "expected outlined Ranked beside Start practice");
 
+#if TOOLS
+        Action checkPumps = ObserveRankedPumps(app);
+#endif
         Click(Ui.Centre(ranked));
         foreach (bool step in RankedWait(() => fake.Current?.Hello == true, "menu sign-in")) yield return step;
         Check(RankedText("Signing in…"), "menu did not open Ranked");
@@ -126,9 +159,9 @@ public partial class SmokeTest
 
         foreach (bool step in RankedWait(() => fake.Cancellations == fake.Connections, "final ticket cancellation")) yield return step;
         Check(app.View == RankedView.Closed && services.RoundsEnded == 1, "ranked left a session or recorded practice");
-#if DEBUG
-        int framePumpCount = _main.MaxRankedPumpsPerFrame;
-        Check(fake.MaxLiveIdentities == 1 && framePumpCount == 1, "duplicate ranked lifetime");
+        Check(fake.MaxLiveIdentities == 1, $"expected one live Ranked identity at a time, saw {fake.MaxLiveIdentities}");
+#if TOOLS
+        checkPumps();
 #endif
         string historyAfter = History();
         Check(historyAfter == historyBefore, "ranked changed practice history");
@@ -769,6 +802,9 @@ public partial class SmokeTest
         _scenario = nameof(PracticeLaunchNeverStartsRanked);
         var fake = new SmokeRankedEnvironment();
         Launch(ranked: fake);
+#if TOOLS
+        Action checkPumps = ObserveRankedPumps(_main.Ranked);
+#endif
         foreach (bool step in StartRound())
         {
             yield return step;
@@ -788,8 +824,8 @@ public partial class SmokeTest
 
         yield return true;
         Check(_main.Ranked.AttemptId == 0, "practice opened Ranked");
-#if DEBUG
-        Check(_main.MaxRankedPumpsPerFrame == 1, "expected a single Ranked pump per frame");
+#if TOOLS
+        checkPumps();
 #endif
         var shutdown = _main.BeginRankedShutdown();
         Check(shutdown.IsCompletedSuccessfully && ReferenceEquals(shutdown, _main.BeginRankedShutdown()), "idle shutdown was incomplete or repeated");

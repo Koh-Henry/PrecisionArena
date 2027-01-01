@@ -1,5 +1,8 @@
 using System;
+using System.Globalization;
 using Godot;
+using PrecisionArena.ClientCore;
+using PrecisionArena.Protocol;
 
 namespace PrecisionArena.Client;
 
@@ -31,6 +34,28 @@ public static class Ui
         button.ToggleMode = true;
         button.ButtonGroup = group;
         return button;
+    }
+
+    public static GridContainer ResultStatistics(SessionResultDto result, int tickRate)
+    {
+        var grid = new GridContainer { Columns = 3, SizeFlagsHorizontal = Control.SizeFlags.ShrinkCenter };
+        grid.AddThemeConstantOverride("h_separation", 29);
+        grid.AddThemeConstantOverride("v_separation", 17);
+        void Stat(string value, string caption)
+        {
+            var cell = new VBoxContainer { CustomMinimumSize = new Vector2(173, 0) };
+            cell.AddChild(Text(value, NeonTheme.StatValue));
+            cell.AddChild(Text(caption, NeonTheme.StatCaption));
+            grid.AddChild(cell);
+        }
+
+        Stat(result.Hits.ToString(CultureInfo.InvariantCulture), "Hits");
+        Stat(result.Misses.ToString(CultureInfo.InvariantCulture), "Misses");
+        Stat(result.Expired.ToString(CultureInfo.InvariantCulture), "Expired");
+        Stat(DisplayFormat.Accuracy(result.AccuracyBasisPoints), "Accuracy");
+        Stat(DisplayFormat.Milliseconds(result.MedianAcquisitionTicks, tickRate), "Median");
+        Stat(DisplayFormat.MeanMilliseconds(result.MeanAcquisitionTicksX1000, tickRate), "Mean");
+        return grid;
     }
 
     /// <summary>Global centre of a control, in viewport coordinates.</summary>

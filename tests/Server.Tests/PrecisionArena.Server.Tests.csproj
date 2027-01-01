@@ -3,11 +3,11 @@
     <TargetFramework>net10.0</TargetFramework>
     <IsPackable>false</IsPackable>
     <IsTestProject>true</IsTestProject>
-    <!-- Only the test projects consume packages, so only they lock (see the Simulation.Tests csproj). -->
     <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
     <RootNamespace>PrecisionArena.Server.Tests</RootNamespace>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="../TestRepository.cs" Link="TestRepository.cs" />
     <ProjectReference Include="../../server/PrecisionArena.Server/PrecisionArena.Server.csproj" />
   </ItemGroup>
   <ItemGroup>

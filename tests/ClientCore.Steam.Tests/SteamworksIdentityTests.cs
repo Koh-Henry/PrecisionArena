@@ -539,14 +539,24 @@ public sealed class SteamworksIdentityTests
     }
 
     [Fact]
-    public async Task A_running_pump_delivers_the_ticket_off_its_own_thread()
+    public async Task Ticket_continuations_run_off_the_identity_pump()
     {
         var fake = new FakeSteam { ReadyOnRequest = true };
-        using var identity = new SteamworksIdentity(fake, true, Long);
+        using var identity = new SteamworksIdentity(fake, false, Long);
+        var ticket = identity.GetTicketAsync(default);
+        var continuation = ticket.ContinueWith(_ => Environment.CurrentManagedThreadId,
+            CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+        Assert.False(ticket.IsCompleted);
 
-        byte[] ticket = await identity.GetTicketAsync(CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(10));
+        var pumpThread = await Task.Factory.StartNew(() =>
+        {
+            identity.Pump();
+            return Environment.CurrentManagedThreadId;
+        }, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
 
-        Assert.Equal(fake.Ticket, ticket);
+        Assert.Equal(pumpThread, fake.RequestThread);
+        Assert.NotEqual(pumpThread, await continuation.WaitAsync(TimeSpan.FromSeconds(10)));
+        Assert.Equal(fake.Ticket, await ticket);
     }
 
     [Fact]

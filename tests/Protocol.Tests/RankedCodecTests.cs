@@ -1,5 +1,9 @@
 using System;
+using System.Linq;
+using System.Reflection;
 using System.Text;
+using System.Text.Json;
+using System.Text.Json.Serialization.Metadata;
 using Xunit;
 
 namespace PrecisionArena.Protocol.Tests;
@@ -7,12 +11,75 @@ namespace PrecisionArena.Protocol.Tests;
 public sealed class RankedCodecTests
 {
     [Theory, MemberData(nameof(RankedSamples.ClientMessages), MemberType = typeof(RankedSamples))]
-    public void Every_client_message_round_trips(RankedClientMessage m) =>
+    public void Client_messages_round_trip(RankedClientMessage m) =>
         Assert.Equal(m, RankedCodec.DecodeClient(RankedCodec.Encode(m)).Message);
 
     [Theory, MemberData(nameof(RankedSamples.ServerMessages), MemberType = typeof(RankedSamples))]
-    public void Every_server_message_round_trips(RankedServerMessage m) =>
+    public void Server_messages_round_trip(RankedServerMessage m) =>
         Assert.Equal(m, RankedCodec.DecodeServer(RankedCodec.Encode(m)).Message);
+
+    [Fact]
+    public void Wire_v3_keeps_the_sign_in_frames()
+    {
+        const string hello = """
+            {"type":"hello","protocolVersion":3,"buildId":"build-1","protectionStatus":"none",
+             "steamId":76561198000000000,"ticket":"0a1b2c"}
+            """;
+        const string welcome = """
+            {"type":"welcome","steamId":76561198000000000,"serverVersion":"1.0.0","boardId":"chaos_click_v1",
+             "timing":{"version":1,"renderMarginTicks":2,"jitterTicks":2,"capTicks":18,"maxAgeTicks":60,
+                       "pingIntervalMs":250,"pingWindow":8},
+             "best":{"score":100,"misses":1,"rank":3}}
+            """;
+        Assert.Equal(RankedSamples.Hello(), RankedCodec.DecodeClient(Encoding.UTF8.GetBytes(hello)).Message);
+        Assert.Equal(RankedSamples.Welcome(), RankedCodec.DecodeServer(Encoding.UTF8.GetBytes(welcome)).Message);
+        AssertFrame(hello, RankedCodec.Encode(RankedSamples.Hello()));
+        AssertFrame(welcome, RankedCodec.Encode(RankedSamples.Welcome()));
+    }
+
+    [Fact]
+    public void Wire_v3_keeps_the_shot_discriminator_and_fields()
+    {
+        const string frame = """{"type":"shot","roundId":1,"sequence":0,"targetId":2,"targetTick":100,"x":100,"y":30000}""";
+        Assert.Equal(RankedSamples.Shot(), RankedCodec.DecodeClient(Encoding.UTF8.GetBytes(frame)).Message);
+        AssertFrame(frame, RankedCodec.Encode(RankedSamples.Shot()));
+    }
+
+    [Fact]
+    public void Wire_v3_keeps_the_target_change_discriminator_and_fields()
+    {
+        const string frame = """
+            {"type":"targetChanged","roundId":1,"targetId":0,"targetTick":50,
+             "state":{"x":40000000,"y":30000000,"vx":-5,"vy":6,"dx":1,"dy":-1}}
+            """;
+        var expected = RankedSamples.Changed() with { State = RankedSamples.State() with { X = 40_000_000, Y = 30_000_000 } };
+        Assert.Equal(expected, RankedCodec.DecodeServer(Encoding.UTF8.GetBytes(frame)).Message);
+        AssertFrame(frame, RankedCodec.Encode(expected));
+    }
+
+    private static void AssertFrame(string expected, byte[] encoded)
+    {
+        var actual = JsonElement.Parse(encoded);
+        Assert.Equal("type", actual.EnumerateObject().First().Name);
+        Assert.True(JsonElement.DeepEquals(JsonElement.Parse(expected), actual), actual.GetRawText());
+    }
+
+    [Fact]
+    public void Ranked_messages_and_nested_dtos_keep_seeds_and_round_keys_off_the_wire()
+    {
+        var options = CodecOptions();
+        Type[] roots = [typeof(RankedClientMessage), typeof(RankedServerMessage)];
+        Type[] nested = [typeof(ChaosStateDto), typeof(TimingRulesDto), typeof(BestEntryDto), typeof(LeaderboardEntryDto)];
+        var messages = roots.SelectMany(root => options.GetTypeInfo(root).PolymorphismOptions!.DerivedTypes);
+        foreach (var type in messages.Select(m => m.DerivedType).Concat(nested))
+        {
+            foreach (var property in options.GetTypeInfo(type).Properties)
+            {
+                Assert.DoesNotContain("seed", property.Name, StringComparison.OrdinalIgnoreCase);
+                Assert.DoesNotContain("roundKey", property.Name, StringComparison.OrdinalIgnoreCase);
+            }
+        }
+    }
 
     [Fact]
     public void Encoded_messages_are_camelCase_with_the_type_first() =>
@@ -56,8 +123,23 @@ public sealed class RankedCodecTests
     }
 
     [Fact]
-    public void Nesting_deeper_than_the_limit_is_refused() =>
-        Assert.False(RankedCodec.DecodeClient(Encoding.UTF8.GetBytes("""{"type":"pong","pingId":[[[[[1]]]]]}""")).Ok);
+    public void An_array_is_not_a_ping_id() =>
+        Assert.False(RankedCodec.DecodeClient("""{"type":"pong","pingId":[1]}"""u8).Ok);
+
+    [Fact]
+    public void The_ranked_serializer_accepts_four_levels_and_rejects_five()
+    {
+        // No valid message reaches level five. JsonElement isolates the depth check from the DTO types.
+        var json = JsonTypeInfo.CreateJsonTypeInfo<JsonElement>(CodecOptions());
+        Assert.Equal(1, JsonSerializer.Deserialize("[[[[1]]]]", json)[0][0][0][0].GetInt32());
+        Assert.Throws<JsonException>(() => JsonSerializer.Deserialize("[[[[[1]]]]]", json));
+    }
+
+    private static JsonSerializerOptions CodecOptions()
+    {
+        var field = typeof(RankedCodec).GetField("Options", BindingFlags.Static | BindingFlags.NonPublic);
+        return Assert.IsType<JsonSerializerOptions>(field?.GetValue(null));
+    }
 }
 
 public sealed class RankedCodecHostileBytesTests
@@ -107,13 +189,8 @@ public sealed class RankedCodecHostileBytesTests
     }
 
     [Fact]
-    public void Channel_messages_round_trip()
-    {
-        Assert.Equal(RankedSamples.Offer(), RankedCodec.DecodeServer(RankedCodec.Encode(RankedSamples.Offer())).Message);
-        Assert.Equal(new BoundMessage(), RankedCodec.DecodeServer(RankedCodec.Encode(new BoundMessage())).Message);
-        Assert.Equal(RankedSamples.Bind(), RankedCodec.DecodeClient(RankedCodec.Encode(RankedSamples.Bind())).Message);
+    public void Bound_has_only_its_discriminator() =>
         Assert.Equal("""{"type":"bound"}""", Encoding.UTF8.GetString(RankedCodec.Encode(new BoundMessage())));
-    }
 
     [Fact]
     public void Every_server_round_message_fits_in_one_channel_message()

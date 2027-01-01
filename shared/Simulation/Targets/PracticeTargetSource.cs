@@ -1,6 +1,9 @@
 namespace PrecisionArena.Simulation;
 
-/// <summary>Seeded generator. Always makes exactly three draws per target: cx, cy, dir (a heading in [0, 256) for MovingAny; a 64-bit motion seed for Chaos).</summary>
+/// <summary>
+/// V1 draws X and Y, then a sign for Static and Moving, a heading for MovingAny,
+/// or a 64-bit motion seed for Chaos. Static consumes the sign to preserve the sequence.
+/// </summary>
 public sealed class PracticeTargetSource : ITargetSource
 {
     private readonly PracticeRngV1 _rng;

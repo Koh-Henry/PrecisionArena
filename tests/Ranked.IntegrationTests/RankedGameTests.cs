@@ -1,6 +1,5 @@
 using System;
 using System.IO;
-using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using PrecisionArena.ClientCore;
@@ -54,7 +53,7 @@ public sealed class RankedGameTests : IDisposable
         // A new host and a new connection. Hold Top so the login summary must come from welcome.
         await WithHostAsync(GatedOperation.ReadBoard, async (server, store) =>
         {
-            await using var app = new RankedCoordinator(new LoopbackRankedEnvironment(server, Player), new StopwatchClock(), "none");
+            await using var app = new RankedCoordinator(new LoopbackRankedEnvironment(server, Player), new StopwatchClock(), static () => "none");
             app.Open();
             await PumpUntilAsync(app, () => app.View == RankedView.Lobby && store.Entered.IsCompleted);
             Assert.True(app.Lobby.Loading);
@@ -76,7 +75,7 @@ public sealed class RankedGameTests : IDisposable
         await WithHostAsync(null, async (server, store) =>
         {
             var environment = new LoopbackRankedEnvironment(server, Player, holdTerminal: true);
-            await using var app = new RankedCoordinator(environment, new StopwatchClock(), "none");
+            await using var app = new RankedCoordinator(environment, new StopwatchClock(), static () => "none");
             long roundId = await PlayWithoutInputAsync(app, environment);
 
             await PumpUntilAsync(app, () => environment.HeldTerminal is not null && app.Round.Waiting, timeoutSeconds: 120);
@@ -107,7 +106,7 @@ public sealed class RankedGameTests : IDisposable
         await WithHostAsync(null, async (server, store) =>
         {
             var environment = new LoopbackRankedEnvironment(server, Player, useChannel: false);
-            await using var app = new RankedCoordinator(environment, new StopwatchClock(), "none");
+            await using var app = new RankedCoordinator(environment, new StopwatchClock(), static () => "none");
             app.Open();
             await PumpUntilAsync(app, () => app.View == RankedView.Lobby && app.Lobby.CanPlay);
             Assert.True(app.Play());
@@ -132,25 +131,12 @@ public sealed class RankedGameTests : IDisposable
         using var lease = database.AcquireMaintenance();
         database.Initialize();
         var store = new RankedStore(database);
-        var round = RankedRecordSerializer.Deserialize(File.ReadAllText(
-            Path.Combine(AppContext.BaseDirectory, "fixtures", "ranked_rounds", "completed_with_charges.json")));
-        var now = DateTimeOffset.UtcNow;
         // A tie makes the friend's global rank observable even when only that row is shown.
-        foreach (var (id, roundId) in new[] { (Player, 1L), (Friend, 2L) })
-        {
-            var envelope = round.Envelope with
-            {
-                SteamId = id,
-                RoundId = roundId,
-                Shots = round.Envelope.Shots.Select(shot => shot with { ClaimedRoundId = roundId }).ToArray(),
-            };
-            store.CheckIn(id, now);
-            store.Save(round with { Envelope = envelope }, now);
-        }
+        StoredRounds.SeedTiedScores(store, [Player, Friend], DateTimeOffset.UtcNow);
 
         await using var server = await TestServer.StartAsync(roundStore: store);
         var environment = new LoopbackRankedEnvironment(server, Player, friends: [Player, Friend]);
-        await using var app = new RankedCoordinator(environment, new StopwatchClock(), "none");
+        await using var app = new RankedCoordinator(environment, new StopwatchClock(), static () => "none");
         app.Open();
         await PumpUntilAsync(app, () => app.View == RankedView.Lobby && app.Lobby.CanPlay && environment.Bound);
         Assert.Equal(2, app.Lobby.Entries.Length);

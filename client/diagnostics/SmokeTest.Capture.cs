@@ -40,9 +40,16 @@ public partial class SmokeTest
             yield return s;
         }
 
-        if (_main.Services.Recorder.History.Entries.Count == 0)
+        if (_captureDirectory is not null)
         {
             SeedFullHistory();
+        }
+        else
+        {
+            var entries = _main.Services.Recorder.History.Entries;
+            Check(_main.Services.StartupMessage is null, $"history relaunch warning: {_main.Services.StartupMessage}");
+            Check(entries.Select(e => e.RoundId).SequenceEqual(Enumerable.Range(0, 40).Select(i => SeedRoundId + i)),
+                $"relaunch did not load the 40 seeded rounds ({entries.Count} rows)");
         }
 
         foreach (bool s in Frames(3))
@@ -82,28 +89,7 @@ public partial class SmokeTest
 
         visit("round");
 
-        PublicRulesetDto rules = RulesetCatalog.Describe(request)!;
-        var result = new SessionResultDto
-        {
-            RoundId = 3,
-            Origin = "local",
-            Terminal = SessionStates.Completed,
-            AbortReason = null,
-            RulesHash = string.Empty,
-            RulesetVersion = 1,
-            SimulationVersion = 1,
-            ProtocolVersion = 1,
-            Hits = 24,
-            Misses = 3,
-            Expired = 33,
-            Rejected = 0,
-            Score = 2400,
-            AccuracyBasisPoints = 8889,
-            MedianAcquisitionTicks = 25,
-            MeanAcquisitionTicksX1000 = 27_500,
-        };
-        var summary = new PracticeSummary(3, "2026-11-23T00:00:00Z", "local", PracticeSummary.Completed, null, null, "custom", "Moving", string.Empty, 1, 1, "mouse", 64, 360, 24, 3, 33, 0, 2400, 8889, 25, 27_500);
-        Router.ShowResults(new ResultsModel(result, request, rules, new RecordOutcome(true, null, true, null, summary)));
+        Router.ShowResults(PersonalBestExample(request, 3));
         foreach (bool s in WaitFor<ResultsScreen>())
         {
             yield return s;

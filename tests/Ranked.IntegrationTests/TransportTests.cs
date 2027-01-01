@@ -20,7 +20,7 @@ public class TransportTests
     private static RankedConnection NewConnection()
     {
         var clock = new SystemClock();
-        return new RankedConnection(new WebSocketRankedTransport(clock), clock);
+        return new RankedConnection(new WebSocketRankedTransport(clock));
     }
 
     [Fact]

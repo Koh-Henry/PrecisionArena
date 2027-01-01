@@ -69,7 +69,7 @@ public class ShutdownTests
         if (channel is not null)
         {
             Assert.InRange(sinceRelease.Elapsed, TimeSpan.FromSeconds(1.9), TimeSpan.FromSeconds(7));
-            await Assert.ThrowsAsync<InvalidOperationException>(() => channel.ReceiveAsync<RankedServerMessage>(Timeout));
+            Assert.Equal(RawChannelClient.ServerClosed, await channel.ReceiveCloseAsync(Timeout));
         }
 
         Assert.Equal(WebSocketCloseStatus.EndpointUnavailable, await wss.WaitForCloseAsync(Timeout));
@@ -188,7 +188,7 @@ public class ShutdownTests
             {
                 Assert.Equal(RankedErrorCodes.ServerShutdown, (await NextAsync<ServerErrorMessage>(wss)).Code);
                 Assert.InRange(elapsed.Elapsed, TimeSpan.FromSeconds(1.9), TimeSpan.FromSeconds(5));
-                await Assert.ThrowsAsync<InvalidOperationException>(() => channel.ReceiveAsync<RankedServerMessage>(Timeout));
+                Assert.Equal(RawChannelClient.ServerClosed, await channel.ReceiveCloseAsync(Timeout));
                 Assert.False(stop.IsCompleted);
                 await stop.WaitAsync(TimeSpan.FromSeconds(12));
                 // The two-second delivery window overlaps the 12 s flush, leaving time for other services.
@@ -405,7 +405,7 @@ public class ShutdownTests
         await using var idle = await SignedInAsync(server, OtherPlayer);
         var clock = new StopwatchClock();
         var transport = new ChannelRankedTransport(clock);
-        using var connection = new RankedConnection(transport, clock);
+        using var connection = new RankedConnection(transport);
         await connection.SignInAsync(server.Endpoint, new FakeSteamIdentity(Player), "shutdown-tests", "none", default);
         await WaitUntilAsync(() => transport.ChannelState == ChannelState.Bound, "the channel to be bound");
         using var session = new RankedSessionClient(connection, clock);
@@ -529,9 +529,14 @@ public class ShutdownTests
         await NextAsync<ServerErrorMessage>(idle);
         channel.Acknowledge = false;
         await channel.SendAsync(new StopRoundMessage { RoundId = roundId, Reason = RankedStopReasons.Restart });
-        await WaitUntilAsync(() => server.Store.Snapshot().Count == 1, "the round to end");
+        Assert.Equal(roundId, (await NextAsync<RoundEndedMessage>(channel)).RoundId);
+        Assert.Equal(roundId, Assert.Single(server.Store.Snapshot()).Envelope.RoundId);
+        Assert.Equal(1, server.RunningRounds);
         Assert.False(stopping.IsCompleted);
-        await wss.DisposeAsync();
+
+        // The unacknowledged result holds the reservation. Departure must release it before the 2 s grace.
+        await wss.DisposeAsync().AsTask().WaitAsync(OneSecond);
+        Assert.Equal(0, server.RunningRounds);
 
         await stopping.WaitAsync(Timeout);
     }
@@ -572,7 +577,7 @@ public class ShutdownTests
         await using var server = await TestServer.StartAsync(configure: o => o.ShutdownDrainMs = LongDrainMs);
         var clock = new StopwatchClock();
         var transport = new ChannelRankedTransport(clock);
-        using var connection = new RankedConnection(transport, clock);
+        using var connection = new RankedConnection(transport);
         await connection.SignInAsync(server.Endpoint, new FakeSteamIdentity(Player), "shutdown-tests", "none", default);
         await WaitUntilAsync(() => transport.ChannelState == ChannelState.Bound, "the channel to be bound");
         connection.Post(new StartRoundMessage());

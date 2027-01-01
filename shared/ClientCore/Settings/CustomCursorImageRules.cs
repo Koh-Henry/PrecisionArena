@@ -1,5 +1,6 @@
 using System;
 using System.Buffers.Binary;
+using System.IO;
 
 namespace PrecisionArena.ClientCore;
 
@@ -15,6 +16,34 @@ public static class CustomCursorImageRules
     private static ReadOnlySpan<byte> Ihdr => "IHDR"u8;
 
     public static string? CheckLength(long bytes) => bytes > MaxBytes ? "The image is larger than 1 MiB." : null;
+
+    /// <summary>Checks the size before allocating and the PNG header before decoding. Reads from a seekable file at its start.</summary>
+    public static string? ReadForDecode(Stream source, out byte[] bytes)
+    {
+        ArgumentNullException.ThrowIfNull(source);
+        bytes = Array.Empty<byte>();
+        long length = source.Length;
+        if (CheckLength(length) is { } tooLarge)
+        {
+            return tooLarge;
+        }
+
+        // Read only the checked length, even if the file grows while open.
+        var data = new byte[length];
+        source.ReadExactly(data);
+        if (source.ReadByte() != -1)
+        {
+            return "The image changed while it was being read.";
+        }
+
+        if (CheckPng(data) is { } invalid)
+        {
+            return invalid;
+        }
+
+        bytes = data;
+        return null;
+    }
 
     /// <summary>Reads the signature and the IHDR width and height (bytes 0 to 23). False when they are not a PNG start.</summary>
     public static bool TryReadPngSize(ReadOnlySpan<byte> data, out int width, out int height)

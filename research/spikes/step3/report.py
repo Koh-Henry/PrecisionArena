@@ -5,7 +5,9 @@ import json
 import math
 from pathlib import Path
 
-from cost import RANKED, compare_frames, require, schedule, summary, validate_reports
+from cost import RANKED, expected_rounds, require, schedule, summary, validate_histogram, validate_reports
+
+FRAME_BUDGET_US = 6_940
 
 
 def pooled(histograms):
@@ -13,10 +15,9 @@ def pooled(histograms):
     buckets = Counter()
     maximum = 0
     for item in histograms:
-        require(sum(n for _, n in item["buckets"]) == item["count"] > 0, "Incorrect histogram count")
+        validate_histogram(item)
         maximum = max(maximum, item["max"])
         for upper, n in item["buckets"]:
-            require(n > 0 and upper > 0, "Invalid bucket")
             buckets[upper] += n
     count = buckets.total()
     require(count > 0, "No frames")
@@ -73,9 +74,15 @@ def gameplay(output, rows, mode):
     groups = defaultdict(list)
     seen = set()
     foreground = mode == "foreground"
-    if foreground:
+    if mode in ("ranked", "foreground"):
         run = json.loads((output / "run.json").read_text())
-        require(run["mode"] == mode and run["power"], "Missing foreground environment")
+        require(run["mode"] == mode and (not foreground or run["power"]), "Wrong run mode or missing power plan")
+        expected_counts = dict(admitted=3, released=3, checked=9, failed=0, hostExit=0)
+        for test in RANKED:
+            audit = json.loads((output / f"{test}-audit.json").read_text())
+            require(all(type(audit.get(k)) is int and audit[k] == n for k, n in expected_counts.items()),
+                    f"Incomplete {test} audit or abnormal host exit")
+            require(audit.get("rounds") == expected_rounds(test, run["builds"]), f"Mismatched {test} audit")
     for row in rows:
         test, v = row["test"], row["variant"]
         case = f"{row['index']:02d}-{test}-{v}"
@@ -89,16 +96,7 @@ def gameplay(output, rows, mode):
             require(dest.read_bytes() == p.read_bytes(), "Selected report differs from original")
             seen.add(dest)
             groups[test, r["rulesetId"], v].append(r)
-    require(seen == set((output / "measured").glob("*/*.json")), "Extra measured rounds")
-    if mode in ("ranked", "foreground"):
-        for test in RANKED:
-            audit = json.loads((output / f"{test}-audit.json").read_text())
-            require(audit["admitted"] == audit["released"] == 3 and audit["checked"] == 9 and not audit["failed"],
-                    "Incomplete audit")
-            if foreground:
-                expected = sorted([run["builds"][v]["id"], test, "completed", "files_match" if v == "N" else "none", 3, 3]
-                                  for v in "OAN")
-                require(audit["rounds"] == expected, "Mismatched audit")
+    require(seen and seen == set((output / "measured").glob("*/*.json")), "Missing or extra measured rounds")
     stats = {}
     for (test, rule, variant), reports in sorted(groups.items()):
         key = test + "/" + rule
@@ -111,12 +109,13 @@ def gameplay(output, rows, mode):
             "awaitingPostDraw": sum(r["shots"]["awaitingPostDraw"] for r in reports)
         }
     for group in stats.values():
-        p99 = {v: group[v]["framesUs"]["p99"] for v in "OAN"}
+        require(set(group) == set("OAN"), "Incomplete gameplay group")
         if foreground:
-            group["absolute"] = {v: t <= 6940 for v, t in p99.items()}
+            p99 = {v: group[v]["framesUs"]["p99"] for v in "OAN"}
+            group["absolute"] = {v: t <= FRAME_BUDGET_US for v, t in p99.items()}
             group["relative"] = {
                 b + "/" + a: dict(changePercent=round(100*(p99[b]/p99[a]-1), 3),
-                                   passed=compare_frames(p99[a], p99[b])[1]) for a, b in ("OA", "AN", "ON")
+                                   passed=100*p99[b] <= 105*p99[a]) for a, b in ("OA", "AN", "ON")
             }
     return stats
 
@@ -153,7 +152,7 @@ def report(output, mode):
                 print(variant, stage, "over 500 us at P99")
     if mode == "foreground":
         for name, group in result["groups"].items():
-            print(name, "6.94 ms", group["absolute"], "5% comparisons", group["relative"])
+            print(name, f"{FRAME_BUDGET_US/1000:g} ms", group["absolute"], "5% comparisons", group["relative"])
 
 
 if __name__ == "__main__":

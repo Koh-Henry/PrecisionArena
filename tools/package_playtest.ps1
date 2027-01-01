@@ -16,6 +16,8 @@ $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 $templates = Join-Path $PSScriptRoot 'playtest'
 . (Join-Path $templates 'RankedEndpoint.ps1')
+. (Join-Path $templates 'PackagePrerequisites.ps1')
+. (Join-Path $templates 'PlaytestOutput.ps1')
 
 # Deepest path a tester gets after Explorer's "Extract All" into Downloads, assuming a 20-character Windows user name.
 # Windows' usual limit is 260; staying at or under 220 leaves room for longer user names and OneDrive folders.
@@ -24,19 +26,6 @@ $maxExtractedPath = 220
 function Fail([string]$message, [int]$code = 1) {
     [Console]::Error.WriteLine("PLAYTEST FAIL: $message")
     exit $code
-}
-
-# Keep every directory from the workspace down to a replacement target local and unambiguous.
-function Get-PlaytestDirectory([string]$parent, [string]$name) {
-    $path = [IO.Path]::GetFullPath((Join-Path $parent $name))
-    if ([IO.Path]::GetDirectoryName($path) -ne $parent) { Fail "invalid output directory $path" 2 }
-    if (Test-Path -LiteralPath $path) {
-        $item = Get-Item -LiteralPath $path -Force
-        if (-not $item.PSIsContainer -or $item.Name -cne $name -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
-            Fail "expected a local directory at $path" 2
-        }
-    }
-    return $path
 }
 
 # Converts a template to Windows line endings (UTF-8, no BOM) and fills its {{TOKENS}}.
@@ -60,9 +49,11 @@ if ($Ranked) {
     if (-not $ServerHost -or -not $ServerPort -or -not $ServerPin) {
         Fail '-Ranked requires -ServerHost, -ServerPort and -ServerPin' 2
     }
-    if (-not $env:PRECISION_ARENA_STEAMWORKS) { Fail 'set PRECISION_ARENA_STEAMWORKS to the SDK redistributable_bin folder' 2 }
-    $native = Join-Path $env:PRECISION_ARENA_STEAMWORKS 'win64/steam_api64.dll'
-    if (-not (Test-Path -LiteralPath $native -PathType Leaf)) { Fail "missing $native from PRECISION_ARENA_STEAMWORKS" 2 }
+    try {
+        if ($Hosted) { Assert-HostedAddress $ServerHost }
+        $native = Get-RankedSteamLibrary
+    }
+    catch { Fail $_.Exception.Message 2 }
 }
 elseif ($PSBoundParameters.ContainsKey('ServerHost') -or $PSBoundParameters.ContainsKey('ServerPort') -or $PSBoundParameters.ContainsKey('ServerPin')) {
     Fail 'a server endpoint requires -Ranked' 2
@@ -70,7 +61,9 @@ elseif ($PSBoundParameters.ContainsKey('ServerHost') -or $PSBoundParameters.Cont
 
 # 1. The build: a fresh release export of the current commit, or an existing preserved one.
 if (-not $PSBoundParameters.ContainsKey('BuildId')) {
-    if (git -C $root status --porcelain) { Fail 'the working tree has uncommitted or untracked changes; commit them first, or pass -BuildId of an existing build' 2 }
+    try { $source = Get-ReleaseSource $root }
+    catch { Fail $_.Exception.Message 2 }
+    if ($source.Dirty) { Fail 'the working tree has uncommitted or untracked changes; commit them first, or pass -BuildId of an existing build' 2 }
     & pwsh -NoProfile -File (Join-Path $PSScriptRoot 'export_windows.ps1') -Configuration Release -Preserve
     if ($LASTEXITCODE -ne 0) { Fail "the release export failed ($LASTEXITCODE)" }
     $BuildId = (Get-Content -LiteralPath (Join-Path $artifacts 'windows-x64-release.build-info.json') -Raw | ConvertFrom-Json).buildId
@@ -96,10 +89,10 @@ if ($signed) {
         [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::ASCII.GetBytes("$ServerHost|$ServerPort|$ServerPin"))).ToLowerInvariant()
     } else { '' }
     $policy = Join-Path $baseline 'symbols/policy/pa_policy.dll'
-    if ($info.profile -cne 'nativeaot' -or $info.integrity.publicKey -cne $public -or $info.integrity.kind -cne $kind -or
+    if ($info.profile -cne 'nativeaot' -or $info.integrity.kind -cne $kind -or
         $info.integrity.endpointDigest -cne $endpointDigest -or
         $info.integrity.policySha256 -cne (Get-FileHash -LiteralPath $policy).Hash.ToLowerInvariant()) {
-        Fail 'the signer, package kind, endpoint or native policy differs from the preserved build' 2
+        Fail 'the profile, package kind, endpoint or native policy differs from the preserved build' 2
     }
 }
 $check = Get-Content -LiteralPath (Join-Path $baseline 'windows-x64-release.check.json') -Raw | ConvertFrom-Json
@@ -110,6 +103,8 @@ if ($profileName -cnotin 'release', 'nativeaot' -or $check.passed -isnot [bool] 
 if ($info.zip.file -cne "PrecisionArena-$BuildId-win-x64-release.zip") { Fail "build $BuildId has no matching export zip" 2 }
 $exportZip = Join-Path $baseline $info.zip.file
 if ((Get-FileHash -LiteralPath $exportZip -Algorithm SHA256).Hash.ToLowerInvariant() -ne $info.zip.sha256) { Fail "$($info.zip.file) doesn't match the SHA-256 in its build info" }
+# Reserve exit 3 for a different signer after the other baseline prerequisites have passed.
+if ($signed -and $info.integrity.publicKey -cne $public) { Fail 'the signer differs from the preserved build' 3 }
 
 # 2. Stage the package. The game files go at the zip's root: "Extract All" already creates a folder named after the zip,
 #    and an extra folder inside it pushed a tester's paths past Windows' limit ("Windows cannot access the specified device, path, or file").
@@ -201,7 +196,7 @@ beside PrecisionArena.exe.
     }
     [IO.Compression.ZipFile]::CreateFromDirectory($stage, $zip, [IO.Compression.CompressionLevel]::Optimal, $false)
 
-    # 3. Check the finished archive, including the native digest, before running the game.
+    # 3. DevTools compares the finished archive with the selected endpoint and build using the game parser.
     if ($Ranked -or $signed) {
         $options = @('--build-id', $BuildId)
         if ($signed) { $options = $identity + @('--policy-sha256', $info.integrity.policySha256) }
@@ -210,15 +205,7 @@ beside PrecisionArena.exe.
         if ($LASTEXITCODE -ne 0) { Fail 'archive validation failed' }
     }
     $archive = [IO.Compression.ZipFile]::OpenRead($zip)
-    try {
-        $entries = @($archive.Entries | ForEach-Object { $_.FullName })
-        if ($Ranked) {
-            $reader = [IO.StreamReader]::new($archive.GetEntry('ranked_server.json').Open())
-            try { $endpoint = $reader.ReadToEnd() | ConvertFrom-Json } finally { $reader.Dispose() }
-            try { Assert-RankedEndpoint $endpoint $ServerHost $ServerPort $ServerPin $BuildId -Hosted:$Hosted }
-            catch { Fail $_.Exception.Message }
-        }
-    }
+    try { $entries = @($archive.Entries | ForEach-Object { $_.FullName }) }
     finally { $archive.Dispose() }
 
     foreach ($required in 'PrecisionArena.exe', 'PrecisionArena.pck', 'HOW-TO-PLAYTEST.txt', 'Run with diagnostics.bat', 'THIRD-PARTY-NOTICES.txt') {
@@ -230,23 +217,12 @@ beside PrecisionArena.exe.
 
     $launchLog = Join-Path $logs "$mode-launch.log"
     $expected = $signed ? 'files_match' : 'none'
-    & (Join-Path $templates 'Test-GameStartup.ps1') -Game (Join-Path $stage 'PrecisionArena.exe') -Log $launchLog -ExpectedClaim $expected
+    & (Join-Path $templates 'Test-GameStartup.ps1') -Game (Join-Path $stage 'PrecisionArena.exe') -Log $launchLog -ExpectedClaim $expected -Ranked:$Ranked
 
     # 4. Record the checksum and publish only to the selected local folder.
     $sha = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant()
     [IO.File]::WriteAllText("$zip.sha256", "$sha  $name.zip`n")
-    $outDir = Get-PlaytestDirectory $modeRoot $BuildId
-    $previous = $null
-    if ($Force -and (Test-Path -LiteralPath $outDir)) {
-        $previous = Get-PlaytestDirectory $modeRoot ([IO.Path]::GetRandomFileName())
-        [IO.Directory]::Move($outDir, $previous)
-    }
-    try { [IO.Directory]::Move($pending, $outDir) }
-    catch {
-        if ($previous) { [IO.Directory]::Move($previous, $outDir) }
-        throw
-    }
-    if ($previous) { Remove-Item -LiteralPath $previous -Recurse -Force }
+    Publish-PlaytestDirectory $modeRoot $BuildId $pending -Force:$Force
 }
 finally {
     if (Test-Path -LiteralPath $pending) { Remove-Item -LiteralPath $pending -Recurse -Force }

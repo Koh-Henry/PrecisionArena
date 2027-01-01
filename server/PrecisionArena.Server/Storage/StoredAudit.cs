@@ -61,7 +61,7 @@ internal static class StoredAudit
         Compare("protection", (string)row["protection_status"] == envelope.Claims.ProtectionStatus);
         Compare("protocol", (long)row["protocol_version"] == envelope.Claims.ProtocolVersion);
         Compare("transport", (string)row["transport"] == envelope.Transport);
-        Compare("terminal", (string)row["terminal"] == RoundRows.TerminalName(record));
+        Compare("terminal", (string)row["terminal"] == record.TerminalName());
         Compare("tick", (long)row["tick"] == record.Replay.Terminal.Tick);
         Compare("abortReason", row["abort_reason"] as string == envelope.End.AbortReason);
         Compare("hits", (long)row["hits"] == result.Hits);

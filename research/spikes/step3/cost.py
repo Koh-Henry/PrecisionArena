@@ -19,6 +19,9 @@ ROOT = Path(__file__).resolve().parents[3]
 ORDERS = {"B1": "OAN", "B2": "NAO", "B3": "ANO", "B4": "ONA", "channel": "AON", "wss": "NOA"}
 RANKED = ("channel", "wss")
 READER = ROOT / "tools/DevTools/bin/Release/net10.0/PrecisionArena.DevTools.dll"
+# A 60 s round can start between pumps. Allow a 250 ms backlog at the first running
+# snapshot and again before the first frame. Ranked wall time can include gaps and settlement.
+MIN_CAPTURE_US = 60_000_000 - 2 * 250_000
 
 
 def schedule(mode):
@@ -36,10 +39,6 @@ def summary(values):
             "max": ordered[-1]}
 
 
-def compare_frames(base, candidate):
-    return candidate <= 6940, 100 * candidate <= 105 * base
-
-
 def require(condition, message):
     if not condition:
         raise ValueError(message)
@@ -48,6 +47,15 @@ def require(condition, message):
 def validate_kit(config, build, pin):
     require(re.fullmatch("[0-9a-f]{64}", pin) and pin != "0"*64 and
             config == dict(host="127.0.0.1", port=7443, pin=pin, buildId=build), "Wrong local Ranked target")
+
+
+def expected_rounds(test, builds):
+    """Grouped server rows include the warm-up and both measured rounds on wire v3."""
+    ids = [b.get("id") for b in builds.values()]
+    require(test in RANKED and set(builds) == set("OAN") and all(isinstance(i, str) and i for i in ids)
+            and len(set(ids)) == 3, "Expected three distinct Ranked builds")
+    return sorted([b["id"], test, "completed", "files_match" if v == "N" else "none", 3, 3]
+                  for v, b in builds.items())
 
 
 def power():
@@ -86,6 +94,49 @@ def extract_start(text, variant, count):
                 touchedUs=[n/10 for n in frames.values()])
 
 
+def validate_histogram(item):
+    """Check the sparse, exclusive upper bounds emitted by ClientCore.LatencyHistogram."""
+    maximum = item["max"]
+    require(type(maximum) is int and maximum >= 0 and type(item["count"]) is int and item["count"] > 0
+            and item["buckets"], "Empty or invalid histogram")
+    previous = count = least = most = 0
+    for upper, n in item["buckets"]:
+        require(type(upper) is int and upper > previous and type(n) is int and n > 0, "Invalid histogram bucket")
+        if upper == 2**63 - 1:
+            low, high = 10_000_000, upper  # Overflow includes long.MaxValue.
+        else:
+            width = 10 if upper <= 1000 else 100 if upper <= 100_000 else 10_000
+            require(upper <= 10_000_000 and upper % width == 0, "Invalid bucket boundary")
+            low, high = upper - width, upper - 1
+        previous = upper
+        count += n
+        least += n * low
+        most += n * min(high, maximum)
+    require(count == item["count"] and low <= maximum <= high, "Incorrect histogram count or maximum")
+    # One sample in the last occupied bucket must be the exact maximum.
+    if "sum" in item:
+        require(type(item["sum"]) is int and least + maximum - low <= item["sum"] <= most,
+                "Histogram sum disagrees with buckets")
+
+
+def validate_samples(evidence, samples):
+    require(evidence["consistent"] is True and evidence["tapPresses"] == 1
+            and evidence["press"]["total"] == evidence["release"]["total"] == 1, "Inconsistent click")
+    require(isinstance(samples, list) and type(evidence["stored"]) is int and len(samples) == evidence["stored"],
+            "Wrong stored sample count")
+    # InputSampleKind is serialized as the first element of [kind, timestampUs, x, y].
+    stored = [0, 0, 0]
+    for sample in samples:
+        require(isinstance(sample, list) and len(sample) == 4 and type(sample[0]) in (int, float)
+                and sample[0] in (0, 1, 2), "Invalid input sample")
+        stored[int(sample[0])] += 1
+    for index, kind in enumerate(("motion", "press", "release")):
+        events = evidence[kind]
+        require(type(events["total"]) is int and type(events["dropped"]) is int
+                and stored[index] + events["dropped"] == events["total"], f"Inconsistent {kind} samples")
+        require(events["dropped"] == 0, f"Dropped {kind} samples")
+
+
 def validate_reports(reports, test, foreground):
     require(len(reports) == (1 if test == "single" else 11 if test == "B1" else 3 if test in RANKED else 4),
             "Wrong number of reports")
@@ -96,19 +147,21 @@ def validate_reports(reports, test, foreground):
         require(shots["submitted"] == shots["resolved"] == 1 and not shots["unresolved"]
                 and not shots["pendingOverflow"] and not shots["rejected"], "Shot count failed")
         evidence = r["input"]
+        intervals, process = r["frames"]["intervalUs"], r["frames"]["processUs"]
+        pumps, decisions = r["pumps"]["durationUs"], shots["callbackToDecisionUs"]
+        for histogram in (intervals, process, pumps, decisions):
+            validate_histogram(histogram)
+        require(process["count"] == pumps["count"] == intervals["count"] + 1
+                and intervals.get("sum", 0) >= MIN_CAPTURE_US, "Incomplete round capture")
         require(evidence["routerSubmitted"] == 1 and not evidence["routerIgnoredOutsideArena"]
-                and r["frames"]["intervalUs"]["count"] > 0 and r["pumps"]["durationUs"]["count"] > 0
-                and shots["callbackToDecisionUs"]["count"] == 1, "Missing frame/input evidence")
+                and decisions["count"] == 1, "Missing input evidence")
         samples = test in ("B3", "B4")
         require(env["buildKind"] == "release" and env["diagnostics"] == ("samples" if samples else "timing")
                 and env["inputAccumulation"] == ("off-during-rounds" if test == "B4" else "default")
                 and env["sensitivityHundredths"] == 100 and env["cursorLook"] == "ring" and not env["cursorTrail"],
                 "Inconsistent diagnostics or settings")
         if samples:
-            require(evidence["consistent"] is True and evidence["tapPresses"] == 1
-                    and evidence["press"]["total"] == evidence["release"]["total"] == 1
-                    and not any(evidence[k]["dropped"] for k in ("press", "release", "motion"))
-                    and len(r["samples"]) == evidence["stored"], "Dropped or inconsistent input")
+            validate_samples(evidence, r["samples"])
         else:
             require(r["samples"] is None and evidence["stored"] == 0, "Unexpected input samples")
         if foreground:
@@ -246,7 +299,7 @@ def run_set(source, mode, output, cert, plan_only=False):
     for test, group in itertools.groupby(enumerate(plan), key=lambda item: item[1][1]):
         host = nullcontext()
         if test in RANKED:
-            host = disposable(output, cert, test, records)
+            host = disposable(output, cert, test, expected_rounds(test, records))
         with host:
             for index, (v, _, count) in group:
                 name = f"{index+1:02d}-{test}-{v}"

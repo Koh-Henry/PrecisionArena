@@ -26,6 +26,19 @@ def check_sdk(path):
     require(hashlib.sha256(path.read_bytes()).hexdigest() == SDK_HASH, "Wrong Steam SDK library")
 
 
+def stop_host(host, timeout, terminate_timeout):
+    """Return whether cleanup forced termination, even if the final exit code is zero."""
+    if host.poll() is None:
+        try:
+            host.send_signal(signal.CTRL_BREAK_EVENT)
+            host.wait(timeout=timeout)
+        except (OSError, subprocess.TimeoutExpired):
+            host.terminate()
+            host.wait(timeout=terminate_timeout)
+            return True
+    return False
+
+
 class Admissions:
     """Keep only counts from the host. Its raw output includes private Steam IDs."""
 
@@ -154,19 +167,14 @@ def main():
             time.sleep(0.8)
             ok = exercise(build, run, dict(env, PA_PROBE_PIN=pin), host, events, sdk)
         finally:
-            if host.poll() is None:
-                try:
-                    host.send_signal(signal.CTRL_BREAK_EVENT)
-                    host.wait(timeout=8)
-                except (OSError, subprocess.TimeoutExpired):
-                    host.terminate()
-                    host.wait(timeout=5)
+            forced = stop_host(host, timeout=8, terminate_timeout=5)
             reader.join(timeout=2)
-            print(f"Server exit={host.returncode}, admitted={events.admitted}, disconnected={events.released}")
+            print(f"Server exit={host.returncode}, forced={forced}, admitted={events.admitted}, disconnected={events.released}")
         stats = subprocess.run(command + ["admin", "stats"], cwd=HOST, env=server_env, capture_output=True, text=True)
         counts = re.search(r"players=(\d+) blocked=0 completed=0 aborted=0 invalidated=0 replays=0 eligible=0", stats.stdout)
         require(stats.returncode == 0 and counts, "Could not confirm empty round and replay tables")
         print(counts[0])
+        require(not forced and host.returncode == 0, "Local server failed to shut down normally")
         require(ok and counts[1] == "1" and events.admitted == events.released == 4, "Live matrix did not pass")
     print("PASS: paired sign-ins and both negative controls for both exports")
 

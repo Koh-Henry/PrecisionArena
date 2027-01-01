@@ -3,6 +3,7 @@ using System.IO;
 using Microsoft.Data.Sqlite;
 using PrecisionArena.Ranked;
 using Xunit;
+using static PrecisionArena.Server.Tests.RankedFileFixture;
 
 namespace PrecisionArena.Server.Tests;
 
@@ -96,21 +97,33 @@ public sealed class RankedDatabaseTests : IDisposable
         Assert.Throws<InvalidDataException>(() => database.Initialize());
     }
 
-    [Fact]
+    // xUnit 2 needs to know about skips at discovery. Probe only the privilege required on Windows.
+    private sealed class FileSymlinkFactAttribute : FactAttribute
+    {
+        public FileSymlinkFactAttribute()
+        {
+            if (OperatingSystem.IsWindows())
+            {
+                string probe = Path.Combine(Path.GetTempPath(), Path.GetRandomFileName());
+                try
+                {
+                    File.CreateSymbolicLink(probe, "target.db").Delete();
+                }
+                catch (IOException ex) when ((ex.HResult & 0xffff) == 1314)
+                {
+                    Skip = "Creating a file symlink requires Windows Developer Mode or the symbolic link privilege.";
+                }
+            }
+        }
+    }
+
+    [FileSymlinkFact]
     public void A_file_symlink_shares_the_database_maintenance_lease()
     {
         var database = new RankedDatabase(DatabasePath);
         database.Initialize();
         string link = Path.Combine(_directory.FullName, "alias.db");
-        try
-        {
-            File.CreateSymbolicLink(link, Path.GetFileName(DatabasePath));
-        }
-        catch (IOException ex) when (OperatingSystem.IsWindows() && (ex.HResult & 0xffff) == 1314)
-        {
-            // Windows without Developer Mode or the symbolic link privilege.
-            return;
-        }
+        File.CreateSymbolicLink(link, Path.GetFileName(DatabasePath));
 
         var viaLink = new RankedDatabase(link);
         using (database.AcquireMaintenance())
@@ -328,12 +341,5 @@ public sealed class RankedDatabaseTests : IDisposable
         var db = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = DatabasePath, Pooling = false }.ToString());
         db.Open();
         return db;
-    }
-
-    private static object? Scalar(SqliteConnection db, string sql)
-    {
-        using var command = db.CreateCommand();
-        command.CommandText = sql;
-        return command.ExecuteScalar();
     }
 }

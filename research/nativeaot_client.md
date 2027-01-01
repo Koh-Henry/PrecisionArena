@@ -10,7 +10,7 @@ Both exports now open existing History, finish practice and play live Steam Rank
 
 The [R1 game](nativeaot_feasibility.md) at `20261225T200517Z-client` still printed `M2 OK` and exited zero on both the binding probe and normal headless launch. With a private profile containing `{"schemaVersion":1,"summaries":[]}`, the latter logged a reflection-disabled exception in `HistoryJson.Parse` through `HistoryStore.Load`, `AppServices` and `Main._Ready`. It never got to the menu. The v1 test also failed with JSON reflection disabled before the fix.
 
-- Both release profiles now run [normal startup](../tools/playtest/Test-GameStartup.ps1) as well as the binding probe. The export and packaged-game checks start in a separate directory with a fresh profile, require the post-load protection line, reject logged errors and check the seeded file stayed intact. Visible gameplay separately verifies the menu.
+- Both release profiles run [normal startup](../tools/playtest/Test-GameStartup.ps1) as well as the binding probe. The original checks required the post-load protection line, rejected logged errors and checked that the seeded file stayed intact. The [current package checks](../tools/playtest/README.md#package-checks) also require the menu to report one loaded v1 entry in the isolated profile. Rebuild older exports before repeating these checks. Visible gameplay separately verifies the menu.
 - Four source-generated metadata contexts cover History, practice replays, diagnostics and Ranked config. The ClientCore and Simulation test hosts disable default JSON reflection. Typed enum converters preserve the wire names. `ReplaySerializer.CreateOptions()` remains available to the server. No schema, rules hash, protocol, authentication, protection claim or dependency lock change.
 - The [fixture runner](spikes/nativeaot_contracts/run.ps1) exchanges exact bytes from ordinary to published NativeAOT and back. Run `20261225T222950Z` passed. A separate private exchange with pre-change R1 managed assemblies also passed in both directions. The native runner exercises the shared game code outside Godot. The packaged runs below cover the engine and live services.
 
@@ -117,20 +117,20 @@ Separate alternating headless launches with the same synthetic History and `--qu
 Use the [pinned toolchain](../docs/toolchain-manifest.md) plus MSVC x64 build tools with the Windows SDK. Set `PRECISION_ARENA_GODOT` to the .NET console executable. Run package rehearsals on a clean snapshot with the existing development certificate's public pin and the pinned Steam SDK. Keep all credentials, private symbols and logs local.
 
 ```powershell
-pwsh tools/test.ps1
-dotnet test tests/Ranked.IntegrationTests --filter FullyQualifiedName~Closing_wss_mid_channel_round
-pwsh tools/smoke.ps1
-pwsh research/spikes/nativeaot_contracts/run.ps1
-pwsh tools/export_windows.ps1 -Configuration Release -NativeAot -Preserve
+pwsh tools/test.ps1 || $(throw 'Tests failed')
+dotnet test tests/Ranked.IntegrationTests --filter FullyQualifiedName~Closing_wss_mid_channel_round || $(throw 'Channel test failed')
+pwsh tools/smoke.ps1 || $(throw 'Smoke failed')
+pwsh research/spikes/nativeaot_contracts/run.ps1 || $(throw 'NativeAOT contract checks failed')
+pwsh tools/export_windows.ps1 -Configuration Release -NativeAot -Preserve || $(throw 'NativeAOT export failed')
 $aot = (Get-Content artifacts/windows-x64-nativeaot.build-info.json -Raw | ConvertFrom-Json).buildId
-pwsh tools/export_windows.ps1 -Configuration Release -Preserve
+pwsh tools/export_windows.ps1 -Configuration Release -Preserve || $(throw 'Release export failed')
 $ordinary = (Get-Content artifacts/windows-x64-release.build-info.json -Raw | ConvertFrom-Json).buildId
 foreach ($id in $aot, $ordinary) {
-    pwsh tools/package_playtest.ps1 -BuildId $id
-    pwsh tools/package_playtest.ps1 -Ranked -BuildId $id -ServerHost 127.0.0.1 -ServerPort 7443 -ServerPin $pin
-    pwsh tools/test_ranked_package.ps1 -BuildId $id -ServerPin $pin
+    pwsh tools/package_playtest.ps1 -BuildId $id || $(throw "Practice packaging failed for $id")
+    pwsh tools/package_playtest.ps1 -Ranked -BuildId $id -ServerHost 127.0.0.1 -ServerPort 7443 -ServerPin $pin || $(throw "Ranked packaging failed for $id")
+    pwsh tools/test_ranked_package.ps1 -BuildId $id -ServerPin $pin || $(throw "Rehearsal failed for $id")
 }
-pwsh tools/clean_machine.ps1 -BuildId $aot
+pwsh tools/clean_machine.ps1 -BuildId $aot || $(throw 'Clean-machine preparation failed')
 ```
 
 Windows locked restore and eight suites passed **1,967 tests** with two intentional fixture-writer skips. Coverage gates and the network gate build passed. The seven Linux CI suites on Ubuntu 26.04 under WSL passed **1,831 tests** with the same two skips. Linux used cached packages and a temporary ICU path. DevTools also passed 136 tests in Release on Windows. The Release server built and Godot smoke passed.

@@ -1,9 +1,9 @@
 using System;
 using System.IO;
-using System.Linq;
-using Microsoft.Data.Sqlite;
+using System.Runtime.Versioning;
 using PrecisionArena.Ranked;
 using Xunit;
+using static PrecisionArena.Server.Tests.RankedFileFixture;
 
 namespace PrecisionArena.Server.Tests;
 
@@ -17,12 +17,7 @@ public sealed class AdminChangesTests
     {
         using var file = new RankedFileFixture();
         using var serving = file.Database.AcquireMaintenance();
-        var store = new RankedStore(file.Database);
-        store.CheckIn(1, Now);
-        store.CheckIn(2, Now);
-        store.Save(Round(0, 1), Now);
-        store.Save(Round(1, 2), Now);
-        store.Save(Round(2, 1), Now);
+        var store = SeedTiedRounds(file);
         Assert.Equal(1, store.ReadBoard(1, null).YourEntry!.Rank);
 
         Success(file, "invalidate", "0", "first");
@@ -53,26 +48,54 @@ public sealed class AdminChangesTests
     }
 
     [Fact]
-    public void Undo_reinstates_the_earlier_winner_and_clears_the_reason_without_unblocking()
+    public void Undo_restores_the_first_winner_without_clearing_a_block()
     {
         using var file = new RankedFileFixture();
-        var store = new RankedStore(file.Database);
-        store.CheckIn(1, Now);
-        store.CheckIn(2, Now);
-        store.Save(Round(1, 1), Now);
-        store.Save(Round(2, 2), Now);
-        store.Save(Round(3, 1), Now);
-        Success(file, "invalidate", "1", "review");
+        var store = SeedTiedRounds(file);
+        using var db = file.Database.Open(true);
+        const string reason = "SELECT invalid_reason FROM rounds WHERE round_id = 0";
+
+        Assert.Equal(1, store.ReadBoard(1, null).YourEntry!.Rank);
+        Success(file, "invalidate", "0", "--undo");
+        Assert.Equal(1, store.ReadBoard(1, null).YourEntry!.Rank);
+        Assert.Equal(DBNull.Value, Scalar(db, reason));
+
+        string review = new('x', 200);
+        Success(file, "invalidate", "0", review);
         Assert.Equal(2, store.ReadBoard(1, null).YourEntry!.Rank);
+        Assert.Equal(review, Scalar(db, reason));
         Success(file, "block", "1");
-        Success(file, "invalidate", "1", "--undo");
-        Success(file, "invalidate", "1", "--undo");
+        Success(file, "invalidate", "0", "--undo");
+        Success(file, "invalidate", "0", "--undo");
+        Assert.Equal(DBNull.Value, Scalar(db, reason));
         Assert.Null(store.ReadBoard(1, null).YourEntry);
         Success(file, "unblock", "1");
         Assert.Equal(1, store.ReadBoard(1, null).YourEntry!.Rank);
-        using var db = file.Database.Open(true);
-        Assert.Equal(DBNull.Value, Scalar(db, "SELECT invalid_reason FROM rounds WHERE round_id = 1"));
         Assert.Contains("checked=3 failed=0", Success(file, "verify", "--all"));
+    }
+
+    [Fact]
+    public void Reblocking_replaces_or_removes_the_reason_and_unblocking_clears_it()
+    {
+        using var file = new RankedFileFixture();
+        var store = new RankedStore(file.Database);
+        using var db = file.Database.Open(true);
+        void CheckDecision(bool blocked, object reason)
+        {
+            Assert.Equal(new Admission(blocked, null), store.CheckIn(1, Now));
+            Assert.Equal(reason, Scalar(db, "SELECT block_reason FROM players WHERE steam = '1'"));
+        }
+
+        Success(file, "block", "1", "first");
+        CheckDecision(true, "first");
+        Success(file, "block", "1", "replacement");
+        CheckDecision(true, "replacement");
+        Success(file, "block", "1");
+        CheckDecision(true, DBNull.Value);
+        Success(file, "block", "1", "last");
+        CheckDecision(true, "last");
+        Success(file, "unblock", "1");
+        CheckDecision(false, DBNull.Value);
     }
 
     [Theory]
@@ -90,14 +113,21 @@ public sealed class AdminChangesTests
         Assert.False(File.Exists(path));
     }
 
-    [Fact]
+    private sealed class UnixFactAttribute : FactAttribute
+    {
+        public UnixFactAttribute()
+        {
+            if (OperatingSystem.IsWindows())
+            {
+                Skip = "Unix file permissions are unavailable on Windows.";
+            }
+        }
+    }
+
+    [UnixFact]
+    [UnsupportedOSPlatform("windows")]
     public void Unix_database_restores_and_backups_are_private()
     {
-        if (OperatingSystem.IsWindows())
-        {
-            return;
-        }
-
         using var file = new RankedFileFixture();
         const UnixFileMode owner = UnixFileMode.UserRead | UnixFileMode.UserWrite;
         Assert.Equal(owner, File.GetUnixFileMode(file.DatabasePath));
@@ -120,9 +150,10 @@ public sealed class AdminChangesTests
             ["block"], ["block", "1", ""], ["block", "1", "two", "words"], ["unblock", "1", "reason"],
             ["invalidate"], ["invalidate", "0"], ["invalidate", "0", " \t"], ["invalidate", "0", "two", "words"],
             ["invalidate", "-1", "why"], ["invalidate", "9223372036854775808", "why"], ["invalidate", "0\0", "why"],
+            ["invalidate", "0", "--Undo"], ["invalidate", "0", "--undo "], ["invalidate", "0", "--other"],
+            ["invalidate", "0", "--undo", "extra"], ["invalidate", "0", "line\nbreak"], ["invalidate", "0", new string('x', 201)],
+            ["block", "1", "line\nbreak"], ["block", "1", new string('x', 201)],
             ["forget"], ["forget", "1", "--Confirm"], ["forget", "1", "--confirm", "extra"],
-            ["invalidate", "0", "--Undo"], ["invalidate", "0", "--undo "],
-            ["block", "1", "line\nbreak"], ["invalidate", "0", new string('x', 201)],
             ["backup"], ["backup", " "], ["backup", "a", "b"],
         ];
         foreach (var args in malformed)
@@ -144,6 +175,7 @@ public sealed class AdminChangesTests
     {
         using var file = new RankedFileFixture();
         Failure(file, "invalidate", "9223372036854775807", "private");
+        Failure(file, "invalidate", "9223372036854775807", "--undo");
         Failure(file, "unblock", "123456");
         Failure(file, "forget", "123456");
         Failure(file, "forget", "123456", "--confirm");
@@ -155,9 +187,9 @@ public sealed class AdminChangesTests
     {
         using var file = new RankedFileFixture();
         string typo = file.DatabasePath + ".typo";
-        Assert.Equal(1, Run(typo, "block", "1").Exit);
-        Assert.Equal(1, Run(typo, "forget", "1", "--confirm").Exit);
-        Assert.Equal(1, Run(typo, "backup", typo + ".bak").Exit);
+        Assert.Equal(1, RunAdmin(typo, "block", "1").Exit);
+        Assert.Equal(1, RunAdmin(typo, "forget", "1", "--confirm").Exit);
+        Assert.Equal(1, RunAdmin(typo, "backup", typo + ".bak").Exit);
         Assert.Empty(Directory.GetFiles(Path.GetDirectoryName(typo)!, "*.typo*"));
     }
 
@@ -181,7 +213,7 @@ public sealed class AdminChangesTests
         store.Save(Round(1, 123456), Now);
         store.Save(Round(2, 123456), Now);
         store.Save(Round(3, 2), Now);
-        Execute(file, """
+        file.Execute("""
             INSERT INTO boards SELECT 'old', rules_hash, generator + 1, timing FROM boards;
             UPDATE rounds SET board = 'old' WHERE round_id = 1;
             """);
@@ -189,20 +221,20 @@ public sealed class AdminChangesTests
 
         using (file.Database.AcquireMaintenance())
         {
-            var (preview, output, error) = Run(file.DatabasePath, "forget", "123456");
+            var (preview, output, error) = RunAdmin(file.DatabasePath, "forget", "123456");
             Assert.Equal(0, preview);
             Assert.Empty(error);
             Assert.Contains("players=1 rounds=2 replays=2", output);
             Assert.DoesNotContain("123456", output);
             Assert.DoesNotContain("private", output);
-            var (confirmedWhileServing, result, failure) = Run(file.DatabasePath, "forget", "123456", "--confirm");
+            var (confirmedWhileServing, result, failure) = RunAdmin(file.DatabasePath, "forget", "123456", "--confirm");
             Assert.Equal(1, confirmedWhileServing);
             Assert.Empty(result);
             Assert.Contains("server", failure);
             Assert.DoesNotContain("123456", failure);
         }
 
-        Assert.Equal(2, Run(file.DatabasePath, "forget", "123456", "--Confirm").Exit);
+        Assert.Equal(2, RunAdmin(file.DatabasePath, "forget", "123456", "--Confirm").Exit);
         Assert.Equal((1, 2, 2), TargetCounts(file));
         Assert.True(store.CheckIn(123456, Now).Blocked);
         var erased = Success(file, "forget", "123456", "--confirm");
@@ -250,11 +282,11 @@ public sealed class AdminChangesTests
         var isolated = Directory.CreateDirectory(file.DatabasePath + ".restore");
         string restored = Path.Combine(isolated.FullName, "ranked.db");
         File.Copy(backup, restored);
-        var (verifyExit, verified, error) = Run(restored, "verify", "all");
+        var (verifyExit, verified, error) = RunAdmin(restored, "verify", "all");
         Assert.Equal(0, verifyExit);
         Assert.Contains("checked=2 failed=0", verified);
         Assert.Empty(error);
-        var copyCounts = Run(restored, "stats");
+        var copyCounts = RunAdmin(restored, "stats");
         Assert.Equal(0, copyCounts.Exit);
         Assert.Equal(sourceCounts, copyCounts.Output);
         Assert.Equal(sourceCounts, Success(file, "stats"));
@@ -293,7 +325,7 @@ public sealed class AdminChangesTests
         var store = new RankedStore(file.Database);
         store.CheckIn(1, Now);
         store.Save(Round(1, 1), Now);
-        Execute(file, corrupt);
+        file.Execute(corrupt);
         var original = File.ReadAllBytes(file.DatabasePath);
         string backup = file.DatabasePath + ".bak";
         Failure(file, "backup", backup);
@@ -301,15 +333,18 @@ public sealed class AdminChangesTests
         Assert.Equal(original, File.ReadAllBytes(file.DatabasePath));
     }
 
-    private static RankedRoundRecord Round(long id, ulong player) => Completed with
+    private static RankedRoundRecord Round(long id, ulong player) => WithIdentity(Completed, id, player);
+
+    private static RankedStore SeedTiedRounds(RankedFileFixture file)
     {
-        Envelope = Completed.Envelope with
-        {
-            RoundId = id,
-            SteamId = player,
-            Shots = Completed.Envelope.Shots.Select(shot => shot with { ClaimedRoundId = id }).ToArray(),
-        },
-    };
+        var store = new RankedStore(file.Database);
+        store.CheckIn(1, Now);
+        store.CheckIn(2, Now);
+        store.Save(Round(0, 1), Now);
+        store.Save(Round(1, 2), Now);
+        store.Save(Round(2, 1), Now);
+        return store;
+    }
 
     private static (int, int, int) TargetCounts(RankedFileFixture file)
     {
@@ -319,24 +354,9 @@ public sealed class AdminChangesTests
             Convert.ToInt32(Scalar(db, "SELECT count(*) FROM replays WHERE round_id IN (1, 2)")));
     }
 
-    private static object? Scalar(SqliteConnection db, string sql)
-    {
-        using var command = db.CreateCommand();
-        command.CommandText = sql;
-        return command.ExecuteScalar();
-    }
-
-    private static void Execute(RankedFileFixture file, string sql)
-    {
-        using var db = file.Database.Open(false);
-        using var command = db.CreateCommand();
-        command.CommandText = sql;
-        command.ExecuteNonQuery();
-    }
-
     private static void AssertUsage(params string[] args)
     {
-        var (exit, output, error) = Run("", args);
+        var (exit, output, error) = RunAdmin("", args);
         Assert.Equal(2, exit);
         Assert.Empty(output);
         Assert.Contains("Usage", error);
@@ -345,7 +365,7 @@ public sealed class AdminChangesTests
 
     private static string Success(RankedFileFixture file, params string[] args)
     {
-        var (exit, output, error) = Run(file.DatabasePath, args);
+        var (exit, output, error) = RunAdmin(file.DatabasePath, args);
         Assert.Equal(0, exit);
         Assert.Empty(error);
         Assert.DoesNotContain("private", output);
@@ -355,7 +375,7 @@ public sealed class AdminChangesTests
 
     private static void Failure(RankedFileFixture file, params string[] args)
     {
-        var (exit, output, error) = Run(file.DatabasePath, args);
+        var (exit, output, error) = RunAdmin(file.DatabasePath, args);
         Assert.Equal(1, exit);
         Assert.Empty(output);
         Assert.NotEmpty(error);
@@ -363,13 +383,5 @@ public sealed class AdminChangesTests
         Assert.DoesNotContain("private", error);
         Assert.DoesNotContain("123456", error);
         Assert.DoesNotContain(Completed.Envelope.RoundKey, error);
-    }
-
-    private static (int Exit, string Output, string Error) Run(string path, params string[] args)
-    {
-        using var output = new StringWriter();
-        using var error = new StringWriter();
-        int exit = AdminCommand.Run(args, path, output, error);
-        return (exit, output.ToString(), error.ToString());
     }
 }

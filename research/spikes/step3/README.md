@@ -49,6 +49,8 @@ python -B "$lab/study.py" score "$batch/panels/human1"
 python -B "$lab/study.py" score "$batch/panels/human2"
 ~~~
 
+Each change requires agreement between the runtime check saved as `runtime_ok` and the independent reference. Disagreement is `inconclusive`. A missing or non-boolean verdict, including one absent from an older record, is `missing`. Either result makes the affected pairs inconclusive. Preserve the original records without filling in verdicts.
+
 `threshold` describes a single elapsed-time ratio. Apply the full decision rule in the protocol, including alternative routes and prior knowledge. Keep human and automated outcomes separate.
 
 ## Background checks

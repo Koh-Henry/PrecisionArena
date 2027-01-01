@@ -4,23 +4,40 @@ using System.Collections.Generic;
 
 namespace PrecisionArena.Protocol;
 
-/// <summary>One message on the round channel: its sequence number and payload.</summary>
 public sealed record ChannelMessage(uint Sequence, byte[] Payload);
 
-/// <summary>What <see cref="ChannelFrame.Decode"/> made of a datagram.</summary>
 public readonly record struct ChannelFrameDecodeResult(uint Acknowledged, IReadOnlyList<ChannelMessage> Messages, string? Error)
 {
     public bool Ok => Error is null;
 }
 
 /// <summary>
-/// The plaintext datagram layout: version byte, big-endian u32 acknowledged count, message count byte, then per message a
-/// big-endian u32 sequence, a big-endian u16 length (1 to 1100) and the payload.
+/// Plaintext datagrams start with a version byte, a big-endian u32 acknowledgement and a message count byte.
+/// Each message contains a big-endian u32 sequence, a big-endian u16 length and the payload.
 /// </summary>
 public static class ChannelFrame
 {
     private const int HeaderBytes = 6;
     private const int MessageHeaderBytes = 6;
+    private static readonly string DatagramTooLarge = $"datagram exceeds {ChannelLimits.MaxDatagramBytes} bytes";
+
+    internal static void ValidatePayloadLength(int payloadLength, string paramName)
+    {
+        if (payloadLength is < 1 or > ChannelLimits.MaxMessageBytes)
+            throw new ArgumentException($"payload must be 1 to {ChannelLimits.MaxMessageBytes} bytes", paramName);
+    }
+
+    internal static int FittingCount(IReadOnlyList<ChannelMessage> messages)
+    {
+        var total = HeaderBytes;
+        for (var i = 0; i < messages.Count; i++)
+        {
+            total += MessageHeaderBytes + messages[i].Payload.Length;
+            if (total > ChannelLimits.MaxDatagramBytes)
+                return i;
+        }
+        return messages.Count;
+    }
 
     public static byte[] Encode(uint acknowledged, IReadOnlyList<ChannelMessage> messages)
     {
@@ -30,12 +47,11 @@ public static class ChannelFrame
         var total = HeaderBytes;
         foreach (var message in messages)
         {
-            if (message.Payload.Length is < 1 or > ChannelLimits.MaxMessageBytes)
-                throw new ArgumentException("payload must be 1 to 1100 bytes", nameof(messages));
+            ValidatePayloadLength(message.Payload.Length, nameof(messages));
             total += MessageHeaderBytes + message.Payload.Length;
         }
         if (total > ChannelLimits.MaxDatagramBytes)
-            throw new ArgumentException("datagram exceeds 1200 bytes", nameof(messages));
+            throw new ArgumentException(DatagramTooLarge, nameof(messages));
 
         var buffer = new byte[total];
         buffer[0] = ChannelLimits.FrameVersion;
@@ -55,7 +71,7 @@ public static class ChannelFrame
     public static ChannelFrameDecodeResult Decode(ReadOnlySpan<byte> datagram)
     {
         if (datagram.Length > ChannelLimits.MaxDatagramBytes)
-            return Fail("datagram exceeds 1200 bytes");
+            return Fail(DatagramTooLarge);
         if (datagram.Length < HeaderBytes)
             return Fail("truncated header");
         if (datagram[0] != ChannelLimits.FrameVersion)

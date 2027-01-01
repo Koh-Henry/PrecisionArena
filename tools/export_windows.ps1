@@ -36,9 +36,11 @@ if (-not $godot -or -not (Test-Path -LiteralPath $godot -PathType Leaf)) {
 }
 
 # 1. Build ID: UTC time, short commit, and -dirty when the working tree has changes.
-$commit = (git -C $root rev-parse HEAD).Trim()
-$dirty = [bool](git -C $root status --porcelain)
-if ($LASTEXITCODE -ne 0) { Fail 'could not check the source tree' }
+. (Join-Path $PSScriptRoot 'playtest/PackagePrerequisites.ps1')
+try { $source = Get-ReleaseSource $root }
+catch { Fail $_.Exception.Message }
+$commit = $source.Commit
+$dirty = $source.Dirty
 if ($Study -and ($cfg -ne 'release' -or !$Preserve -or $dirty -or
         $Study -cnotin 'ReviewA','ReviewB','Cost' -or $IntegrityKind -eq 'hosted' -or
         ($Study -like 'Review*' -and $IntegrityKind -and $IntegrityKind -ne 'offline'))) {
@@ -175,6 +177,7 @@ foreach ($a in '--headless', '--log-file', $smokeLog, '--', '--m0-smoke') { $psi
 $psi.UseShellExecute = $false
 $psi.WorkingDirectory = $out
 $psi.Environment['APPDATA'] = Join-Path $artifacts "profiles/$buildId"
+$psi.Environment['LOCALAPPDATA'] = $psi.Environment['APPDATA']
 $process = [Diagnostics.Process]::Start($psi)
 if (-not $process.WaitForExit(60000)) {
     $process.Kill($true)

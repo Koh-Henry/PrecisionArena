@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using Godot;
 using PrecisionArena.ClientCore;
 
@@ -27,9 +26,7 @@ public partial class SessionController : Node
             return;
         }
 
-        long start = Stopwatch.GetTimestamp();
-        Session.Pump();
-        _diagnostics.OnPumped((long)Stopwatch.GetElapsedTime(start).TotalMicroseconds);
+        _diagnostics.Pump(Session);
     }
 
     public override void _ExitTree() => Session.Dispose();

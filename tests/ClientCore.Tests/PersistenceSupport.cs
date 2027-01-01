@@ -69,11 +69,14 @@ internal sealed class MemoryFileStore : IFileStore
         Files.Remove(path);
     }
 
-    public IReadOnlyList<string> List(string directory, string pattern) =>
-        Files.Keys
+    public IReadOnlyList<string> List(string directory, string pattern)
+    {
+        Hit("list", directory);
+        return Files.Keys
             .Where(k => Path.GetDirectoryName(k) == directory && FileSystemName.MatchesSimpleExpression(pattern, Path.GetFileName(k)))
             .OrderBy(k => k, StringComparer.Ordinal)
             .ToList();
+    }
 
     public void CreateDirectory(string path) => Hit("mkdir", path);
 
@@ -90,30 +93,38 @@ internal sealed class MemoryFileStore : IFileStore
 internal static class Summaries
 {
     public static readonly string StaticHash = RulesetHash.Compute(Ruleset.StaticClickV1);
-    public static readonly string MovingHash = RulesetHash.Compute(Ruleset.MovingClickV1);
 
     /// <summary>A valid summary; <paramref name="hits"/> sets score, accuracy and acquisition consistently.</summary>
-    public static PracticeSummary Make(long roundId, int hits = 1, int misses = 0, string terminal = "completed", string mode = "static", string? hash = null) => new(
-        roundId,
-        new DateTimeOffset(2026, 11, 17, 12, 0, 0, TimeSpan.Zero).AddMinutes(roundId).UtcDateTime.ToString("O", System.Globalization.CultureInfo.InvariantCulture),
-        "LocalPractice",
-        terminal,
-        terminal == "completed" ? null : "menu",
-        null,
-        mode switch { "moving" => "moving_click_v1", "moving_any" => "moving_any_click_v1", "chaos" => "chaos_click_v1", _ => "static_click_v1" },
-        mode,
-        hash ?? (mode == "moving" ? MovingHash : StaticHash),
-        1,
-        1,
-        "mouse",
-        32,
-        120,
-        hits,
-        misses,
-        3,
-        0,
-        hits * 100,
-        hits + misses == 0 ? 0 : hits * 10_000 / (hits + misses),
-        hits == 0 ? null : 10,
-        hits == 0 ? null : 10_000L);
+    public static PracticeSummary Make(long roundId, int hits = 1, int misses = 0, string terminal = "completed", string mode = "static", string? hash = null)
+    {
+        if (!PracticeModes.TryParseHistoryName(mode, out PracticeMode practice))
+        {
+            throw new ArgumentOutOfRangeException(nameof(mode));
+        }
+
+        Ruleset rules = RulesetCatalog.PresetFor(practice);
+        return new PracticeSummary(
+            roundId,
+            new DateTimeOffset(2026, 11, 17, 12, 0, 0, TimeSpan.Zero).AddMinutes(roundId).UtcDateTime.ToString("O", System.Globalization.CultureInfo.InvariantCulture),
+            "LocalPractice",
+            terminal,
+            terminal == "completed" ? null : "menu",
+            null,
+            RulesetCatalog.PresetIdFor(practice),
+            mode,
+            hash ?? RulesetHash.Compute(rules),
+            rules.RulesetVersion,
+            1,
+            "mouse",
+            rules.TargetRadius,
+            rules.LifetimeTicks,
+            hits,
+            misses,
+            3,
+            0,
+            hits * 100,
+            hits + misses == 0 ? 0 : hits * 10_000 / (hits + misses),
+            hits == 0 ? null : 10,
+            hits == 0 ? null : 10_000L);
+    }
 }

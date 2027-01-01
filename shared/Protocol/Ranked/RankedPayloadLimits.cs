@@ -1,18 +1,15 @@
 using System;
 using System.Globalization;
+using static PrecisionArena.Protocol.PayloadChecks;
 
 namespace PrecisionArena.Protocol;
 
-/// <summary>
-/// Trust-boundary checks for ranked messages. Each Validate returns null when the message is OK,
-/// otherwise the first failing rule. None of them throw.
-/// </summary>
+/// <summary>Ranked message validation returns the first failing rule or null on success.</summary>
 public static class RankedPayloadLimits
 {
     /// <summary>The largest round-trip time, in milliseconds, a <c>ping</c> reports.</summary>
     public const int MaxRttMs = 60_000;
 
-    private const string NullPayload = "null payload";
     private const long StateMinX = PayloadLimits.MinX * 256L;
     private const long StateMaxXExclusive = PayloadLimits.MaxXExclusive * 256L;
     private const long StateMinY = PayloadLimits.MinY * 256L;
@@ -196,8 +193,8 @@ public static class RankedPayloadLimits
 
     private static string? ValidateState(ChaosStateDto? s) => s is null
         ? "State is null"
-        : LongSpan("State.X", s.X, StateMinX, StateMaxXExclusive)
-            ?? LongSpan("State.Y", s.Y, StateMinY, StateMaxYExclusive)
+        : Span("State.X", s.X, StateMinX, StateMaxXExclusive)
+            ?? Span("State.Y", s.Y, StateMinY, StateMaxYExclusive)
             ?? Speed("State.Vx", s.Vx)
             ?? Speed("State.Vy", s.Vy)
             ?? Speed("State.Dx", s.Dx)
@@ -206,40 +203,14 @@ public static class RankedPayloadLimits
     private static string? Speed(string name, long value) =>
         value < -RankedProtocol.MaxSpeedQ8 || value > RankedProtocol.MaxSpeedQ8 ? $"{name} out of range" : null;
 
-    private static string? Count(string name, long value) => value < 0 ? $"{name} must be >= 0" : null;
-
-    // Inclusive on both ends.
-    private static string? Range(string name, int value, int min, int max) =>
-        value < min || value > max ? $"{name} out of range" : null;
-
-    private static string? Span(string name, int value, int minInclusive, int maxExclusive) =>
-        value < minInclusive || value >= maxExclusive ? $"{name} out of range" : null;
-
-    private static string? LongSpan(string name, long value, long minInclusive, long maxExclusive) =>
-        value < minInclusive || value >= maxExclusive ? $"{name} out of range" : null;
-
-    private static string? Text(string name, string? value, int max) =>
-        value is null ? $"{name} is null" : value.Length > max ? $"{name} too long" : null;
-
-    private static string? OptionalText(string name, string? value, int max) =>
-        value is not null && value.Length > max ? $"{name} too long" : null;
+    private static string? Range(string name, int value, int minInclusive, int maxInclusive) =>
+        value < minInclusive || value > maxInclusive ? $"{name} out of range" : null;
 
     private static string? Length(string name, string? value, int minLength, int maxLength) =>
         value is null ? $"{name} is null" : value.Length < minLength || value.Length > maxLength ? $"{name} out of range" : null;
 
-    private static string? Ascii(string name, string? value, int minLength, int maxLength)
-    {
-        if (value is null)
-            return $"{name} is null";
-        if (value.Length < minLength || value.Length > maxLength)
-            return $"{name} out of range";
-        foreach (var c in value)
-        {
-            if (c < ' ' || c > '~')
-                return $"{name} out of range";
-        }
-        return null;
-    }
+    private static string? Ascii(string name, string? value, int minLength, int maxLength) =>
+        value is null ? $"{name} is null" : IsPrintableAscii(value, minLength, maxLength) ? null : $"{name} out of range";
 
     private static bool IsLowerHex(string? value, int minLength, int maxLength)
     {

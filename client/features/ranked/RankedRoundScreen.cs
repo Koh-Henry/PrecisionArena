@@ -89,13 +89,13 @@ public partial class RankedRoundScreen : Node
 
         ReleaseAim();
         _app.Interrupt(reason);
-        if (_app.View == RankedView.Closed) _router.LeaveRanked(_app);
+        if (_app.View == RankedView.Closed) _router.LeaveRanked();
     }
 
     private void Leave()
     {
         if (_app.View == RankedView.Round && (_round.Waiting || _round.Stopping))
-            _router.LeaveRanked(_app);
+            _router.LeaveRanked();
     }
 
     private SessionSnapshot? Presented() =>
@@ -133,7 +133,7 @@ public partial class RankedRoundScreen : Node
             }
         }
 
-        if (status is not null || snapshot is null || _round.Interrupted)
+        if (status is not null || snapshot is null)
         {
             ReleaseAim();
             return;

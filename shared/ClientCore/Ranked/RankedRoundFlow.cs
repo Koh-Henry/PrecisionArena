@@ -133,6 +133,8 @@ public sealed class RankedRoundFlow
 
         if (ClosingCode is { } code)
         {
+            if (code == RankedSignInException.PinMismatch)
+                return new(RankedView.Problem, RankedNotice.ForCode(code));
             if (code == RankedErrorCodes.SaveFailed)
                 return new(RankedView.Problem, new RankedNotice("Couldn’t save this round",
                     "The server couldn’t save your result. This round won’t count toward your best.", true)

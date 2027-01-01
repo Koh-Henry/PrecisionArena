@@ -98,7 +98,7 @@ public sealed class RankedSessionClient : ISessionClient
     /// <summary>Waiting for the ID to send a stop, or for the terminal reply when awaiting stops.</summary>
     public bool StopPending => _stopPending is not null;
 
-    /// <summary>The server's closing code or connectionLost, retained even when no round was running.</summary>
+    /// <summary>The server or transport closing code, retained even when no round was running.</summary>
     public string? ClosingCode { get; private set; }
 
     /// <summary>Display only. The first server target starts play even if this countdown has elapsed.</summary>
@@ -254,7 +254,9 @@ public sealed class RankedSessionClient : ISessionClient
 
             if (closed)
             {
-                ClosingCode ??= SessionErrorCodes.ConnectionLost;
+                ClosingCode ??= _connection.TransportFailure == RankedTransportFailure.PinMismatch
+                    ? RankedSignInException.PinMismatch
+                    : SessionErrorCodes.ConnectionLost;
             }
 
             // WSS can deliver a closing error before the round channel delivers the committed result.
@@ -262,9 +264,9 @@ public sealed class RankedSessionClient : ISessionClient
             {
                 Abort(code, "The ranked connection closed.");
             }
-            else if (closed && InProgress)
+            else if (closed && InProgress && ClosingCode is { } reason)
             {
-                Abort(SessionErrorCodes.ConnectionLost, "The ranked connection closed: " + _connection.CloseReason);
+                Abort(reason, "The ranked connection closed: " + _connection.CloseReason);
             }
 
             while (_shots.Count > 0)

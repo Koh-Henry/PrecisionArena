@@ -10,6 +10,6 @@ public sealed class RankedSignInException(string code, string message) : Excepti
     public const string SignedOut = "signedOut";
     public const string TicketFailed = "ticketFailed";
 
-    /// <summary>A <see cref="PrecisionArena.Protocol.RankedErrorCodes"/> value or a local sign-in failure code.</summary>
+    /// <summary>A <see cref="PrecisionArena.Protocol.RankedErrorCodes"/> value, <see cref="RankedEnvironmentException"/> code or local sign-in code.</summary>
     public string Code { get; } = code;
 }

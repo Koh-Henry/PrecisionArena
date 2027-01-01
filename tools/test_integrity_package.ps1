@@ -11,10 +11,16 @@ $mode = switch -CaseSensitive ($info.integrity.kind) {
     'hosted' { 'hosted-playtest' }
     default { throw 'Expected a signed research package.' }
 }
+$ranked = $mode -ne 'playtest'
+if ($ranked) {
+    . (Join-Path $PSScriptRoot 'playtest/PackagePrerequisites.ps1')
+    $null = Get-RankedSteamLibrary
+}
 $archives = @(Get-ChildItem -LiteralPath (Join-Path $root "artifacts/$mode/$BuildId") -File -Filter '*.zip')
 if ($archives.Count -ne 1) { throw 'Expected exactly one archive.' }
 $archive = $archives[0].FullName
 $before = (Get-FileHash -LiteralPath $archive).Hash
+$checksumBefore = (Get-FileHash -LiteralPath "$archive.sha256").Hash
 if (($before.ToLowerInvariant() + '  ' + $archives[0].Name) -cne [IO.File]::ReadAllText("$archive.sha256").Trim()) {
     throw 'Archive checksum differs.'
 }
@@ -22,7 +28,8 @@ $devtools = Join-Path $PSScriptRoot 'DevTools/bin/Release/net10.0/PrecisionArena
 $copy = [IO.Directory]::CreateTempSubdirectory('pa-signed-').FullName
 $log = Join-Path $root "artifacts/logs/integrity-$BuildId.log"
 function Confirm-Startup([string]$Claim, [string]$Action) {
-    & (Join-Path $PSScriptRoot 'playtest/Test-GameStartup.ps1') -Game (Join-Path $copy 'PrecisionArena.exe') -Log $log -ExpectedClaim $Claim
+    $requireRanked = $ranked -and $Claim -eq 'files_match'
+    & (Join-Path $PSScriptRoot 'playtest/Test-GameStartup.ps1') -Game (Join-Path $copy 'PrecisionArena.exe') -Log $log -ExpectedClaim $Claim -Ranked:$requireRanked
     if (!(Select-String -LiteralPath $log -Quiet -SimpleMatch ", $Action)")) { throw "Missing recommendation $Action" }
 }
 function Test-ChangedCopy([string]$Path, [string]$Claim, [string]$Action, [switch]$Missing) {
@@ -40,7 +47,7 @@ try {
     if ((Get-FileHash $export).Hash -ne $info.zip.sha256) { throw 'Changed export' }
     $options = @('--baseline', $export, '--build-id', $BuildId, '--kind', $info.integrity.kind,
         '--public-key', $info.integrity.publicKey, '--policy-sha256', $info.integrity.policySha256)
-    if ($mode -ne 'playtest') {
+    if ($ranked) {
         $zip = [IO.Compression.ZipFile]::OpenRead($archive)
         try {
             $config = $zip.GetEntry('ranked_server.json')
@@ -60,25 +67,30 @@ try {
 
     # A subsequent process no longer holds the original key. Even -Force must leave this archive intact.
     $selection = @{ BuildId = $BuildId; Force = $true }
-    if ($mode -ne 'playtest') {
+    if ($ranked) {
         $selection += @{ Ranked = $true; Hosted = $mode -eq 'hosted-playtest'
             ServerHost = $endpoint.host; ServerPort = $endpoint.port; ServerPin = $endpoint.pin }
     }
     $other = [Security.Cryptography.ECDsa]::Create([Security.Cryptography.ECCurve+NamedCurves]::nistP256)
     try {
         & (Join-Path $PSScriptRoot 'package_playtest.ps1') @selection -ResearchKey $other
-        if ($LASTEXITCODE -ne 2 -or (Get-FileHash -LiteralPath $archive).Hash -ne $before) {
-            throw 'Failed rebuild did not preserve the original archive.'
-        }
-        Write-Host 'REBUILD REJECTION PASS'
+        $rebuildCode = $LASTEXITCODE
     }
-    finally { $other.Dispose() }
+    finally {
+        $other.Dispose()
+        if ((Get-FileHash -LiteralPath $archive).Hash -ne $before -or
+            (Get-FileHash -LiteralPath "$archive.sha256").Hash -ne $checksumBefore) {
+            throw 'Failed rebuild did not preserve the original archive and checksum.'
+        }
+    }
+    if ($rebuildCode -ne 3) { throw "Expected rejection of the replacement signer (exit 3), got exit $rebuildCode." }
+    Write-Host 'REBUILD REJECTION PASS'
     Expand-Archive -LiteralPath $archive -DestinationPath $copy
     Test-ChangedCopy 'package.sig' 'check_unavailable' 'no policy'
     Test-ChangedCopy 'pa_policy.dll' 'files_changed' 'no policy' -Missing
     Test-ChangedCopy 'pa_policy.dll' 'files_changed' 'no policy'
     Test-ChangedCopy 'THIRD-PARTY-NOTICES.txt' 'files_changed' 'ExtractGame'
-    if ($mode -ne 'playtest') { Test-ChangedCopy 'ranked_server.json' 'files_changed' 'RestoreRanked' }
+    if ($ranked) { Test-ChangedCopy 'ranked_server.json' 'files_changed' 'RestoreRanked' }
     Confirm-Startup 'files_match' 'None'
     if ((Get-FileHash -LiteralPath $archive).Hash -ne $before) { throw 'Good archive changed.' }
     Write-Host "RECOVERY PASS $BuildId"

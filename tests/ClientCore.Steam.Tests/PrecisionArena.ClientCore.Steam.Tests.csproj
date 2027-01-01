@@ -3,11 +3,11 @@
     <TargetFramework>net10.0</TargetFramework>
     <IsPackable>false</IsPackable>
     <IsTestProject>true</IsTestProject>
-    <!-- Only the test projects consume packages, so only they lock (see the Simulation.Tests csproj). -->
     <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
     <RootNamespace>PrecisionArena.ClientCore.Steam.Tests</RootNamespace>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="../TestRepository.cs" Link="TestRepository.cs" />
     <ProjectReference Include="../../shared/ClientCore.Steam/PrecisionArena.ClientCore.Steam.csproj" />
     <!-- Referenced only so the architecture test can inspect the ranked assembly. -->
     <ProjectReference Include="../../server/PrecisionArena.Ranked/PrecisionArena.Ranked.csproj" />

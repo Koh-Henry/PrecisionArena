@@ -1,24 +1,22 @@
 namespace PrecisionArena.Protocol;
 
-/// <summary>The numbers the ranked round channel is built on, shared by the server and the game.</summary>
+/// <summary>Ranked round channel limits shared by the game and the server.</summary>
 public static class ChannelLimits
 {
-    /// <summary>Largest plaintext datagram.</summary>
+    /// <summary>Plaintext size before DTLS framing.</summary>
     public const int MaxDatagramBytes = 1200;
 
-    /// <summary>Largest single message.</summary>
     public const int MaxMessageBytes = 1100;
 
     /// <summary>
-    /// A non-closing <c>error</c> sent on the round channel carries at most this many characters; the server
-    /// truncates to it. Closing errors stay on WSS, where the validator allows 256.
+    /// The server truncates non-closing errors so escaped JSON fits in one channel message.
+    /// Closing errors stay on WSS and use <see cref="PayloadLimits.MaxMessageLength"/>.
     /// </summary>
     public const int MaxChannelErrorMessageLength = 128;
 
     /// <summary>How long an unacknowledged message waits before it is sent again: two ticks.</summary>
     public const long ResendIntervalUs = 16_667;
 
-    /// <summary>Messages sent but not yet acknowledged; the 65th overflows.</summary>
     public const int MaxUnacknowledged = 64;
 
     /// <summary>Messages held ahead of the next expected one.</summary>
@@ -32,9 +30,6 @@ public static class ChannelLimits
 
     /// <summary>How long a handshake datagram that arrived ahead of its predecessor waits for it before the gap counts as lost.</summary>
     public const int HandshakeReorderHoldMs = 30;
-
-    /// <summary>How long after <c>bind</c> the connection may still switch to the channel.</summary>
-    public const int SwitchWindowMs = 10_000;
 
     /// <summary>The game gives up on the channel this long after <c>channelOffer</c>.</summary>
     public const int GiveUpMs = 5000;

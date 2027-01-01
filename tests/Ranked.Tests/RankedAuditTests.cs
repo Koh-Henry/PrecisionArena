@@ -65,16 +65,166 @@ public class RankedAuditTests
                 h.AdvanceToClock(1, 24);
                 break;
             default:
-                // The shot arrived 10 ms after the countdown, but the scheduler's advance spawned target 0 at 50 ms
-                // before the shot was handed over. The round judges it at the spawn, so it is not a countdown shot.
+                // Receipt precedes the first spawn even though the scheduler has advanced by handover.
                 long spawnUs = RoundHarness.StartUs + RankedRound.CountdownUs + 50_000;
                 h.Round.Advance(spawnUs);
                 h.Round.Shot(spawnUs - 40_000, new RankedShotClaim(h.Round.RoundId, 0, 0, 0, 0, ArenaConstants.HudHeight * ArenaConstants.SubunitsPerUnit));
                 h.Round.Abort(RankedAbortReason.Restart, spawnUs);
+                Assert.Equal("notRunning", Assert.Single(h.Round.Record.Envelope.Shots).Reason);
                 break;
         }
 
         return h.Round.Record;
+    }
+
+    [Fact]
+    public void A_changed_rtt_can_shorten_the_end_wait_without_changing_the_capped_shot_window()
+    {
+        var record = EdgeRound("chargedPastTheEnd");
+        var shortened = Tamper.Envelope(record, e => e with
+        {
+            Pings = Tamper.At(e.Pings, e.Pings.Count - 1, p => p with { ReceivedUs = p.SentUs + 115_000 }),
+        });
+        Assert.Equal(18, Assert.Single(record.Envelope.Shots).Window);
+        var live = RoundHarness.Running();
+        live.Round.NotePing(new PingSample(live.NowUs, live.NowUs + 115_000));
+        live.ShotAt(0, 7197, age: 21);
+        Assert.Empty(live.Round.Record.Envelope.Shots);
+        Assert.Equal(0, live.Round.Record.Replay.Result.Hits);
+        AssertCaught(shortened, "envelope.shots[0].deadline");
+    }
+
+    [Fact]
+    public void The_deadline_stays_frozen_when_a_new_ping_arrives_during_the_wait()
+    {
+        var h = RoundHarness.Running();
+        h.AdvanceToClock(0, 7200);
+        h.Round.NotePing(new PingSample(h.NowUs - 490_000, h.NowUs + 10_000));
+        h.AdvanceToClock(0, 7208);
+        Assert.Equal(RankedPhase.Completed, h.Round.Phase);
+        Assert.Empty(RankedAudit.Verify(h.Round.Record).Mismatches);
+    }
+
+    [Fact]
+    public void The_audit_rejects_impossible_spawn_end_and_terminal_evidence_even_without_shots()
+    {
+        var h = RoundHarness.Running();
+        h.AdvanceToClock(0, 7208);
+        var record = h.Round.Record;
+        AssertCaught(Tamper.Envelope(record, e => e with
+        {
+            Targets = Tamper.At(e.Targets, 0, t => t with { SpawnUs = 1 }),
+        }), "envelope.targets[0].spawnUs");
+        AssertCaught(Tamper.Envelope(record, e => e with { End = e.End with { AtUs = 0 } }), "envelope.end.atUs");
+        AssertCaught(Tamper.Envelope(record, e => e with
+        {
+            End = e.End with { Terminal = RoundState.Aborted, AbortReason = "restart" },
+        }), "envelope.end.terminal");
+    }
+
+    [Fact]
+    public void An_abort_must_agree_with_the_simulation_reason()
+    {
+        var record = RankedScenarios.AbortedInCountdown();
+        AssertCaught(Tamper.Envelope(record, e => e with { End = e.End with { AbortReason = "menu" } }),
+            "envelope.end.terminal");
+    }
+
+    [Fact]
+    public void A_ping_before_the_round_is_legal_but_negative_duration_and_future_replies_are_not()
+    {
+        var record = RankedScenarios.AbortedMidRound();
+        Assert.Empty(RankedAudit.Verify(record).Mismatches);
+        foreach (long received in new[] { -3_000_000, record.Envelope.End.AtUs + 1 })
+        {
+            AssertCaught(Tamper.Envelope(record, e => e with
+            {
+                Pings = Tamper.At(e.Pings, 0, p => p with { ReceivedUs = received }),
+            }), "envelope.pings[0]");
+        }
+    }
+
+    [Fact]
+    public void A_recent_pong_can_be_delivered_before_a_buffered_start_and_stop()
+    {
+        const long start = RoundHarness.StartUs;
+        var setup = new RoundHarness().Setup with { RecentPings = [new PingSample(start - 27_000, start + 3_000)] };
+        var round = new RankedRound(setup, start);
+        round.Abort(RankedAbortReason.Restart, start + 2_000);
+
+        Assert.Equal(3_000, round.Record.Envelope.End.AtUs);
+        Assert.Empty(RankedAudit.Verify(round.Record).Mismatches);
+
+        // The v2 writer used the stop's receipt even when a later pong had already been processed.
+        var old = Tamper.Envelope(round.Record, e => e with { FormatVersion = 2, End = e.End with { AtUs = 2_000 } });
+        Assert.Empty(RankedAudit.Verify(old).Mismatches);
+    }
+
+    [Fact]
+    public void A_v2_hit_must_fit_at_least_one_possible_frozen_window()
+    {
+        var old = Tamper.Envelope(EdgeRound("chargedPastTheEnd"), e => e with
+        {
+            FormatVersion = 2,
+            Targets = e.Targets.Select(t => t with { EndWait = null }).ToArray(),
+        });
+        Assert.Empty(RankedAudit.Verify(old).Mismatches);
+        var shortened = Tamper.Envelope(old, e => e with
+        {
+            Pings = Tamper.At(e.Pings, e.Pings.Count - 1, p => p with { ReceivedUs = p.SentUs + 115_000 }),
+        });
+        AssertCaught(shortened, "envelope.shots[0].deadline");
+    }
+
+    [Fact]
+    public void A_first_advance_at_the_deadline_must_close_immediately_with_all_pings()
+    {
+        var h = RoundHarness.Running();
+        h.AdvanceToClock(0, 7208);
+        var record = h.Round.Record;
+        AssertCaught(Tamper.Envelope(record, e => e with
+        {
+            Targets = Tamper.At(e.Targets, 0, t => t with { EndWait = t.EndWait! with { PingCount = 0 } }),
+        }), "envelope.targets[0].endWait.pingCount");
+        AssertCaught(Tamper.Envelope(record, e => e with { End = e.End with { AtUs = e.End.AtUs + 1 } }),
+            "envelope.end.atUs");
+
+        h = RoundHarness.Running();
+        h.AdvanceToClock(0, 7200);
+        h.Round.Abort(RankedAbortReason.Restart, h.TimeAtClock(0, 7210));
+        Assert.Empty(RankedAudit.Verify(h.Round.Record).Mismatches);
+        AssertCaught(Tamper.Envelope(h.Round.Record, e => e with
+        {
+            Targets = Tamper.At(e.Targets, 0, t => t with { EndWait = t.EndWait! with { BeganUs = e.End.AtUs } }),
+        }), "envelope.end.terminal");
+    }
+
+    [Fact]
+    public void A_last_tick_hit_cannot_be_followed_by_an_abort_or_more_pings()
+    {
+        var hit = EdgeRound("endsOnAHit");
+        var changed = Tamper.Envelope(hit, e => e with
+        {
+            End = e.End with { Terminal = RoundState.Aborted, AbortReason = "restart" },
+        });
+        AssertCaught(Tamper.Replay(changed, r => r with
+        {
+            Terminal = new ReplayTerminal(RoundState.Aborted, AbortReason.Restart, 7199),
+        }), "envelope.end.terminal");
+        AssertCaught(Tamper.Envelope(hit, e => e with { Pings = [.. e.Pings, new PingSample(0, 20_000)] }),
+            "envelope.shots[0].pingCount");
+    }
+
+    [Fact]
+    public void A_countdown_abort_has_no_simulation_progress_or_post_countdown_shots()
+    {
+        var h = new RoundHarness();
+        h.Round.Shot(RoundHarness.StartUs + 10_000, new RankedShotClaim(42, 0, 0, 0, 0, 0));
+        h.Round.Abort(RankedAbortReason.Restart, RoundHarness.StartUs + 5_000_000);
+        var record = h.Round.Record;
+        Assert.Empty(RankedAudit.Verify(record).Mismatches);
+        AssertCaught(Tamper.Shot(record, _ => true, s => s with { HandledUs = 4_000_000 }), "envelope.shots[0].handledUs");
+        AssertCaught(Tamper.Replay(record, r => r with { Terminal = r.Terminal with { Tick = 7199 } }), "replay.terminal.tick");
     }
 
     [Fact]
@@ -170,7 +320,7 @@ public class RankedAuditTests
 
     public static TheoryData<string, string> RecordedNumbers => new()
     {
-        { "formatVersion", "formatVersion: expected 2, got 1" },
+        { "formatVersion", "formatVersion: expected 2 or 3, got 1" },
         { "transport", "transport: expected a known transport, got carrier" },
         { "generatorVersion", "generatorVersion: expected 1, got 2" },
         { "boardId", $"boardId: expected {RankedBoard.CurrentId}, got other" },
@@ -187,7 +337,7 @@ public class RankedAuditTests
     };
 
     [Theory, MemberData(nameof(RecordedNumbers))]
-    public void Every_recorded_number_is_checked(string change, string mismatch)
+    public void Changing_each_listed_field_produces_its_own_mismatch(string change, string mismatch)
     {
         RankedRoundRecord r = change is "rejectedReason" or "notRunningReason" ? RankedScenarios.WithRejections() : Completed;
         RankedRoundRecord tampered = change switch
@@ -216,7 +366,7 @@ public class RankedAuditTests
     public void The_record_is_written_in_camelCase_with_lf_and_the_steam_id_as_a_decimal_string()
     {
         string json = RankedRecordSerializer.Serialize(RankedScenarios.AbortedMidRound());
-        Assert.Contains("\n  \"envelope\": {\n    \"formatVersion\": 2,\n    \"roundId\": 42,\n    \"steamId\": \"76561198000000001\",", json, StringComparison.Ordinal);
+        Assert.Contains("\n  \"envelope\": {\n    \"formatVersion\": 3,\n    \"roundId\": 42,\n    \"steamId\": \"76561198000000001\",", json, StringComparison.Ordinal);
         Assert.DoesNotContain("\r", json, StringComparison.Ordinal);
     }
 
@@ -273,7 +423,6 @@ internal static class Tamper
     public static RankedRoundRecord FirstPassedShot(RankedRoundRecord r, Func<RankedShotRecord, RankedShotRecord> change) =>
         Shot(r, s => s.Passed, change);
 
-    /// <summary>The items with the one at index changed.</summary>
     public static T[] At<T>(IReadOnlyList<T> items, int index, Func<T, T> change)
     {
         if (index < 0 || index >= items.Count)

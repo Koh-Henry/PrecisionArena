@@ -4,7 +4,7 @@ using PrecisionArena.ClientCore;
 
 namespace PrecisionArena.Client;
 
-/// <summary>Shows the chosen look as the Windows hardware pointer in menus (no lag, no trail, at most 128 px). Never throws; any failure falls back to the system arrow.</summary>
+/// <summary>Requests the chosen hardware pointer in menus (no trail, at most 128 px). Restoring the system arrow on failure is best effort.</summary>
 public partial class MenuPointer : Node
 {
     private const int MaxPixels = 128;
@@ -24,9 +24,6 @@ public partial class MenuPointer : Node
 
     /// <summary>The resolved look id last applied, whether or not the OS accepted the image.</summary>
     public string? AppliedLookId { get; private set; }
-
-    /// <summary>True when a custom hardware pointer image is currently set.</summary>
-    public bool HardwareImageSet { get; private set; }
 
     public override void _ExitTree() => DisposeViewport();
 
@@ -106,21 +103,14 @@ public partial class MenuPointer : Node
         }
     }
 
-    private void SetPointer(Image image, int pixels)
-    {
+    private static void SetPointer(Image image, int pixels) =>
         Input.SetCustomMouseCursor(ImageTexture.CreateFromImage(image), Input.CursorShape.Arrow, new Vector2(pixels / 2f, pixels / 2f));
-        HardwareImageSet = true;
-    }
 
-    private void ClearPointer()
-    {
-        Input.SetCustomMouseCursor(null);
-        HardwareImageSet = false;
-    }
+    private static void ClearPointer() => Input.SetCustomMouseCursor(null);
 
     private void Fail(Exception ex)
     {
-        GD.PushWarning("Menu pointer fell back to the system arrow: " + ex.Message);
+        GD.PushWarning("Could not set the menu pointer. Trying the system arrow. " + ex.Message);
         DisposeViewport();
         try
         {
@@ -128,7 +118,7 @@ public partial class MenuPointer : Node
         }
         catch (Exception)
         {
-            HardwareImageSet = false;
+            // The platform may also reject the reset. Keep the menu usable.
         }
     }
 

@@ -131,12 +131,7 @@ public partial class PracticePointer : Node2D
         {
             long now = _clock.NowMicroseconds;
             _trail.Prune(now);
-            for (int i = 0; i < _trail.Count; i++)
-            {
-                TrailPoint p = _trail[i];
-                float fresh = 1f - Mathf.Clamp((now - p.TimestampUs) / (float)CursorTrail.WindowUs, 0f, 1f);
-                _look.Draw(this, new Vector2(p.X, p.Y), _size * (0.6f + (0.4f * fresh)), pixel, 0.25f * fresh);
-            }
+            _look.DrawTrail(this, _trail, now, _size, pixel);
         }
 
         _look.Draw(this, Position, _size, pixel, 1f);

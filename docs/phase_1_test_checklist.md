@@ -81,11 +81,11 @@ Closes M0. The exported release build must run where no editor, SDK or separatel
    **Hyper-V VM or another PC:** copy `input\` there and run `powershell -ExecutionPolicy Bypass -File check.ps1 -InputDir <copy> -EvidenceDir <folder>`. Disconnect the network first.
 3. `check.ps1` (Windows PowerShell 5.1):
    - verifies the zip hash
-   - extracts it to `C:\PA Test With Spaces\`
-   - records that `dotnet` is absent
+   - checks for a clean environment without an editor or separately installed .NET
+   - extracts into a new `C:\PA Test With Spaces-<random>\` directory and prints the path. An explicit `-Target` must be a new folder.
    - runs the headless `--m0-smoke`, from the install folder and from another working directory
-   - writes `check-results.txt`
-4. Play the rows below. Then run `check.ps1 -Collect` to copy the game's log, history and settings into the evidence folder, and save a screenshot there.
+   - writes `check-results.txt` and exits nonzero on a failed row. For a developer-only run, `-DeveloperRehearsal` marks E1 as a rehearsal and still enforces all checksum, extraction and smoke checks.
+4. After the checker prints the play command, play the rows below. Then run `check.ps1 -Collect` to copy the game's log, history and settings into the evidence folder, and save a screenshot there.
 5. If the Sandbox can't render at all, the headless rows still count for E1–E3; play E4–E8 in a VM or on another PC and say so here. A missing runtime fails packaging: never fix it by installing .NET. Don't diagnose a missing GL driver as a missing runtime.
 
 ## Exported build
@@ -106,7 +106,7 @@ Closes M0. The exported release build must run where no editor, SDK or separatel
 | E3 | Headless smoke | Exit 0 and `M2 OK` (`check.ps1` E3) | |
 | E4 | Both modes, visibly | Static and Moving play from menu to results | |
 | E5 | Persistence | Restart, Escape and a settings change, then quit and relaunch: history and settings persist | |
-| E6 | Working directory | Launch from another folder (`cd C:\; & 'C:\PA Test With Spaces\PrecisionArena.exe'`); `check.ps1` E6-headless also passes | |
+| E6 | Working directory | Run `Set-Location C:\` and repeat the printed play command. `check.ps1` E6-headless also passes | |
 | E7 | Offline | Runs with networking off throughout | |
 | E8 | Renderer | Adapter and rendering driver recorded from the log | |
 | E9 | Debug export (dev machine) | `PrecisionArena.console.exe` shows console output; E3 and E4 pass | |

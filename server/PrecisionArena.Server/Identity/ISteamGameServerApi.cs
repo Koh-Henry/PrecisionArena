@@ -10,7 +10,7 @@ public enum SteamAuthResponse
     AuthTicketInvalidAlreadyUsed, AuthTicketInvalid, PublisherIssuedBan, AuthTicketNetworkIdentityFailure, Other,
 }
 
-/// <summary>The Steam game-server calls the verifier makes. Every member is used on the verifier's pump thread only.</summary>
+/// <summary>The verifier subscribes before starting its pump. The pump owns auth calls, callbacks and session cleanup.</summary>
 public interface ISteamGameServerApi
 {
     bool LoggedOn { get; }

@@ -118,12 +118,19 @@ public class HistoryTests
     public void Eviction_drops_the_oldest_when_every_entry_is_a_best()
     {
         var history = new PracticeHistory();
-        for (int i = 0; i <= PracticeHistory.MaxEntries; i++)
+        for (int i = 0; i < 501; i++)
         {
-            history.Add(Summaries.Make(i, hits: 1, hash: i.ToString("x64", System.Globalization.CultureInfo.InvariantCulture)));
+            Ruleset custom = Ruleset.StaticClickV1 with { TargetRadius = 40 + i / 250, LifetimeTicks = 60 + i % 250 };
+            Assert.True(history.Add(Summaries.Make(i, hash: RulesetHash.Compute(custom)) with
+            {
+                RulesetId = "custom_practice",
+                TargetRadius = custom.TargetRadius,
+                LifetimeTicks = custom.LifetimeTicks,
+            }));
         }
 
-        Assert.Equal(1L, history.Entries[0].RoundId);
+        Assert.Equal(Enumerable.Range(1, 500).Select(i => (long)i), history.Entries.Select(e => e.RoundId));
+        Assert.Equal(history.Entries, history.Bests());
     }
 
     [Fact]
@@ -141,7 +148,7 @@ public class HistoryTests
     [Fact]
     public void Configuration_labels_cover_the_new_modes()
     {
-        PracticeSummary chaos = Summaries.Make(1, hits: 2, mode: "chaos") with { RulesetId = "custom_practice", TargetRadius = 40, LifetimeTicks = 7200 };
+        PracticeSummary chaos = Summaries.Make(1, hits: 2, mode: "chaos") with { RulesetId = "custom_practice", TargetRadius = 40 };
         PracticeSummary any = Summaries.Make(2, hits: 2, mode: "moving_any");
 
         Assert.Equal("Chaos · r=40, until hit", DisplayFormat.Configuration(chaos));
@@ -158,13 +165,15 @@ public class HistoryTests
     }
 
     [Fact]
-    public void History_lines_and_configuration_labels_are_readable()
+    public void History_table_shows_local_time_custom_configuration_and_abort_detail()
     {
         PracticeSummary custom = Summaries.Make(1, hits: 2, misses: 1, mode: "moving") with { RulesetId = "custom_practice", TargetRadius = 40, LifetimeTicks = 180 };
         PracticeSummary aborted = Summaries.Make(2, hits: 0, terminal: "aborted") with { AbortReason = "failure", AbortDetail = "displayChanged" };
+        TimeZoneInfo zone = TimeZoneInfo.CreateCustomTimeZone("UTC-05", TimeSpan.FromHours(-5), "UTC-05", "UTC-05");
 
-        Assert.Equal("Moving · r=40, 1.50 s", DisplayFormat.Configuration(custom));
-        Assert.Equal("2026-11-17 12:01  Moving · r=40, 1.50 s  completed  Score 200  66.66%  2/1", DisplayFormat.HistoryLine(custom, TimeZoneInfo.Utc));
-        Assert.Equal("2026-11-17 12:02  Static  aborted: the window changed size  Score 0  0.00%  0/0", DisplayFormat.HistoryLine(aborted, TimeZoneInfo.Utc));
+        Assert.Equal(new HistoryRowText("2026-11-17 07:01", "Moving · r=40, 1.50 s", "Completed", "200", "66.66%", "2 / 1", false),
+            DisplayFormat.HistoryRow(custom, zone));
+        Assert.Equal(new HistoryRowText("2026-11-17 07:02", "Static", "Aborted: the window changed size", "0", "0.00%", "0 / 0", true),
+            DisplayFormat.HistoryRow(aborted, zone));
     }
 }

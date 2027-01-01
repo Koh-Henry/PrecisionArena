@@ -16,7 +16,7 @@ public static class Cli
     public const string Usage = """
         usage:
           devtools inventory <dir> --config debug|release|nativeaot --out <file> [--build-id <id>]
-          devtools check-export <dir> --config debug|release|nativeaot --allowlist <file> --out <file> [--build-id <id>] [--native-inputs <dir>]
+          devtools check-export <dir> --config debug|release|nativeaot --allowlist <file> --out <file> [--inventory-out <file>] [--build-id <id>] [--native-inputs <dir>]
           devtools package-manifest <dir> --build-id <id> --kind offline|loopback|hosted --public-key <spki>
           devtools check-ranked-package <archive> --baseline <zip> --build-id <id> [--host <host> --port <port> --pin <pin>] [--kind offline|loopback|hosted --public-key <spki> --policy-sha256 <digest>]
           devtools allowlist-update <dir> --config debug|release --allowlist <file>
@@ -71,20 +71,37 @@ public static class Cli
         string config = args.Config();
         string outPath = args.Required("out");
         ExportInventory inventory = ExportInventory.Build(dir, config, args.Optional("build-id") ?? "unknown");
+        WriteInventory(outPath, inventory, output);
+        return Pass;
+    }
+
+    private static void WriteInventory(string outPath, ExportInventory inventory, TextWriter output)
+    {
         DevJson.Write(outPath, inventory);
         output.WriteLine($"{inventory.FileCount} files, {inventory.TotalBytes} bytes, PCK {(inventory.Pck is { } p ? $"{p.EntryCount} entries" : inventory.PckError)}");
-        return Pass;
     }
 
     private static int CheckExport(CliArgs args, TextWriter output)
     {
-        args.Allow("config", "allowlist", "out", "build-id", "native-inputs");
+        args.Allow("config", "allowlist", "out", "inventory-out", "build-id", "native-inputs");
         string dir = args.Single("<dir>");
         string config = args.Config();
         string outPath = args.Required("out");
+        string? inventoryPath = args.Optional("inventory-out");
+        if (inventoryPath is not null && string.Equals(Path.GetFullPath(outPath), Path.GetFullPath(inventoryPath),
+                OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
+        {
+            throw new UsageException("--out and --inventory-out must be different files");
+        }
+
         ExportAllowlist allowlist = ExportAllowlist.Load(args.Required("allowlist"));
         ExportInventory inventory = ExportInventory.Build(dir, config, args.Optional("build-id") ?? "unknown");
         ExportCheckReport report = ExportChecker.Check(dir, inventory, allowlist, args.Optional("native-inputs"));
+        if (inventoryPath is not null)
+        {
+            WriteInventory(inventoryPath, inventory, output);
+        }
+
         DevJson.Write(outPath, report);
         foreach (Violation v in report.Violations)
         {

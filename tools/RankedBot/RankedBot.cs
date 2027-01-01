@@ -62,8 +62,7 @@ public sealed class RankedBot(RankedServerEndpoint endpoint, ISteamIdentity iden
         var wall = Stopwatch.StartNew();
         var clock = new StopwatchClock();
         IRankedTransport transport = options.UseChannel ? new ChannelRankedTransport(clock) : new WebSocketRankedTransport(clock);
-        using var transportOwner = transport;
-        using var connection = new RankedConnection(transport, clock);
+        using var connection = new RankedConnection(transport);
         connection.SignInAsync(endpoint, identity, "ranked-bot", "none", cancellationToken).GetAwaiter().GetResult();
         using var session = new RankedSessionClient(connection, clock);
 
@@ -133,7 +132,13 @@ public sealed class RankedBot(RankedServerEndpoint endpoint, ISteamIdentity iden
 
         string transportName = transport is ChannelRankedTransport { ChannelState: ChannelState.Bound } ? RankedTransports.Channel : RankedTransports.Wss;
 
-        session.Start(new SessionStartRequest { SchemaVersion = 1, RulesetId = "chaos_click_v1", InputCategory = "bot", CustomRules = null });
+        session.Start(new SessionStartRequest
+        {
+            SchemaVersion = ProtocolVersion.Current,
+            RulesetId = RulesetCatalog.ChaosClickV1Id,
+            InputCategory = "bot",
+            CustomRules = null,
+        });
 
         long frameUs = 1_000_000L / options.FrameHz;
         long nextFrameUs = clock.NowMicroseconds;

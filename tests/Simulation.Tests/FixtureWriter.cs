@@ -2,6 +2,7 @@ using System;
 using System.IO;
 using System.Text;
 using PrecisionArena.Simulation;
+using PrecisionArena.Tests;
 using Xunit;
 using static PrecisionArena.Simulation.Tests.TestSupport;
 
@@ -24,7 +25,7 @@ public sealed class FixtureWriter
     [WriteFixturesFact]
     public void Writes_the_generated_golden_fixtures()
     {
-        string directory = Path.Combine(FindRepositoryRoot(), "tests", "fixtures", "golden_rounds");
+        string directory = Path.Combine(TestRepository.FindRoot(), "tests", "fixtures", "golden_rounds");
         Directory.CreateDirectory(directory);
 
         Write(directory, "static_all_miss", StaticAllMiss());
@@ -35,17 +36,6 @@ public sealed class FixtureWriter
         Write(directory, "moving_any_mixed", Mixed(Ruleset.MovingAnyClickV1, seed: 4, step: 41, aimEvery: 3, recordedSeed: 4));
         Write(directory, "chaos_mixed", Mixed(Ruleset.ChaosClickV1, seed: 5, step: 45, aimEvery: 2, recordedSeed: 5));
         Write(directory, "event_based_static", Mixed(Ruleset.StaticClickV1, seed: 6, step: 60, aimEvery: 2, recordedSeed: null));
-    }
-
-    private static string FindRepositoryRoot()
-    {
-        var dir = new DirectoryInfo(AppContext.BaseDirectory);
-        while (dir is not null && !File.Exists(Path.Combine(dir.FullName, "PrecisionArena.sln")))
-        {
-            dir = dir.Parent;
-        }
-
-        return dir?.FullName ?? throw new InvalidOperationException("PrecisionArena.sln not found above the test output directory.");
     }
 
     private static void Write(string directory, string name, ReplayRecord record)

@@ -26,6 +26,7 @@ public class CliTests
     [InlineData(new[] { "inventory", "a", "b", "--config", "debug", "--out", "x" }, "expected exactly one <dir>, got 2")]
     [InlineData(new[] { "inventory", "dir", "--config", "Debug", "--out", "x" }, "--config must be debug, release or nativeaot, got 'Debug'")]
     [InlineData(new[] { "inventory", "dir", "--config", "debug" }, "missing --out")]
+    [InlineData(new[] { "check-export", "dir", "--config", "debug", "--allowlist", "rules.json", "--out", "report.json", "--inventory-out", "./report.json" }, "--out and --inventory-out must be different files")]
     public void Usage_errors_exit_2_with_the_reason(string[] args, string reason)
     {
         (int code, _, string err) = Run(args);
@@ -74,6 +75,82 @@ public class CliTests
         using JsonDocument doc = JsonDocument.Parse(json);
         Assert.Equal("20261121T000000Z-abc1234", doc.RootElement.GetProperty("buildId").GetString());
         Assert.Equal(10, doc.RootElement.GetProperty("fileCount").GetInt32());
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Check_export_can_save_the_checked_inventory_even_on_a_violation(bool extraFile)
+    {
+        using var dir = new TempDir();
+        using var work = new TempDir();
+        FakeExport.Create(dir);
+        string allowlist = Path.Combine(work.Path, "allowlist.json");
+        DevJson.Write(allowlist, FakeExport.Allowlist(dir, "debug"));
+        if (extraFile)
+        {
+            dir.File("extra.txt", "extra");
+        }
+
+        string standalone = Path.Combine(work.Path, "standalone.json");
+        string inventory = Path.Combine(work.Path, "checked.json");
+        string report = Path.Combine(work.Path, "report.json");
+        Assert.Equal(Cli.Pass, Run("inventory", dir.Path, "--config", "debug", "--out", standalone, "--build-id", "b1").Code);
+        (int code, string output, string error) = Run("check-export", dir.Path, "--config", "debug", "--allowlist", allowlist,
+            "--out", report, "--inventory-out", inventory, "--build-id", "b1");
+
+        Assert.Empty(error);
+        Assert.Equal(extraFile ? Cli.CheckFailed : Cli.Pass, code);
+        Assert.Equal(File.ReadAllText(standalone), File.ReadAllText(inventory));
+        Assert.Contains("PCK 3 entries", output, System.StringComparison.Ordinal);
+        ExportCheckReport result = DevJson.Read<ExportCheckReport>(report, 4096);
+        Assert.Equal("b1", result.BuildId);
+        Assert.Equal("debug", result.Config);
+        Assert.Equal(!extraFile, result.Passed);
+        if (extraFile)
+        {
+            Violation violation = Assert.Single(result.Violations);
+            Assert.Equal(("files.unexpected", "extra.txt"), (violation.Rule, violation.Path));
+        }
+        else
+        {
+            Assert.Empty(result.Violations);
+        }
+    }
+
+    [Fact]
+    public void Native_check_uses_the_supplied_build_record_when_saving_the_inventory()
+    {
+        using var dir = new TempDir();
+        using var work = new TempDir();
+        string pck = dir.File("PrecisionArena.pck", bytes: FakeExport.DefaultPck().Build());
+        string hash = ExportInventory.Sha256Of(pck);
+        work.File("native-build.json", $$"""
+            {
+                "buildId": "b1",
+                "outputs": { "PrecisionArena.pck": "{{hash}}" },
+                "inputs": {}
+            }
+            """);
+        string allowlist = Path.Combine(work.Path, "allowlist.json");
+        DevJson.Write(allowlist, FakeExport.DefaultAllowlist());
+        string inventory = Path.Combine(work.Path, "inventory.json");
+        string report = Path.Combine(work.Path, "report.json");
+
+        (int code, _, string error) = Run("check-export", dir.Path, "--config", "nativeaot", "--allowlist", allowlist,
+            "--out", report, "--inventory-out", inventory, "--build-id", "b1", "--native-inputs", work.Path);
+
+        Assert.Empty(error);
+        Assert.Equal(Cli.CheckFailed, code);
+        ExportInventory saved = DevJson.Read<ExportInventory>(inventory, 4096);
+        Assert.Equal(("nativeaot", "b1"), (saved.Config, saved.BuildId));
+        InventoryFile file = Assert.Single(saved.Files);
+        Assert.Equal(("PrecisionArena.pck", hash), (file.Path, file.Sha256));
+        ExportCheckReport result = DevJson.Read<ExportCheckReport>(report, 4096);
+        Assert.Equal((saved.Config, saved.BuildId, false), (result.Config, result.BuildId, result.Passed));
+        // The record matches the PCK. The missing linker assemblies must still fail inspection.
+        Assert.DoesNotContain(result.Violations, v => v.Rule == "native.evidence");
+        Assert.Contains(result.Violations, v => v.Rule == "assemblies.set" && v.Path == "PrecisionArena.Client");
     }
 
     [Fact]

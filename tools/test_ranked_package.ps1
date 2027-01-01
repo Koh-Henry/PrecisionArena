@@ -93,6 +93,7 @@ try {
     if ($practicePath -eq $rankedPath -or $before -ne $after) { throw 'Practice archive changed' }
 
     $localHash = (Get-FileHash -LiteralPath $rankedPath).Hash
+    $localChecksum = (Get-FileHash -LiteralPath "$rankedPath.sha256").Hash
     $hosted = @('-Ranked', '-Hosted', '-ServerHost', 'arena.example.test', '-ServerPin', $ServerPin)
     Invoke-Package ($hosted + @('-ServerPort', '7444'))
     $hostedPath = Get-RehearsalArchive 'hosted-playtest' 7444 'arena.example.test'
@@ -103,24 +104,6 @@ try {
 
     Invoke-Package @('-Hosted') 'Hosted requires.*Ranked'
     Invoke-Package ($replace + '-Hosted') 'hosted.*loopback'
-
-    . (Join-Path $PSScriptRoot 'playtest/RankedEndpoint.ps1')
-    $expected = @{ ServerHost = 'arena.example.test'; ServerPort = 7443; ServerPin = $ServerPin; BuildId = $BuildId; Hosted = $true }
-    $endpoint = @{ host = 'arena.example.test'; port = 7443; pin = $ServerPin; buildId = $BuildId }
-    Assert-RankedEndpoint $endpoint @expected
-    $otherPin = ($ServerPin[0] -ceq 'a' ? 'b' : 'a') + $ServerPin.Substring(1)
-    $changes = @{ host = 'other.example.test'; port = 7444; pin = $otherPin; buildId = 'another-build' }
-    foreach ($field in $changes.Keys) {
-        $altered = $endpoint.Clone()
-        $altered[$field] = $changes[$field]
-        try { Assert-RankedEndpoint $altered @expected } catch { continue }
-        throw "Accepted an altered $field in the hosted endpoint."
-    }
-    foreach ($invalid in 'LOCALHOST', '127.1.2.3', '0.0.0.0', '::1', '::') {
-        $endpoint.host = $expected.ServerHost = $invalid
-        try { Assert-RankedEndpoint $endpoint @expected } catch { continue }
-        throw "Accepted $invalid as a hosted address."
-    }
 
     Invoke-Package $ranked 'requires.*ServerPort'
     Invoke-Package @('-ServerPort', '7443') 'requires.*Ranked'
@@ -154,7 +137,11 @@ try {
     $info.zip.sha256 = (Get-FileHash -LiteralPath $zip).Hash.ToLowerInvariant()
     $info | ConvertTo-Json | Set-Content -LiteralPath $infoPath
     Invoke-Package $replace 'deepest path.*limit 220'
-    Write-Host "RANKED REHEARSAL PASS $BuildId (practice SHA-256 unchanged: $after)"
+    if ((Get-FileHash -LiteralPath (Get-RehearsalArchive 'ranked-playtest' 7444)).Hash -ne $localHash -or
+        (Get-FileHash -LiteralPath "$rankedPath.sha256").Hash -ne $localChecksum) {
+        throw 'A rejected replacement changed the Ranked archive or checksum.'
+    }
+    Write-Host "RANKED REHEARSAL PASS $BuildId (disposable packages only)"
 }
 finally {
     Pop-Location

@@ -46,6 +46,9 @@ internal sealed class ScriptedRankedEnvironment : IRankedEnvironment
     public Func<CancellationToken, Task<ulong[]>> Friends { get; init; } = _ => Task.FromResult<ulong[]>([]);
     public Func<ulong, CancellationToken, Task<string?>> Name { get; init; } = (_, _) => Task.FromResult<string?>(null);
 
+    public RankedCoordinator CreateCoordinator(ISessionClock? clock = null) =>
+        new(this, clock ?? new FakeClock(), static () => "none");
+
     public RankedConfig ReadConfig()
     {
         ConfigReads++;
@@ -99,14 +102,16 @@ internal sealed class ScriptedRankedEnvironment : IRankedEnvironment
         return server;
     }
 
+    public static LeaderboardEntryDto Row(ulong id, int rank) => new()
+    {
+        SteamId = id, Rank = rank, Score = 1100, Misses = 3, AchievedUtc = "2026-01-02T03:04:05.678Z",
+    };
+
     public static async Task<LeaderboardMessage> AnswerBoardAsync(RankedCoordinator app, FakeRankedTransport server, int? score = null)
     {
         app.Pump();
         var query = Assert.IsType<LeaderboardMessage>(await server.NextSentAsync());
-        var own = score is int value ? new LeaderboardEntryDto
-        {
-            SteamId = Player, Score = value, Misses = 1, Rank = 1, AchievedUtc = "2026-01-02T03:04:05.678Z",
-        } : null;
+        var own = score is int value ? Row(Player, 1) with { Score = value, Misses = 1 } : null;
         server.Deliver(new LeaderboardPageMessage
         {
             RequestId = query.RequestId, Kind = query.Kind, BoardId = Welcome.BoardId, Page = 0, Last = true,
@@ -148,6 +153,8 @@ internal sealed class ScriptedRankedEnvironment : IRankedEnvironment
 
     private sealed class Transport(ScriptedRankedEnvironment owner, FakeRankedTransport server) : IRankedTransport
     {
+        public RankedTransportFailure Failure => server.Failure;
+
         public event Action<RankedServerMessage, long>? Received
         {
             add => server.Received += value;

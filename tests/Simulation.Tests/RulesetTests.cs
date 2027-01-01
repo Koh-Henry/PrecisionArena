@@ -160,11 +160,15 @@ public sealed class RulesetValidatorTests
         Assert.Empty(RulesetValidator.Validate(M with { MoveSpeed = 4096, TickRate = 256 }));
     }
 
-    [Fact]
-    public void Invalid_tick_rate_skips_divisibility_and_never_throws()
+    [Theory]
+    [InlineData(0, 240)]
+    [InlineData(0, int.MinValue)]
+    [InlineData(int.MinValue, int.MaxValue)]
+    [InlineData(int.MaxValue, int.MinValue)]
+    public void Invalid_tick_rate_skips_divisibility_and_never_throws(int tickRate, int speed)
     {
-        var errors = RulesetValidator.Validate(M with { TickRate = 0 });
-        Assert.Contains(errors, m => m.StartsWith("TickRate", StringComparison.Ordinal));
+        var errors = RulesetValidator.Validate(M with { TickRate = tickRate, MoveSpeed = speed });
+        Assert.Contains("TickRate must be in [1, 1000]", errors);
         Assert.DoesNotContain(errors, m => m.Contains("divisible", StringComparison.Ordinal));
     }
 
@@ -176,20 +180,22 @@ public sealed class RulesetValidatorTests
         Assert.Contains("null", message, StringComparison.Ordinal);
     }
 
-    public static TheoryData<Ruleset> ExtremeRulesets()
+    public static TheoryData<Ruleset, string> ExtremeRulesets()
     {
-        var data = new TheoryData<Ruleset>();
-        foreach (var mode in new[] { TargetMode.Static, TargetMode.Moving })
+        var data = new TheoryData<Ruleset, string>();
+        foreach (Ruleset preset in new[] { S, M })
         {
-            foreach (var v in new[] { int.MinValue, int.MaxValue, 0, -1 })
+            foreach (int v in new[] { int.MinValue, int.MaxValue, 0, -1 })
             {
-                data.Add(new Ruleset(v, mode, 120, 7200, 32, 120, 0));
-                data.Add(new Ruleset(1, mode, v, 7200, 32, 120, 0));
-                data.Add(new Ruleset(1, mode, 120, v, 32, 120, 0));
-                data.Add(new Ruleset(1, mode, 120, 7200, v, 120, 0));
-                data.Add(new Ruleset(1, mode, 120, 7200, 32, v, 0));
-                if (mode == TargetMode.Moving || v != 0)
-                    data.Add(new Ruleset(1, mode, 120, 7200, 32, 120, v));
+                data.Add(preset with { RulesetVersion = v }, "RulesetVersion must be 1");
+                data.Add(preset with { TickRate = v }, "TickRate must be in [1, 1000]");
+                data.Add(preset with { DurationTicks = v }, "DurationTicks must be in [1, 3600000]");
+                data.Add(preset with { TargetRadius = v }, "TargetRadius must be in [16, 64]");
+                data.Add(preset with { LifetimeTicks = v }, "LifetimeTicks must be in [1, DurationTicks]");
+                if (preset.Mode == TargetMode.Moving)
+                    data.Add(preset with { MoveSpeed = v }, "MoveSpeed must be in [1, 4096] for Moving mode");
+                else if (v != 0)
+                    data.Add(preset with { MoveSpeed = v }, "MoveSpeed must be 0 for Static mode");
             }
         }
         return data;
@@ -197,10 +203,8 @@ public sealed class RulesetValidatorTests
 
     [Theory]
     [MemberData(nameof(ExtremeRulesets))]
-    public void Extreme_int_values_are_reported_without_throwing(Ruleset r)
-    {
-        Assert.NotEmpty(RulesetValidator.Validate(r));
-    }
+    public void Extreme_int_values_are_reported_without_throwing(Ruleset r, string diagnostic) =>
+        Assert.Contains(diagnostic, RulesetValidator.Validate(r));
 
     [Fact]
     public void Reports_one_message_per_violation_naming_each_field()

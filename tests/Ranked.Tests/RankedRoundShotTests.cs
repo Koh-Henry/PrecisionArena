@@ -117,26 +117,31 @@ public class RankedRoundShotTests
         Assert.Equal(new ShotDecidedEvent(0, ShotStatus.Miss, null, 0, 0, 1), Assert.Single(events.Skip(feed.Count)));
     }
 
-    [Fact]
-    public void A_shot_processed_after_a_later_advance_is_judged_at_that_later_time()
+    [Theory]
+    [InlineData(106, 112, 0)]
+    [InlineData(106, 120, 0, 115)]
+    [InlineData(160, 160, 52)]
+    [InlineData(160, 161, 52)]
+    public void Age_uses_the_receipt_clock_but_the_next_target_starts_at_handover(int received, int handled, int charge, int? scheduler = null)
     {
-        // The host's scheduler can advance the round to clock 112 before the receive loop hands over a shot that
-        // arrived at clock 106. The round never goes back, so the shot is judged, and recorded, at clock 112.
         var h = RoundHarness.Running();
-        long arrival = h.SpawnUs(0) + RankedTicks.ToMicroseconds(106);
-        long later = h.SpawnUs(0) + RankedTicks.ToMicroseconds(112);
-        h.Round.Advance(later);
+        long arrival = h.TimeAtClock(0, received);
+        long later = h.TimeAtClock(0, handled);
+        h.Round.Advance(h.TimeAtClock(0, scheduler ?? handled));
 
         LogicalPoint centre = ReferenceCentre(0, 0, 100);
-        var events = h.Round.Shot(arrival, new RankedShotClaim(42, 0, 0, 100, centre.X, centre.Y));
+        var events = h.Round.Shot(arrival, new RankedShotClaim(42, 0, 0, 100, centre.X, centre.Y), later);
         Assert.Equal(ShotStatus.Hit, Decided(events).Status);
 
-        // Age 12 against W = 8 charges 4, and target 1 spawns at the later time.
         h.Round.Abort(RankedAbortReason.Restart, later);
         var envelope = h.Round.Record.Envelope;
         var shot = envelope.Shots[^1];
-        Assert.Equal((later - RoundHarness.StartUs, 112, 12, 4), (shot.ArrivalUs, shot.ServerClock, shot.Age, shot.Charge));
-        Assert.Equal(new RankedTargetRecord(1, 101, 4, later - RoundHarness.StartUs), envelope.Targets[1]);
+        Assert.Equal((arrival - RoundHarness.StartUs, received, received - 100, charge),
+            (shot.ArrivalUs, shot.ServerClock, shot.Age, shot.Charge));
+        Assert.Equal(later - RoundHarness.StartUs, shot.HandledUs ?? shot.ArrivalUs);
+        Assert.Equal(new RankedTargetRecord(1, 101, charge, later - RoundHarness.StartUs), envelope.Targets[1]);
+        var round = RankedRecordSerializer.Deserialize(RankedRecordSerializer.Serialize(h.Round.Record));
+        Assert.Empty(RankedAudit.Verify(round).Mismatches);
     }
 
     [Fact]
@@ -316,12 +321,13 @@ public class RankedRoundShotTests
     }
 
     [Fact]
-    public void A_shot_at_round_tick_7200_is_rejected_afterEnd()
+    public void A_wire_legal_target_tick_can_still_map_to_round_tick_7200()
     {
         var h = RoundHarness.Running();
-        h.AdvanceToClock(0, 7206);
+        h.ShotAt(0, 100, 6);
+        h.AdvanceToClock(1, 7105);
         Assert.Equal(RankedPhase.Ending, h.Round.Phase);
-        var d = Decided(h.ShotAt(0, 7200, 6));
+        var d = Decided(h.ShotAt(1, 7099, 6));
         Assert.Equal((ShotStatus.Rejected, "afterEnd"), (d.Status, d.Reason));
     }
 

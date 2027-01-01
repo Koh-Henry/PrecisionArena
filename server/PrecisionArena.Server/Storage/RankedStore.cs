@@ -16,8 +16,6 @@ public sealed class RankedStore(RankedDatabase database) : IRoundStore
     internal RankedStore(RankedDatabase database, Action<SqliteTransaction> commitSave) : this(database) =>
         _commitSave = commitSave;
 
-    public Admission CheckIn(ulong steamId, DateTimeOffset now) => CheckIn(steamId, now, static () => true)!;
-
     public Admission? CheckIn(ulong steamId, DateTimeOffset now, Func<bool> canAdmit)
     {
         using var db = database.Open(readOnly: false);
@@ -98,7 +96,7 @@ public sealed class RankedStore(RankedDatabase database) : IRoundStore
         return BoardQueries.Read(db, caller, friendIds);
     }
 
-    internal long AvailableFreeBytes() => database.AvailableFreeBytes();
+    internal Func<long> AvailableFreeBytes { get; init; } = database.AvailableFreeBytes;
 
     internal HashSet<ulong> ReadBlocks(IEnumerable<ulong> players)
     {

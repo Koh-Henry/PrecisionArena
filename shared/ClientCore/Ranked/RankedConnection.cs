@@ -34,19 +34,29 @@ public sealed class RankedConnection : IDisposable
     private bool _lobbyClaimed;
     private TaskCompletionSource<WelcomeMessage>? _welcome;
     private ISteamIdentity? _identity;
+    private ulong _expectedSteamId;
     private RankedConnectionState _state;
     private WelcomeMessage? _welcomeMessage;
     private string? _closeReason;
+    private RankedTransportFailure _transportFailure;
     private int _lastRttMs;
     private bool _hasRttSample;
     private int _disposed;
 
-    public RankedConnection(IRankedTransport transport, ISessionClock clock)
+    /// <summary>Takes ownership of the transport, which timestamps each received message.</summary>
+    public RankedConnection(IRankedTransport transport)
     {
-        ArgumentNullException.ThrowIfNull(clock);
-        _transport = transport;
-        _transport.Received += OnReceived;
-        _transport.Closed += OnClosed;
+        _transport = transport ?? throw new ArgumentNullException(nameof(transport));
+        try
+        {
+            _transport.Received += OnReceived;
+            _transport.Closed += OnClosed;
+        }
+        catch
+        {
+            Dispose();
+            throw;
+        }
     }
 
     public RankedConnectionState State
@@ -86,6 +96,17 @@ public sealed class RankedConnection : IDisposable
         }
     }
 
+    public RankedTransportFailure TransportFailure
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return _transportFailure;
+            }
+        }
+    }
+
     public async Task<WelcomeMessage> SignInAsync(RankedServerEndpoint endpoint, ISteamIdentity identity, string buildId, string protectionStatus, CancellationToken cancellationToken)
     {
         TaskCompletionSource<WelcomeMessage> welcome;
@@ -117,7 +138,12 @@ public sealed class RankedConnection : IDisposable
         }
         catch (Exception e)
         {
-            string code = e is SteamSignedOutException ? RankedSignInException.SignedOut : RankedSignInException.TicketFailed;
+            string code = e switch
+            {
+                SteamSignedOutException => RankedSignInException.SignedOut,
+                RankedEnvironmentException platform => platform.Code,
+                _ => RankedSignInException.TicketFailed,
+            };
             Close(code);
             Dispose();
             throw new RankedSignInException(code, "Could not get a Steam ticket.");
@@ -146,10 +172,12 @@ public sealed class RankedConnection : IDisposable
                 throw new RankedSignInException(RankedSignInException.ConnectionFailed, "Could not connect to the ranked server: " + e.Message);
             }
 
+            ulong steamId = identity.SteamId;
             lock (_gate)
             {
                 if (_state == RankedConnectionState.Connecting)
                 {
+                    _expectedSteamId = steamId;
                     _state = RankedConnectionState.SigningIn;
                 }
             }
@@ -160,7 +188,7 @@ public sealed class RankedConnection : IDisposable
                 ProtocolVersion = RankedProtocol.Version,
                 BuildId = buildId,
                 ProtectionStatus = protectionStatus,
-                SteamId = identity.SteamId,
+                SteamId = steamId,
                 Ticket = ticket,
             });
             return await welcome.Task.WaitAsync(linked.Token).ConfigureAwait(false);
@@ -239,8 +267,7 @@ public sealed class RankedConnection : IDisposable
             case LeaderboardPageMessage or LeaderboardBusyMessage:
                 _lobbyInbox.Enqueue(message);
                 return;
-            case WelcomeMessage welcome when SetReady(welcome):
-                _welcome?.TrySetResult(welcome);
+            case WelcomeMessage welcome when HandleWelcome(welcome):
                 return;
             // The server may refuse right after the upgrade, before ConnectAsync has returned and the state moved on.
             case ServerErrorMessage error when State is RankedConnectionState.Connecting or RankedConnectionState.SigningIn:
@@ -251,7 +278,7 @@ public sealed class RankedConnection : IDisposable
         _inbox.Enqueue((message, receiptUs));
     }
 
-    private bool SetReady(WelcomeMessage welcome)
+    private bool HandleWelcome(WelcomeMessage welcome)
     {
         lock (_gate)
         {
@@ -260,19 +287,27 @@ public sealed class RankedConnection : IDisposable
                 return false;
             }
 
-            _welcomeMessage = welcome;
-            _state = RankedConnectionState.Ready;
+            if (welcome.SteamId != _expectedSteamId)
+            {
+                _welcome!.TrySetException(new RankedSignInException(RankedErrorCodes.AuthFailed, "Welcome for a different player."));
+            }
+            else if (_welcome!.TrySetResult(welcome))
+            {
+                // Only the first reply can make the connection ready. State and Welcome are read under this lock.
+                _welcomeMessage = welcome;
+                _state = RankedConnectionState.Ready;
+            }
             return true;
         }
     }
 
     private void OnClosed(string reason)
     {
-        Close(reason);
+        Close(reason, _transport.Failure);
         _welcome?.TrySetException(new RankedSignInException(RankedSignInException.ConnectionFailed, "The connection closed: " + reason));
     }
 
-    private void Close(string reason)
+    private void Close(string reason, RankedTransportFailure failure = RankedTransportFailure.None)
     {
         // A transport close can race disposal. Wait for its ticket cancellation before
         // returning to the identity owner, without blocking frame-loop state reads.
@@ -288,6 +323,7 @@ public sealed class RankedConnection : IDisposable
 
                 _state = RankedConnectionState.Closed;
                 _closeReason = reason;
+                _transportFailure = failure;
                 identity = _identity;
             }
 

@@ -26,23 +26,44 @@ public class TimingTests
     }
 
     [Fact]
-    public void Estimate_is_the_largest_of_the_last_eight_rounded_up_to_ticks()
+    public void Estimator_keeps_the_last_eight_samples_and_reports_their_maximum_in_microseconds()
     {
         var e = new RttEstimator(8);
-        e.Add(new(0, 100_000));                                         // 12 ticks
+        e.Add(new(0, 100_000));
         for (int i = 1; i <= 7; i++) e.Add(new(i * 1_000_000L, i * 1_000_000L + 10_000));
-        Assert.Equal(12, e.EstimateTicks);
-        e.Add(new(8_000_000, 8_010_000));                               // the 100 ms sample falls out
-        Assert.Equal(2, e.EstimateTicks);                               // 10 ms is 1.2 ticks
+        Assert.Equal(100_000, e.EstimateUs);
+        e.Add(new(8_000_000, 8_010_000));
         Assert.Equal(10_000, e.EstimateUs);
         Assert.Equal(8, e.Recent.Count);
     }
 
     [Theory, InlineData(8_333L, 1), InlineData(8_334L, 2), InlineData(0L, 0)]
-    public void One_sample_rounds_up(long rttUs, int ticks) { var e = new RttEstimator(8); e.Add(new(0, rttUs)); Assert.Equal(ticks, e.EstimateTicks); }
+    public void One_sample_rounds_up(long rttUs, int ticks) =>
+        Assert.Equal(ticks, RttMath.EstimateTicks(new[] { new PingSample(0, rttUs) }, 1, 8));
 
-    [Fact] public void No_samples_estimate_zero() { var e = new RttEstimator(8); Assert.Equal(0, e.EstimateTicks); Assert.Equal(0, e.EstimateUs); }
+    [Fact]
+    public void No_samples_estimate_zero()
+    {
+        var e = new RttEstimator(8);
+        Assert.Equal(0, RttMath.EstimateTicks(e.Recent, 0, 8));
+        Assert.Equal(0, e.EstimateUs);
+    }
     [Fact] public void A_sample_received_before_it_was_sent_is_refused() => Assert.Throws<ArgumentException>(() => new RttEstimator(8).Add(new(10, 9)));
+    [Fact]
+    public void RttMath_ignores_the_oldest_ping_when_the_round_keeps_the_full_history()
+    {
+        var samples = new PingSample[9];
+        samples[0] = new PingSample(0, 100_000);
+        for (int i = 1; i < samples.Length; i++)
+        {
+            long sent = i * 250_000L;
+            samples[i] = new PingSample(sent, sent + 10_000);
+        }
+
+        Assert.Equal(12, RttMath.EstimateTicks(samples, 8, 8));
+        Assert.Equal(2, RttMath.EstimateTicks(samples, 9, 8));
+    }
+
     [Fact] public void RttMath_reads_only_the_first_count_samples() =>
         Assert.Equal(2, RttMath.EstimateTicks(new PingSample[] { new(0, 10_000), new(0, 100_000) }, 1, 8));
 }

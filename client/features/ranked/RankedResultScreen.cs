@@ -1,4 +1,3 @@
-using System.Globalization;
 using Godot;
 using PrecisionArena.ClientCore;
 
@@ -73,7 +72,8 @@ public partial class RankedResultScreen : Control
         standings.AddChild(Rank);
         standings.Visible = Badge.Visible || Rank.Visible;
         column.AddChild(standings);
-        if (official is not null) column.AddChild(Statistics(official));
+        if (official is not null)
+            column.AddChild(Ui.ResultStatistics(official.Result, RulesetCatalog.TickRateFor(PracticeMode.Chaos)));
 
         var actions = new HBoxContainer { Alignment = BoxContainer.AlignmentMode.Center };
         actions.AddThemeConstantOverride("separation", 21);
@@ -82,7 +82,7 @@ public partial class RankedResultScreen : Control
         _board = Ui.Button("Leaderboard", _app.ShowBoard);
         actions.AddChild(_next);
         actions.AddChild(_board);
-        actions.AddChild(Ui.Button("Menu", () => _router.LeaveRanked(_app)));
+        actions.AddChild(Ui.Button("Menu", _router.LeaveRanked));
         _app.Changed += ApplyActions;
         ApplyActions();
     }
@@ -105,29 +105,5 @@ public partial class RankedResultScreen : Control
         if (!Displays(_app)) return;
         if (_app.RequiresReconnect) _app.Open();
         else _app.Play();
-    }
-
-    private static GridContainer Statistics(RankedOfficial official)
-    {
-        var result = official.Result;
-        int rate = RulesetCatalog.TickRateFor(PracticeMode.Chaos);
-        var grid = new GridContainer { Columns = 3, SizeFlagsHorizontal = SizeFlags.ShrinkCenter };
-        grid.AddThemeConstantOverride("h_separation", 29);
-        grid.AddThemeConstantOverride("v_separation", 17);
-        void Stat(string value, string caption)
-        {
-            var cell = new VBoxContainer { CustomMinimumSize = new Vector2(173, 0) };
-            cell.AddChild(Ui.Text(value, NeonTheme.StatValue));
-            cell.AddChild(Ui.Text(caption, NeonTheme.StatCaption));
-            grid.AddChild(cell);
-        }
-
-        Stat(result.Hits.ToString(CultureInfo.InvariantCulture), "Hits");
-        Stat(result.Misses.ToString(CultureInfo.InvariantCulture), "Misses");
-        Stat(result.Expired.ToString(CultureInfo.InvariantCulture), "Expired");
-        Stat(DisplayFormat.Accuracy(result.AccuracyBasisPoints), "Accuracy");
-        Stat(DisplayFormat.Milliseconds(result.MedianAcquisitionTicks, rate), "Median");
-        Stat(DisplayFormat.MeanMilliseconds(result.MeanAcquisitionTicksX1000, rate), "Mean");
-        return grid;
     }
 }

@@ -56,8 +56,6 @@ public sealed class RankedWriterTests
             Assert.Equal(32, writer.PendingIds.Length);
             Assert.Equal(submittedIds, writer.PendingIds);
             Assert.Single(observedIds);
-            Assert.Equal(new Admission(false, null), store.CheckIn(2, Now));
-            Assert.Empty(store.ReadBoard(2, null).Entries);
             release.Set();
             var results = await Task.WhenAll(saves).WaitAsync(Limit);
             Assert.All(results, result => Assert.Equal(new SaveReceipt(false, null), result.Receipt));
@@ -75,9 +73,14 @@ public sealed class RankedWriterTests
     }
 
     [Fact]
-    public async Task Duplicate_ids_have_independent_waiters_and_preserve_the_first_commit()
+    public async Task Held_save_exposes_only_committed_standings_and_rejects_a_queued_duplicate()
     {
         using var file = new RankedFileFixture();
+        var seed = new RankedStore(file.Database);
+        var earlier = Now.AddMinutes(-1);
+        seed.CheckIn(2, earlier);
+        seed.Save(Round(6, 2), earlier);
+
         using var release = new ManualResetEventSlim();
         var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var store = new RankedStore(file.Database, tx =>
@@ -99,12 +102,20 @@ public sealed class RankedWriterTests
             var duplicate = writer.Submit(Round(7), Now.AddMinutes(1));
             var next = writer.Submit(Round(8), Now.AddMinutes(2));
             Assert.Equal([7L, 7L, 8L], writer.PendingIds);
-            Assert.Empty(store.ReadBoard(1, null).Entries);
+            var snapshot = store.ReadBoard(1, null);
+            Assert.Equal(new BoardRow(1, 2, 1100, 3, earlier), Assert.Single(snapshot.Entries));
+            Assert.Null(snapshot.YourEntry);
+            Assert.False(first.IsCompleted);
             release.Set();
-            Assert.Equal(new SaveReceipt(true, 1), (await first.WaitAsync(Limit)).Receipt);
+            Assert.Equal(new SaveReceipt(true, 2), (await first.WaitAsync(Limit)).Receipt);
             Assert.Equal("saveFailed", (await duplicate.WaitAsync(Limit)).ErrorCode);
-            Assert.Equal(new SaveReceipt(false, 1), (await next.WaitAsync(Limit)).Receipt);
-            Assert.Equal(Now, Assert.Single(store.ReadBoard(1, null).Entries).AchievedUtc);
+            Assert.Equal(new SaveReceipt(false, 2), (await next.WaitAsync(Limit)).Receipt);
+            Assert.Equal(new BoardRow(2, 1, 1100, 3, Now), store.ReadBoard(1, null).YourEntry);
+            Assert.Equal(2, store.CheckIn(1, Now).Best!.Rank);
+            using var reader = file.Database.Open(true);
+            Assert.Empty(StoredAudit.Check(reader, 6));
+            Assert.Empty(StoredAudit.Check(reader, 7));
+            Assert.Empty(StoredAudit.Check(reader, 8));
             Assert.Empty(writer.PendingIds);
         }
         finally
@@ -134,10 +145,7 @@ public sealed class RankedWriterTests
         Assert.Equal("saveUnconfirmed", result.ErrorCode);
         Assert.Null(result.Receipt);
         using var db = file.Database.Open(true);
-        using var count = db.CreateCommand();
-        count.CommandText = "SELECT count(*) FROM rounds JOIN replays USING(round_id)";
-        long persistedCount = (long)count.ExecuteScalar()!;
-        Assert.Equal(1, persistedCount);
+        Assert.Equal(1L, RankedFileFixture.Scalar(db, "SELECT count(*) FROM rounds JOIN replays USING(round_id)"));
         Assert.Equal(1, attempts);
         Assert.Equal(1, stats.TakeSnapshot(0).SaveFailures);
         string line = Assert.Single(logger.Messages);
@@ -335,17 +343,14 @@ public sealed class RankedWriterTests
     private static RankedWriter Writer(IRoundStore store, int capacity) =>
         new(store, capacity, new ServerStats(), NullLogger<RankedWriter>.Instance);
 
-    private static RankedRoundRecord Round(long id) => Completed with
-    {
-        Envelope = Completed.Envelope with { RoundId = id, SteamId = 1 },
-    };
+    private static RankedRoundRecord Round(long id, ulong player = 1) =>
+        RankedFileFixture.WithIdentity(Completed, id, player);
 
     private sealed class TestStore(Action<RankedRoundRecord, DateTimeOffset> save, Action? probe = null) : IRoundStore
     {
         private readonly InMemoryRoundStore _memory = new();
 
-        public Admission CheckIn(ulong steamId, DateTimeOffset now) => _memory.CheckIn(steamId, now);
-        public Admission? CheckIn(ulong steamId, DateTimeOffset now, Func<bool> canAdmit) => _memory.CheckIn(steamId, now, canAdmit);
+        public Admission? CheckIn(ulong steamId, DateTimeOffset now, Func<bool> canAdmit) => throw new NotSupportedException();
 
         public SaveReceipt Save(RankedRoundRecord record, DateTimeOffset finishedUtc)
         {
@@ -353,7 +358,7 @@ public sealed class RankedWriterTests
             return _memory.Save(record, finishedUtc);
         }
 
-        public BoardSnapshot ReadBoard(ulong caller, ulong[]? friendIds) => _memory.ReadBoard(caller, friendIds);
+        public BoardSnapshot ReadBoard(ulong caller, ulong[]? friendIds) => throw new NotSupportedException();
 
         public void Probe() => probe?.Invoke();
 

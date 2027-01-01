@@ -24,8 +24,6 @@ public sealed class Glob
 
     public string Pattern { get; }
 
-    public static bool AnyMatch(IEnumerable<Glob> globs, string path) => globs.Any(g => g.IsMatch(path));
-
     public static IReadOnlyList<Glob> All(IEnumerable<string> patterns) => patterns.Select(p => new Glob(p)).ToList();
 
     public bool IsMatch(string path)
