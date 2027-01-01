@@ -14,8 +14,8 @@ namespace PrecisionArena.Ranked.IntegrationTests;
 // Inside the namespace: PrecisionArena.RankedBot (the namespace) would otherwise hide the RankedBot class from a file-level using.
 using PrecisionArena.RankedBot;
 
-// Each scenario owns its loopback server. Separate classes let xUnit run the
-// real-time rounds together while keeping the FullRoundTests filter useful.
+// Restart and withdrawal own their loopback servers and can run together.
+// Keep the FullRoundTests suffix for the existing test filter.
 public class FullRoundTests
 {
     private const ulong Player = 76561198000000001;
@@ -169,6 +169,11 @@ public class WithdrawalFullRoundTests
     }
 }
 
+// The two bots must run together, but the loopback timing assertions need a quiet host.
+[CollectionDefinition(nameof(LoopbackTiming), DisableParallelization = true)]
+public sealed class LoopbackTiming { }
+
+[Collection(nameof(LoopbackTiming))]
 public class ConcurrentFullRoundTests
 {
     [Fact(Timeout = 150_000)]
