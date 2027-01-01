@@ -1,5 +1,6 @@
 """Offline study console. Keep this file and the question bank closed during timed reviews."""
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -10,6 +11,7 @@ import time
 
 ROOT = Path(__file__).resolve().parent
 TASKS = ["locate", "observe", "predict", "change"]
+MAX_ANSWER = 512
 
 
 def probe(folder):
@@ -40,6 +42,7 @@ def main(args):
     state = json.loads(path.read_text()) if path.exists() else {"subject": 0, "task": None, "records": []}
     current, task = state["subject"], state["task"]
     if args and args[0] != "status":
+        messages = []
         if args[0] == "next" and task is None and current < len(questions):
             current += 1
             task = TASKS[0]
@@ -54,19 +57,26 @@ def main(args):
                 for key, row in zip(q["examples"], answer.split()):
                     print(key, "->", row)
                 elapsed = time.monotonic() - state["start"]
-            elif task == "change":
+            if not math.isfinite(elapsed) or elapsed < 0:
+                raise ValueError("Invalid timing")
+            record = dict(subject=current, task=task, seconds=elapsed, answer=answer)
+            if len(answer) > MAX_ANSWER:
+                # A truncated prefix could still contain a correct filename.
+                record.update(answer="", invalid=f"Answer exceeds {MAX_ANSWER} characters")
+            elif not answer.strip():
+                record.update(answer="", invalid="Empty answer")
+            if task == "change":
                 table = state.pop("table")
                 target = q["target"]
-                ok = valid_change(table, target, q["action"], answer)
+                ok = valid_change(table, target, q["action"], record["answer"])
+                record["runtime_ok"] = ok
                 i = int(target, 6)
-                print("synthetic input", target, "warning before/after", any(x >= "2" for x in target),
-                      "action", table[3*i+2], "->", answer[i] if ok else "invalid", "215 controls", ok)
-            elif not answer:
-                raise ValueError("An answer is required")
-            if elapsed < 0 or len(answer) > 512:
-                raise ValueError("Invalid timing or answer")
-            state["records"].append(dict(subject=current, task=task, seconds=elapsed, answer=answer))
-            print(f"Recorded {task} {elapsed:.3f}s" + (" capped" if elapsed >= 3600 else ""))
+                messages.append(f"synthetic input {target} warning before/after {any(x >= '2' for x in target)} "
+                                f"action {table[3*i+2]} -> {answer[i] if ok else 'invalid'} 215 controls {ok}")
+            state["records"].append(record)
+            messages.append(f"Recorded {task} {elapsed:.3f}s" + (" capped" if elapsed >= 3600 else ""))
+            if "invalid" in record:
+                messages.append(f"{record['invalid']}. This counts as your submission.")
             task = None if task == "change" else TASKS[TASKS.index(task)+1]
         else:
             raise ValueError("Out of sequence. Use status.")
@@ -74,6 +84,8 @@ def main(args):
         temp = path.with_suffix(".tmp")
         temp.write_text(json.dumps(state, indent=2))
         temp.replace(path)
+        for message in messages:
+            print(message)
     print("Subject", current, "task", task or ("done" if current == len(questions) else "next"))
     if current:
         q = questions[current-1]

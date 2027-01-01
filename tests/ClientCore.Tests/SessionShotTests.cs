@@ -1,5 +1,6 @@
 using System.Linq;
 using PrecisionArena.Protocol;
+using PrecisionArena.Simulation;
 using Xunit;
 
 namespace PrecisionArena.ClientCore.Tests;
@@ -33,22 +34,33 @@ public class SessionShotTests
     {
         var d = new Driver();
         d.StartRunning(mode);
-        var centres = new System.Collections.Generic.List<(int Cx, int Cy)>();
-        for (int tick = 1; tick <= 60; tick++)
+        Ruleset rules = RulesetCatalog.PresetFor(mode);
+        var reference = new RoundSimulation(rules, new PracticeTargetSource(0, rules));
+        int startY = d.ActiveTarget.Cy;
+        for (int tick = 0; tick <= 60; tick++)
         {
             d.RunTo(tick, 1);
-            centres.Add((d.ActiveTarget.Cx, d.ActiveTarget.Cy));
+            reference.AdvanceTo(tick);
+            VisibleTargetDto presented = d.ActiveTarget;
+            Assert.Equal(reference.ActiveCenter, new LogicalPoint(presented.Cx, presented.Cy));
         }
 
-        Assert.True(centres.Select(c => c.Cy).Distinct().Count() > 1);
+        Assert.Contains(d.Log.Snapshots, snapshot => snapshot.Targets.Any(target => target.Cy != startY));
+    }
 
-        // A click on the presented centre is a hit only if it equals the simulation's centre at that tick.
+    // Independent seed-zero centres from the two three-shot golden fixtures.
+    [Theory]
+    [InlineData(PracticeMode.MovingAny, 10, 429805, 135712)]
+    [InlineData(PracticeMode.Chaos, 30, 442006, 118337)]
+    public void The_presented_centre_matches_the_golden_shot(PracticeMode mode, int tick, int x, int y)
+    {
         var probe = new Driver();
         probe.StartRunning(mode);
-        probe.RunTo(30, 1);
+        probe.RunTo(tick, 1);
         VisibleTargetDto target = probe.ActiveTarget;
-        probe.Click(30, target.Cx, target.Cy);
-        probe.PumpAt(Driver.TimestampFor(31));
+        Assert.Equal((x, y), (target.Cx, target.Cy));
+        probe.Click(tick, target.Cx, target.Cy);
+        probe.PumpAt(Driver.TimestampFor(tick + 1));
         Assert.Equal("hit", probe.Log.Shots.Single().Status);
     }
 
@@ -112,18 +124,30 @@ public class SessionShotTests
         Assert.Equal("completed", Assert.Single(d.Log.Results).Terminal);
     }
 
-    [Fact]
-    public void Queue_overflow_aborts_and_every_submit_still_gets_one_outcome()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Queue_overflow_wins_on_pump_or_stop_and_every_submit_gets_one_outcome(bool stop)
     {
         var d = new Driver(SessionLimits.Default with { ShotQueueCapacity = 2 });
         d.StartRunning();
+        d.Log.Clear();
         for (int i = 0; i < 3; i++)
         {
             d.Click(1, MissX, MissY);
         }
 
-        d.PumpAt(Driver.TimestampFor(2));
+        d.Clock.NowMicroseconds = Driver.TimestampFor(2);
+        if (stop)
+        {
+            d.Session.Stop(StopReason.DisplayChange);
+        }
+        else
+        {
+            d.Session.Pump();
+        }
 
+        Assert.Equal(new[] { "shot", "shot", "shot", "state", "completed" }, d.Log.All.Select(e => e.Kind));
         Assert.Equal(new string?[] { "queueOverflow", "roundNotActive", "roundNotActive" }, d.Log.Shots.Select(o => o.Reason));
         Assert.Equal("queueOverflow", Assert.Single(d.Log.Results).AbortReason);
         Assert.True(d.Session.LastRound!.SelfCheck.Passed);

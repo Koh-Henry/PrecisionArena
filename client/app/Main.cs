@@ -1,4 +1,5 @@
 using System;
+using System.IO;
 using System.Threading.Tasks;
 using Godot;
 using PrecisionArena.ClientCore;
@@ -19,13 +20,6 @@ public partial class Main : Node
     private bool _autoAcceptQuit;
     private bool _quitRequested;
     private Task? _rankedShutdown;
-    private (long Attempt, RankedView View) _rankedRoute;
-#if DEBUG
-    private ulong _rankedFrame;
-    private int _rankedPumps;
-
-    public int MaxRankedPumpsPerFrame { get; private set; }
-#endif
 
     [Signal]
     public delegate void ProbeCompletedEventHandler(string hash);
@@ -67,8 +61,14 @@ public partial class Main : Node
         EmitSignal(SignalName.ProbeCompleted, hash);
         GD.Print($"M2 {(ok ? "OK" : "FAIL")}: ruleset hash={hash}, runtime={System.Environment.Version}, os={OS.GetName()}");
 
-        // --m0-smoke exits with an explicit code so scripts can gate on it.
-        if (Array.IndexOf(OS.GetCmdlineUserArgs(), LaunchOptions.M0SmokeArgument) >= 0)
+        LaunchOptions options = LaunchOptionsOverride ?? LaunchOptions.Parse(OS.GetCmdlineUserArgs());
+        foreach (string warning in options.Warnings)
+        {
+            GD.PushWarning("Launch argument ignored: " + warning);
+        }
+
+        // The exported binding probe exits before creating services or touching player data.
+        if (options.M0Smoke)
         {
             GetTree().Quit(ok ? 0 : 1);
             return;
@@ -87,22 +87,30 @@ public partial class Main : Node
             }
         }
 #endif
-        LaunchOptions options = LaunchOptionsOverride ?? LaunchOptions.Parse(OS.GetCmdlineUserArgs());
-        foreach (string warning in options.Warnings)
-        {
-            GD.PushWarning("Launch argument ignored: " + warning);
-        }
-
         // Merged into the engine default theme, so Controls under a CanvasLayer or plain Node inherit it too.
         NeonTheme.Apply();
         AddChild(new Backdrop());
         MoveChild(GetChild(GetChildCount() - 1), 0);
 
         InputActions.EnsureRegistered();
+        string dataDirectory = DataDirectoryOverride ?? UserPaths.DataDirectory();
+        if (OS.HasEnvironment("PA_STARTUP_DATA_DIRECTORY"))
+        {
+            string expected = OS.GetEnvironment("PA_STARTUP_DATA_DIRECTORY");
+            if (!Path.IsPathFullyQualified(expected) ||
+                !string.Equals(Path.TrimEndingDirectorySeparator(Path.GetFullPath(dataDirectory)),
+                    Path.TrimEndingDirectorySeparator(Path.GetFullPath(expected)), StringComparison.OrdinalIgnoreCase))
+            {
+                GD.PushError("The startup profile does not match the isolated game data directory.");
+                GetTree().Quit(1);
+                return;
+            }
+        }
+
         Services = new AppServices(
             ClockOverride ?? new MonotonicSessionClock(),
             EntropyOverride ?? new CryptoSessionEntropy(),
-            DataDirectoryOverride ?? UserPaths.DataDirectory(),
+            dataDirectory,
             options,
             ProtectionOverride ?? (package is null
                 ? new UnprotectedSession()
@@ -127,24 +135,7 @@ public partial class Main : Node
         GetTree().Root.SizeChanged += OnWindowResized;
         Pointer.Apply(Services.Settings);
         Router = new SceneRouter(GetNode<Node>("ScreenRoot"), Services, Ranked, RequestQuit);
-        Ranked.Changed += OnRankedChanged;
         Router.ShowMenu(Services.StartupMessage);
-    }
-
-    private void OnRankedChanged()
-    {
-        // A sign-in can fail before its first deferred route runs. Queue the new destination
-        // even if the current screen is still the menu, but leave data-only changes to the view.
-        var next = (Ranked.AttemptId, Ranked.View);
-        if (_rankedRoute == next) return;
-        _rankedRoute = next;
-
-        if (Ranked.View == RankedView.Round)
-            Router.ShowRankedRound(Ranked);
-        else if (RankedResultScreen.Displays(Ranked))
-            Router.ShowRankedResult(Ranked);
-        else if (RankedLobbyScreen.Displays(Ranked))
-            Router.ShowRankedLobby(Ranked);
     }
 
     private void OnWindowResized()
@@ -224,12 +215,6 @@ public partial class Main : Node
     {
         if (Ranked is not null && _rankedShutdown is null)
         {
-#if DEBUG
-            ulong frame = Engine.GetProcessFrames();
-            _rankedPumps = _rankedFrame == frame ? _rankedPumps + 1 : 1;
-            _rankedFrame = frame;
-            MaxRankedPumpsPerFrame = Math.Max(MaxRankedPumpsPerFrame, _rankedPumps);
-#endif
 #if PA_COST
             long start = Services.Clock.NowMicroseconds;
 #endif
@@ -280,7 +265,7 @@ public partial class Main : Node
         {
             GetViewport().SetInputAsHandled();
             if (Ranked.View == RankedView.Round) InterruptRanked(StopReason.Menu);
-            else Router.LeaveRanked(Ranked);
+            else Router.LeaveRanked();
             return;
         }
 

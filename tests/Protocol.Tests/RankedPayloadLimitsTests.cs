@@ -91,6 +91,7 @@ public sealed class RankedPayloadLimitsTests
         var s = RankedSamples.Shot();
         Assert.Equal("RoundId must be >= 0", V(s with { RoundId = -1 }));
         Assert.Equal("Sequence must be >= 0", V(s with { Sequence = -1 }));
+        Assert.Equal("Sequence must be >= 0", V(s with { Sequence = -1, X = -1 }));
         Assert.Equal("TargetId must be >= 0", V(s with { TargetId = -1 }));
         Assert.Null(V(s with { X = PayloadLimits.MinX, Y = PayloadLimits.MinY }));
         Assert.Null(V(s with { X = PayloadLimits.MaxXExclusive - 1, Y = PayloadLimits.MaxYExclusive - 1 }));

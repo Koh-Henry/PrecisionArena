@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using PrecisionArena.Protocol;
 using PrecisionArena.RankedBot;
+using PrecisionArena.Simulation;
 
 namespace PrecisionArena.Ranked.TestSupport;
 
@@ -29,7 +30,11 @@ public sealed record GateReport(
     int StoredRecords,
     IReadOnlyList<string> FailedRounds,
     bool EmulatorApplied,
-    bool Passed);
+    bool Passed)
+{
+    public int RequestedRounds { get; init; } = Rounds + FailedRounds.Count;
+    public IReadOnlyList<string> EvidenceFailures { get; init; } = [];
+}
 
 /// <summary>
 /// How old the server found shots, in ticks, over the shots it either passed or rejected as late. An all-late target is
@@ -56,13 +61,22 @@ public static class GateScoring
 {
     private const double TicksPerSecond = 120.0;
 
-    public static GateReport Score(GateProfile profile, string expectedTransport, IReadOnlyList<BotRoundReport> rounds, IReadOnlyList<RankedRoundRecord> records, IReadOnlyList<string>? failedRounds = null)
+    /// <summary>Expected players follow the returned bot reports in launch order. Saves may arrive in any order.</summary>
+    public static GateReport Score(
+        GateProfile profile, string expectedTransport, IReadOnlyList<BotRoundReport> rounds, IReadOnlyList<RankedRoundRecord> records,
+        IReadOnlyList<string>? failedRounds = null, int? requestedRounds = null, IReadOnlyList<ulong>? expectedPlayers = null)
     {
         ArgumentNullException.ThrowIfNull(profile);
         ArgumentNullException.ThrowIfNull(expectedTransport);
         ArgumentNullException.ThrowIfNull(rounds);
         ArgumentNullException.ThrowIfNull(records);
         failedRounds ??= [];
+        int requested = requestedRounds ?? rounds.Count + failedRounds.Count;
+        var evidenceFailures = CheckEvidence(rounds, records, expectedPlayers);
+        if (requested <= 0 || rounds.Count + failedRounds.Count != requested)
+        {
+            evidenceFailures.Add($"Requested {requested} rounds, received {rounds.Count} reports and {failedRounds.Count} failures.");
+        }
 
         int fired = rounds.Sum(r => r.ShotsFired);
         int accepted = rounds.Sum(r => r.ShotsHit);   // shots unresolved at round end are not hits, so they count as not accepted
@@ -99,13 +113,84 @@ public static class GateScoring
             && rounds.All(r => r.Transport == expectedTransport)   // the game must agree with the server about the path
             && auditFailures == 0
             && failedRounds.Count == 0
-            && records.Count == rounds.Count   // a round without a stored record would escape the audit and the RTT sampling
+            && evidenceFailures.Count == 0
             && acceptedPercent >= profile.MinAcceptedPercent
             && meanLost <= profile.MaxLostSecondsPerRound;
 
         return new GateReport(
             profile.Name, expectedTransport, otherTransport, rounds.Count, fired, accepted, acceptedPercent, meanLost, maxLost, jumps, meanJump, meanCharged, mismatches, dropped,
-            rejections, p50, p95, ShotAges(records), auditFailures, records.Count, failedRounds, emulatorApplied, passed);
+            rejections, p50, p95, ShotAges(records), auditFailures, records.Count, failedRounds, emulatorApplied, passed)
+        {
+            RequestedRounds = requested,
+            EvidenceFailures = evidenceFailures,
+        };
+    }
+
+    private static List<string> CheckEvidence(
+        IReadOnlyList<BotRoundReport> rounds, IReadOnlyList<RankedRoundRecord> records, IReadOnlyList<ulong>? expectedPlayers)
+    {
+        var failures = new List<string>();
+        if (expectedPlayers is not null && expectedPlayers.Count != rounds.Count)
+        {
+            failures.Add($"Expected one player per report, got {expectedPlayers.Count} for {rounds.Count}.");
+        }
+
+        var remaining = new Dictionary<long, RankedRoundRecord>();
+        foreach (var record in records)
+        {
+            if (!remaining.TryAdd(record.Envelope.RoundId, record))
+            {
+                failures.Add($"round {record.Envelope.RoundId}: duplicate stored record");
+            }
+        }
+
+        for (int i = 0; i < rounds.Count; i++)
+        {
+            var bot = rounds[i];
+            var result = bot.Result;
+            long id = result.RoundId;
+            if (!remaining.Remove(id, out var record))
+            {
+                failures.Add($"round {id}: missing stored record or duplicate report");
+                continue;
+            }
+
+            var envelope = record.Envelope;
+            var replay = record.Replay;
+            if (expectedPlayers is not null && i < expectedPlayers.Count && envelope.SteamId != expectedPlayers[i])
+            {
+                failures.Add($"round {id}: wrong player");
+            }
+
+            // TerminalName checks that the envelope and replay agree on both state and abort reason.
+            if (result.Terminal != RankedTerminals.Completed || result.AbortReason is not null
+                || record.TerminalName() != RankedTerminals.Completed)
+            {
+                failures.Add($"round {id}: expected a completed round on the bot, envelope and replay");
+            }
+
+            if (result.Origin != PayloadLimits.RankedOrigin || result.ProtocolVersion != RankedProtocol.Version
+                || result.RulesHash != replay.RulesetHash || result.RulesetVersion != replay.RulesetVersion
+                || result.SimulationVersion != replay.SimulationVersion
+                || replay.Result != new ReplayResult(result.Hits, result.Misses, result.Expired, result.Rejected, result.Score,
+                    result.AccuracyBasisPoints, result.MedianAcquisitionTicks, result.MeanAcquisitionTicksX1000))
+            {
+                failures.Add($"round {id}: official result disagrees with the stored replay");
+            }
+
+            // A click can still be in flight at the end, but the bot cannot claim extra hits or omit recorded shots.
+            if (bot.ShotsHit != result.Hits || bot.ShotsFired < envelope.Shots.Count)
+            {
+                failures.Add($"round {id}: inconsistent shot counts");
+            }
+        }
+
+        foreach (long id in remaining.Keys)
+        {
+            failures.Add($"round {id}: stored record without a report");
+        }
+
+        return failures;
     }
 
     /// <summary>Scores handshake durations in milliseconds; a null duration is a failed handshake. Percentiles are nearest-rank over the completed ones.</summary>

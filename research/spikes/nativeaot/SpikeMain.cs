@@ -8,8 +8,8 @@ namespace PrecisionArena.Research.NativeAot;
 
 /// <summary>
 /// R1 NativeAOT spike: an exported property set by the scene, a signal, one scene reload, then each golden fixture replayed
-/// through the game's reflection-based <see cref="ReplaySerializer"/> and through a source-generated copy of its settings.
-/// Exits 0 when the scene steps and the source-generated replays passed; the reflection result is only reported.
+/// through the game's <see cref="ReplaySerializer"/> and the spike's own <see cref="ReplayJsonContext"/>.
+/// Both use generated metadata. Only the scene steps and the spike reader determine the exit code.
 /// </summary>
 public partial class SpikeMain : Node
 {
@@ -48,9 +48,8 @@ public partial class SpikeMain : Node
         foreach (string argument in fixtures)
         {
             string path = argument["--fixture=".Length..];
-            // Reported, not required: the game's own serializer is expected to need reflection.
-            Replay("reflection", path, json => ReplaySerializer.Deserialize(json));
-            _ok &= Replay("source-generated", path, json => JsonSerializer.Deserialize(json, ReplayJsonContext.Create().ReplayRecord)!);
+            Replay("shared generated context", path, json => ReplaySerializer.Deserialize(json));
+            _ok &= Replay("spike generated context", path, json => JsonSerializer.Deserialize(json, ReplayJsonContext.Create().ReplayRecord)!);
         }
 
         GetTree().Quit(_ok ? 0 : 1);

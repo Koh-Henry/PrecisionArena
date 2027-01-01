@@ -2,6 +2,7 @@ using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.IO;
 using System.Linq;
 using System.Net;
 using System.Net.Sockets;
@@ -129,7 +130,7 @@ public sealed class ChannelListenerTests : IDisposable
 
         // Closing its end fails the abandoned handshake, so its task ends with the test.
         client.Close();
-        await Assert.ThrowsAnyAsync<Exception>(() => connecting.WaitAsync(Patience));
+        await Assert.ThrowsAsync<IOException>(() => connecting.WaitAsync(Patience));
         return buffer.AsSpan(0, length).ToArray();
     }
 
@@ -505,6 +506,48 @@ public sealed class ChannelListenerTests : IDisposable
         return record;
     }
 
+    private async Task<ChannelLink> ConnectWhileSendingAsync(Task<ChannelLink> connecting, Func<CancellationToken, Task> startSender)
+    {
+        using var stop = new CancellationTokenSource(Patience);
+        var sender = startSender(stop.Token);
+        try
+        {
+            var link = await connecting.WaitAsync(Patience);
+            _links.Add(link);
+            return link;
+        }
+        finally
+        {
+            stop.Cancel();
+            await sender.WaitAsync(Patience);
+        }
+    }
+
+    [Fact]
+    public async Task A_failed_connect_stops_and_joins_the_retransmission_sender()
+    {
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var failure = new IOException("connect failed");
+        CancellationToken senderToken = default;
+        var attempt = ConnectWhileSendingAsync(Task.FromException<ChannelLink>(failure), stop =>
+        {
+            senderToken = stop;
+            return release.Task;
+        });
+
+        try
+        {
+            Assert.True(senderToken.IsCancellationRequested);
+            Assert.False(attempt.IsCompleted);
+        }
+        finally
+        {
+            release.SetResult();
+        }
+
+        Assert.Same(failure, await Assert.ThrowsAsync<IOException>(() => attempt));
+    }
+
     [Fact]
     public async Task Records_sent_while_the_server_resends_its_final_flight_go_out_encrypted_and_arrive()
     {
@@ -546,19 +589,13 @@ public sealed class ChannelListenerTests : IDisposable
         // that flight is dropped, the server's receive thread resends it, and another thread sends records throughout.
         await _sink.WaitForAsync(() => _sink.Established.Count == 1, Patience);
         var session = _sink.Established[0];
-        var sendingDuringResends = true;
-        var sender = Task.Run(() =>
+        var link = await ConnectWhileSendingAsync(connecting, stop => Task.Run(() =>
         {
-            for (var i = 0; Volatile.Read(ref sendingDuringResends); i++)
+            for (var i = 0; !stop.IsCancellationRequested; i++)
             {
                 session.Send(MarkedRecord(marker, -1 - i));
             }
-        });
-
-        var link = await connecting;
-        _links.Add(link);
-        Volatile.Write(ref sendingDuringResends, false);
-        await sender.WaitAsync(Patience);
+        }));
 
         Assert.True(Volatile.Read(ref finalFlights) > DroppedFinalFlights, $"The server sent its final flight {finalFlights} times.");
         Assert.Equal(0, Volatile.Read(ref leaks));

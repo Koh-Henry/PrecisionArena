@@ -153,7 +153,10 @@ public class RankedRoundFeedTests
         Assert.Equal("000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f", env.RoundKey);
         Assert.Equal(1, env.GeneratorVersion);
         Assert.Equal(TimingRules.V1, env.Timing);
-        Assert.Equal(new[] { new RankedTargetRecord(0, 0, 0, 3_000_000) }, env.Targets);
+        Assert.Equal(new RankedTargetRecord(0, 0, 0, 3_000_000)
+        {
+            EndWait = new RankedEndWait(3_000_000 + RankedTicks.ToMicroseconds(7300), 8),
+        }, Assert.Single(env.Targets));
         Assert.Equal(8, env.Pings.Count);
         Assert.All(env.Pings, p => Assert.True(p.SentUs < 0 && p.ReceivedUs < 0));
         Assert.Equal(new PingSample(-2_000_000, -1_970_000), env.Pings[0]);

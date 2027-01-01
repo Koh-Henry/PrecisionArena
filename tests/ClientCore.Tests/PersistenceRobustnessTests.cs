@@ -17,18 +17,51 @@ public class PersistenceRobustnessTests
     public void Corrupt_copies_of_any_file_are_pruned_to_the_newest_three()
     {
         string path = Path.Combine(Dir, "settings.cfg");
+        string unrelated = path + ".corrupt-user-notes";
+        _files.Files[unrelated] = "keep"u8.ToArray();
         for (int i = 0; i < 5; i++)
         {
             _files.Files[path] = Encoding.UTF8.GetBytes("bad " + i);
             Assert.True(CorruptCopies.TryPreserve(_files, path, Now.AddSeconds(i)));
         }
 
-        IReadOnlyList<string> copies = _files.List(Dir, "settings.cfg.corrupt-*");
+        IReadOnlyList<string> copies = _files.List(Dir, "settings.cfg.corrupt-2*");
+        Assert.Equal("keep"u8.ToArray(), _files.Files[unrelated]);
         Assert.Equal(
             new[] { "20261117T220002000Z", "20261117T220003000Z", "20261117T220004000Z" },
             copies.Select(c => Path.GetFileName(c)["settings.cfg.corrupt-".Length..]));
         Assert.Equal("bad 4", Encoding.UTF8.GetString(_files.Files[copies[^1]]));
         Assert.True(_files.Exists(path));
+    }
+
+    [Fact]
+    public void A_corrupt_copy_collision_does_not_overwrite_an_earlier_original()
+    {
+        string path = Path.Combine(Dir, HistoryStore.FileName);
+        _files.Files[path] = "first"u8.ToArray();
+        Assert.True(CorruptCopies.TryPreserve(_files, path, Now));
+        _files.Files[path] = "second"u8.ToArray();
+
+        var store = new HistoryStore(_files, Dir, () => Now);
+        HistoryLoadResult loaded = store.Load();
+
+        Assert.False(store.Save(loaded.History).Saved);
+        Assert.Equal("second"u8.ToArray(), _files.Files[path]);
+        Assert.Equal("first"u8.ToArray(), _files.Files[path + ".corrupt-20261117T220000000Z"]);
+    }
+
+    [Fact]
+    public void A_clock_rollback_cannot_report_success_for_an_immediately_pruned_copy()
+    {
+        string path = Path.Combine(Dir, HistoryStore.FileName);
+        _files.Files[path] = "first"u8.ToArray();
+        Assert.True(CorruptCopies.TryPreserve(_files, path, Now, keep: 1));
+        _files.Files[path] = "second"u8.ToArray();
+
+        Assert.False(CorruptCopies.TryPreserve(_files, path, Now.AddDays(-1), keep: 1));
+        Assert.Equal(2, _files.Files.Count);
+        Assert.Equal("first"u8.ToArray(), _files.Files[path + ".corrupt-20261117T220000000Z"]);
+        Assert.Equal("second"u8.ToArray(), _files.Files[path]);
     }
 
     [Fact]

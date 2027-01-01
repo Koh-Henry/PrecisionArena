@@ -75,10 +75,12 @@ A visible window, a full practice or ranked round, frame times, memory, CI, and 
 
 ## Reproduce
 
+The reflection failures above describe the original R1 reader. Since [the NativeAOT client work](nativeaot_client.md), both replay paths use generated metadata. The scene reports the shared `ReplaySerializer` result and requires the spike's own `ReplayJsonContext` to pass. `-ReflectionJson` changes the runtime default without changing either reader.
+
 ```powershell
 $env:PRECISION_ARENA_GODOT = [Environment]::GetEnvironmentVariable('PRECISION_ARENA_GODOT', 'User')
 pwsh research/spikes/nativeaot/run.ps1                  # NativeAOT export
-pwsh research/spikes/nativeaot/run.ps1 -ReflectionJson  # the same with reflection JSON switched back on
+pwsh research/spikes/nativeaot/run.ps1 -ReflectionJson  # enable JSON reflection by default
 pwsh research/spikes/nativeaot/run.ps1 -Jit             # ordinary export of the same project
 pwsh research/spikes/nativeaot_libs/run.ps1             # BouncyCastle, Steamworks.NET, ranked codec
 pwsh research/spikes/nativeaot/run_client.ps1           # the current game

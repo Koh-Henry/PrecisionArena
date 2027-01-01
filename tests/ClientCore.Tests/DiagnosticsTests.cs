@@ -1,7 +1,9 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text;
+using System.Text.Json.Nodes;
 using PrecisionArena.Protocol;
 using Xunit;
 
@@ -95,7 +97,7 @@ public class RoundDiagnosticsTests
     };
 
     private static RoundDiagnostics Make(DiagnosticsLevel level = DiagnosticsLevel.Samples) =>
-        new(level, () => Env, () => MemorySnapshot.Capture(4_096));
+        new(level, () => level == DiagnosticsLevel.Timing ? Env with { Diagnostics = "timing" } : Env, () => MemorySnapshot.Capture(4_096));
 
     [Fact]
     public void Off_has_no_diagnostics_object() =>
@@ -122,6 +124,7 @@ public class RoundDiagnosticsTests
         d.OnTapPress();
         d.OnTapPress();
         d.OnRouted(true);
+        Assert.False(d.InputConsistent);
         d.OnRouted(false);
         d.OnRenderTimes(1_500, 0);
         d.OnSnapshot(Snap(5, SessionStates.Aborted, 40));
@@ -132,6 +135,7 @@ public class RoundDiagnosticsTests
         Assert.False(d.Capturing);
         Assert.Equal(3, d.Frames.IntervalUs.Count);
         Assert.Equal((2L, 1L), (d.Frames.Stalls, d.Frames.LongStalls));
+        Assert.Equal((2L, 1_150L), (d.Pumps.DurationUs.Count, d.Pumps.DurationUs.Sum));
         Assert.Equal(new long[] { 0, 0, 0, 1 }, d.Pumps.TicksPerPump.Take(4));
         Assert.Equal(1, d.Pumps.TicksPerPump[PumpStats.MaxTrackedTicks + 1]);
         Assert.Equal(37, d.Pumps.MaxTicks);
@@ -152,7 +156,7 @@ public class RoundDiagnosticsTests
         Assert.True(d.Capturing);
         Assert.Equal(2, d.RoundId);
         Assert.Equal(0, d.RouterSubmitted);
-        Assert.False(d.InputConsistent is false);
+        Assert.True(d.InputConsistent);
     }
 
     [Fact]
@@ -162,6 +166,101 @@ public class RoundDiagnosticsTests
         Assert.Null(d.Recorder);
         Assert.Same(NullInputEvidenceSink.Instance, d.Sink);
         Assert.Null(d.InputConsistent);
+    }
+
+    [Fact]
+    public void An_abort_before_the_first_display_has_a_report_and_one_pump()
+    {
+        var game = new Driver();
+        RoundDiagnostics d = Make();
+        var spy = new ProtectionSpy();
+        using var protection = new ProtectionGuard(spy, Assert.Fail);
+        PracticeRoundMonitoring.Attach(game.Session, protection.BeginRound, d);
+        game.Start();
+        game.Clock.NowMicroseconds = Driver.TimestampFor(31);
+        d.Pump(game.Session);
+
+        Assert.Equal(new[] { "countdown", "aborted" }, game.Log.Snapshots.Select(s => s.State));
+        Assert.Equal(100, Assert.Single(spy.Started));
+        Assert.Equal(100, d.RoundId);
+        Assert.False(d.Capturing);
+        DiagnosticsReport report = d.Build(game.Session.LastRound!, DateTimeOffset.UnixEpoch);
+        Assert.Equal((100L, "static_click_v1", "aborted", "timingDiscontinuity"),
+            (report.RoundId, report.RulesetId, report.Terminal, report.AbortReason));
+        Assert.Equal(1, report.Pumps.DurationUs.Count);
+        Assert.Equal(1, report.Pumps.TicksPerPump[0]);
+        Assert.Empty(report.Samples!);
+    }
+
+    [Fact]
+    public void Cancelling_a_countdown_starts_neither_protection_nor_capture()
+    {
+        var game = new Driver();
+        RoundDiagnostics d = Make();
+        var spy = new ProtectionSpy();
+        using var protection = new ProtectionGuard(spy, Assert.Fail);
+        PracticeRoundMonitoring.Attach(game.Session, protection.BeginRound, d);
+        game.Start();
+        game.Session.Stop(StopReason.Menu);
+        d.Pump(game.Session);
+
+        Assert.Empty(spy.Started);
+        Assert.Equal(LocalPracticeSession.NoRound, d.RoundId);
+        Assert.False(d.Capturing);
+        Assert.Equal(0, d.Pumps.DurationUs.Count);
+    }
+
+    [Fact]
+    public void Terminal_pump_advances_the_remaining_ticks_and_memory_excludes_deferred_work()
+    {
+        long bytes = 100;
+        var d = new RoundDiagnostics(DiagnosticsLevel.Samples, () => Env, () => new MemorySnapshot(0, 0, 0, bytes, 0, 0, 0));
+        var game = new Driver();
+        var spy = new ProtectionSpy();
+        using var protection = new ProtectionGuard(spy, Assert.Fail);
+        PracticeRoundMonitoring.Attach(game.Session, protection.BeginRound, d);
+        game.Start();
+        for (int tick = 0; tick < 7_200; tick += 30)
+        {
+            game.Clock.NowMicroseconds = Driver.TimestampFor(tick);
+            d.Pump(game.Session);
+        }
+
+        d.Recorder!.Record(new InputSample(InputSampleKind.Motion, 123, 960, 540));
+        bytes = 200;
+        game.Clock.NowMicroseconds = Driver.TimestampFor(7_200);
+        d.Pump(game.Session);
+        bytes = 1_000;
+        d.Pump(game.Session);
+
+        DiagnosticsReport report = d.Build(game.Session.LastRound!, DateTimeOffset.UnixEpoch);
+        Assert.Equal(100, Assert.Single(spy.Started));
+        Assert.Equal((100L, 200L), (report.Memory.Start.AllocatedBytesThisThread, report.Memory.End.AllocatedBytesThisThread));
+        Assert.Single(report.Samples!);
+        Assert.Equal(241, report.Pumps.DurationUs.Count);
+        Assert.Equal(1, report.Pumps.TicksPerPump[0]);
+        Assert.Equal(240, report.Pumps.TicksPerPump[30]);
+    }
+
+    [Fact]
+    public void Stop_freezes_memory_without_counting_a_later_pump()
+    {
+        long bytes = 100;
+        var d = new RoundDiagnostics(DiagnosticsLevel.Timing, () => Env, () => new MemorySnapshot(0, 0, 0, bytes, 0, 0, 0));
+        var game = new Driver();
+        game.Session.StateChanged += d.OnSnapshot;
+        game.Start();
+        game.Clock.NowMicroseconds = Driver.TimestampFor(8);
+        d.Pump(game.Session);
+        bytes = 140;
+        game.Session.Stop(StopReason.Restart);
+        bytes = 1_000;
+        d.Pump(game.Session);
+
+        DiagnosticsReport report = d.Build(game.Session.LastRound!, DateTimeOffset.UnixEpoch);
+        Assert.Equal((100L, 140L), (report.Memory.Start.AllocatedBytesThisThread, report.Memory.End.AllocatedBytesThisThread));
+        Assert.Equal(1, report.Pumps.DurationUs.Count);
+        Assert.Equal(1, report.Pumps.TicksPerPump[8]);
     }
 
     [Fact]
@@ -192,18 +291,30 @@ public class RoundDiagnosticsTests
     [Fact]
     public void Ranked_timings_reject_samples_and_cannot_relabel_another_round()
     {
-        var result = Driver.Play(roundId: 12).Result;
+        var ranked = RankedSessionDriver.InRound();
+        using var connection = ranked.Connection;
+        using var session = ranked.Session;
         var d = Make(DiagnosticsLevel.Timing);
-        d.OnSnapshot(Snap(12, SessionStates.Running, 0));
-        d.OnFrame(20, 3);
-        d.OnFrame(40, 4);
+        var samples = Make(DiagnosticsLevel.Samples);
+        session.StateChanged += d.OnSnapshot;
+        session.StateChanged += samples.OnSnapshot;
+        ranked.WithShownTarget(targetId: 44, roundTick: 7190);
+        d.OnFrame(ranked.UsAtClock(0), 3);
+        d.OnFrame(ranked.UsAtClock(1), 4);
+        ranked.Deliver(RankedSessionDriver.Ended(), ranked.UsAtClock(10));
+        ranked.PumpAtClock(11);
+
+        var result = Assert.Single(ranked.Log.Results);
+        Assert.Equal((PayloadLimits.RankedOrigin, RankedSessionDriver.RoundId, RankedSessionDriver.RulesHash),
+            (result.Origin, result.RoundId, result.RulesHash));
         var report = d.BuildRankedTiming(result, DateTimeOffset.UnixEpoch);
-        Assert.Equal(RulesetCatalog.ChaosClickV1Id, report.RulesetId);
+        Assert.Equal((result.RoundId, RulesetCatalog.ChaosClickV1Id, result.RulesHash, RankedTerminals.Completed),
+            (report.RoundId, report.RulesetId, report.RulesHash, report.Terminal));
+        Assert.Equal("timing", report.Environment.Diagnostics);
         Assert.Equal(1, report.Frames.IntervalUs.Count);
         Assert.Null(report.Samples);
         Assert.Throws<InvalidOperationException>(() => d.BuildRankedTiming(result with { RoundId = 9 }, DateTimeOffset.UnixEpoch));
-        var samples = Make(DiagnosticsLevel.Samples);
-        samples.OnSnapshot(Snap(12, SessionStates.Running, 0));
+        Assert.Equal(result.RoundId, samples.RoundId);
         Assert.Throws<InvalidOperationException>(() => samples.BuildRankedTiming(result, DateTimeOffset.UnixEpoch));
     }
 
@@ -215,6 +326,16 @@ public class RoundDiagnosticsTests
         Assert.Null(report.Samples);
         Assert.Null(report.Input.Motion);
         Assert.Null(report.Input.TapPresses);
+    }
+
+    private sealed class ProtectionSpy : IProtectionSession
+    {
+        public List<long> Started { get; } = new();
+        public ProtectionStatus Status => UnprotectedSession.UnprotectedStatus;
+        public void Initialize() { }
+        public void BeginRound(long roundId) => Started.Add(roundId);
+        public void EndRound(long roundId) { }
+        public void Dispose() { }
     }
 }
 
@@ -283,12 +404,26 @@ public class DiagnosticsSerializationTests
         Assert.Throws<InvalidDataException>(() => DiagnosticsSerializer.Parse(Encoding.UTF8.GetBytes(json)));
 
     [Fact]
-    public void Rejects_other_schema_versions_and_oversized_input()
+    public void Rejects_the_v1_environment_before_requiring_v2_cursor_settings()
     {
-        string v1 = Encoding.UTF8.GetString(DiagnosticsSerializer.Serialize(Report(1))).Replace("\"schemaVersion\": 2", "\"schemaVersion\": 1", StringComparison.Ordinal);
-        Assert.Contains("schemaVersion 1 is not supported", Assert.Throws<InvalidDataException>(() => DiagnosticsSerializer.Parse(Encoding.UTF8.GetBytes(v1))).Message, StringComparison.Ordinal);
-        Assert.Contains("8 MiB", Assert.Throws<InvalidDataException>(() => DiagnosticsSerializer.Parse(new byte[DiagnosticsSerializer.MaxBytes + 1])).Message, StringComparison.Ordinal);
+        // The v1 writer (5453298) predates all three cursor fields.
+        JsonObject document = JsonNode.Parse(DiagnosticsSerializer.Serialize(Report(1)))!.AsObject();
+        JsonObject environment = document["environment"]!.AsObject();
+        Assert.True(environment.Remove("sensitivityHundredths"));
+        Assert.True(environment.Remove("cursorLook"));
+        Assert.True(environment.Remove("cursorTrail"));
+        Assert.Throws<InvalidDataException>(() => DiagnosticsSerializer.Parse(Encoding.UTF8.GetBytes(document.ToJsonString())));
+
+        // A version can follow the rest of the document.
+        Assert.True(document.Remove("schemaVersion"));
+        document["schemaVersion"] = 1;
+        byte[] v1 = Encoding.UTF8.GetBytes(document.ToJsonString());
+        Assert.Equal("schemaVersion 1 is not supported", Assert.Throws<InvalidDataException>(() => DiagnosticsSerializer.Parse(v1)).Message);
     }
+
+    [Fact]
+    public void Rejects_oversized_input_before_reading_json() =>
+        Assert.Contains("8 MiB", Assert.Throws<InvalidDataException>(() => DiagnosticsSerializer.Parse(new byte[DiagnosticsSerializer.MaxBytes + 1])).Message, StringComparison.Ordinal);
 
     [Fact]
     public void Archive_names_files_by_time_and_round_and_keeps_the_newest_20()
@@ -323,8 +458,20 @@ public class DiagnosticsSerializationTests
     [Fact]
     public void Archive_survives_a_failing_cleanup()
     {
-        var files = new MemoryFileStore { Fault = (op, _) => op is "move" or "delete" ? new UnauthorizedAccessException("denied") : null };
+        var files = new MemoryFileStore
+        {
+            Fault = (op, _) => op switch
+            {
+                "move" => new UnauthorizedAccessException("move failed"),
+                "delete" => new UnauthorizedAccessException("cleanup failed"),
+                _ => null,
+            },
+        };
+
         SaveResult result = new DiagnosticsArchive(files, "data").Save(Report(1), DateTimeOffset.UnixEpoch);
-        Assert.Equal("denied", result.Error);
+
+        Assert.False(result.Saved);
+        Assert.Equal("move failed", result.Error);
+        Assert.Contains("delete 19700101T000000000Z-9.json.tmp", files.Operations);
     }
 }

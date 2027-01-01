@@ -158,14 +158,7 @@ public sealed class LocalPracticeSession : ISessionClient
 
             if (Phase == SessionPhase.Running)
             {
-                if (_overflowed)
-                {
-                    AbortRound(AbortReason.QueueOverflow, null);
-                }
-                else
-                {
-                    Step();
-                }
+                Step();
             }
 
             StageSnapshot();
@@ -195,14 +188,7 @@ public sealed class LocalPracticeSession : ISessionClient
             }
             else if (Phase == SessionPhase.Running)
             {
-                if (_overflowed)
-                {
-                    AbortRound(AbortReason.QueueOverflow, null);
-                }
-                else
-                {
-                    Step();
-                }
+                Step();
 
                 if (Phase == SessionPhase.Running)
                 {
@@ -282,6 +268,12 @@ public sealed class LocalPracticeSession : ISessionClient
 
     private void Step()
     {
+        if (_overflowed)
+        {
+            AbortRound(AbortReason.QueueOverflow, null);
+            return;
+        }
+
         RoundSimulation sim = _sim!;
         Ruleset rules = _rules!;
         long raw = TickMath.ToTick(_now - _epochUs, rules.TickRate);
@@ -342,17 +334,6 @@ public sealed class LocalPracticeSession : ISessionClient
 
     private void AbortRound(AbortReason reason, string? abortDetail)
     {
-        if (Phase == SessionPhase.Countdown)
-        {
-            Phase = SessionPhase.Aborted;
-            return;
-        }
-
-        if (Phase != SessionPhase.Running)
-        {
-            return;
-        }
-
         _sim!.Abort(reason);
         FinalizeRound(abortDetail);
     }

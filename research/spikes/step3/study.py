@@ -155,9 +155,14 @@ def score(directory):
             raise ValueError("Unknown task")
         result = "cap" if trial["seconds"] >= 3600 else ("ok" if passed else "failed")
         duration = min(trial["seconds"], 3600)
-        print(directory.name, label, task, f"{duration:.3f}", result)
         if task == "change":
+            runtime = trial.get("runtime_ok")
+            if not isinstance(runtime, bool):
+                result = "missing"
+            elif runtime != passed:
+                result = "inconclusive"
             changes[label] = (duration, result)
+        print(directory.name, label, task, f"{duration:.3f}", result)
     if len(trials) != 24 or len(changes) != 6:
         raise ValueError("Panel incomplete")
     for generation in "AB":
@@ -168,11 +173,14 @@ def score(directory):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
-    parser.add_argument("mode", choices=("prepare", "score"))
-    parser.add_argument("path", type=Path)
-    parser.add_argument("output", type=Path, nargs="?")
+    modes = parser.add_subparsers(dest="mode", required=True)
+    prepare_args = modes.add_parser("prepare")
+    prepare_args.add_argument("source", type=Path)
+    prepare_args.add_argument("output", type=Path)
+    score_args = modes.add_parser("score")
+    score_args.add_argument("panel", type=Path)
     args = parser.parse_args()
     if args.mode == "prepare":
-        prepare(args.path.resolve(), args.output.resolve())
+        prepare(args.source.resolve(), args.output.resolve())
     else:
-        score(args.path.resolve())
+        score(args.panel.resolve())

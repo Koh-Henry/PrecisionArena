@@ -44,12 +44,13 @@ public sealed class RankedPackageTests : IDisposable
         var changedGameFile = Check(Replace("data_game/Game.dll", "edit")); // Same length as the original.
 
         Assert.Empty(valid);
-        Assert.Contains(badHash, v => v.Path == "steam_api64.dll");
-        Assert.NotEmpty(unexpectedPfx);
-        Assert.NotEmpty(changedGameFile);
+        AssertViolation(badHash, "steam.sha256", "steam_api64.dll");
+        AssertViolation(unexpectedPfx, "files.unexpected", "server.pfx");
+        AssertViolation(changedGameFile, "files.changed", "data_game/Game.dll");
     }
 
     [Theory]
+    [InlineData("PrecisionArena.exe")]
     [InlineData("PrecisionArena.pck")]
     [InlineData("data_game/Game.dll")]
     [InlineData("HOW-TO-PLAYTEST.txt")]
@@ -59,26 +60,32 @@ public sealed class RankedPackageTests : IDisposable
     [InlineData("steam_appid.txt")]
     [InlineData(Config)]
     public void Missing_files_fail(string path) =>
-        Assert.Contains(Check(_files.Where(f => f.Path != path)), v => v.Path == path);
+        AssertViolation(Check(_files.Where(f => f.Path != path)), "files.missing", path);
 
     [Theory]
-    [InlineData("PrecisionArena.exe")]
-    [InlineData("precisionarena.exe")]
-    [InlineData("STEAM_API64.DLL")]
-    [InlineData("../escape")]
-    [InlineData(@"data_game\..\escape")]
-    [InlineData("logs/game.log")]
-    [InlineData("extra.exe")]
-    public void Duplicates_aliases_and_extras_fail(string path) =>
-        Assert.NotEmpty(Check([.. _files, (path, "extra")]));
+    [InlineData("PrecisionArena.exe", "files.duplicate")]
+    [InlineData("STEAM_API64.DLL", "files.duplicate")]
+    [InlineData("logs/game.log", "files.unexpected")]
+    [InlineData("extra.exe", "files.unexpected")]
+    public void Duplicates_aliases_and_extras_fail(string path, string rule) =>
+        AssertViolation(Check([.. _files, (path, "extra")]), rule, path);
 
-    [Fact]
-    public void Baseline_cannot_authorize_traversal_or_case_aliases()
+    [Theory]
+    [InlineData("../escape", "files.path")]
+    [InlineData(@"data_game\..\escape", "files.path")]
+    [InlineData(@"data_game\extra.dll", "files.path")]
+    [InlineData("C:/escape", "files.path")]
+    [InlineData("/rooted", "files.path")]
+    [InlineData("data_game/./extra.dll", "files.path")]
+    [InlineData("data_game./extra.dll", "files.path")]
+    [InlineData("data_game/extra.dll ", "files.path")]
+    [InlineData("precisionarena.exe", "files.duplicate")]
+    public void Both_archives_reject_the_same_invalid_entry(string path, string rule)
     {
-        foreach (var entry in new[] { ("../escape", "text"), ("precisionarena.exe", "app") })
-        {
-            Assert.NotEmpty(RankedPackage.Check(Zip([.. _files, entry]), Zip([.. Game, entry]), Build, FakeDigest));
-        }
+        var entry = (path, "extra");
+        AssertViolation(Check([.. _files, entry]), rule, path);
+        var violations = RankedPackage.Check(Zip([.. _files, entry]), Zip([.. Game, entry]), Build, FakeDigest);
+        Assert.Equal(new[] { (rule, path), (rule, path) }, violations.Select(v => (v.Rule, v.Path)));
     }
 
     [Fact]
@@ -86,10 +93,11 @@ public sealed class RankedPackageTests : IDisposable
     {
         string json = _files.Single(f => f.Path == Config).Text;
         var expected = new PrecisionArena.ClientCore.RankedServerEndpoint("127.0.0.1", 7443, Pin);
+        Assert.Empty(RankedPackage.Check(Zip(_files), Zip(Game), Build, FakeDigest, expected));
         foreach (string changed in new[] { json.Replace("7443", "8443"), json.Replace("127.0.0.1", "127.0.0.2"), json.Replace(Pin, new string('b', 64)) })
         {
             var violations = RankedPackage.Check(Zip(Replace(Config, changed)), Zip(Game), Build, FakeDigest, expected);
-            Assert.Contains(violations, v => v.Rule == "ranked.endpoint");
+            AssertViolation(violations, "ranked.endpoint", Config);
         }
     }
 
@@ -97,9 +105,9 @@ public sealed class RankedPackageTests : IDisposable
     public void Endpoint_build_and_app_id_must_match()
     {
         string json = _files.Single(f => f.Path == Config).Text;
-        Assert.NotEmpty(Check(Replace(Config, json.Replace(Pin, "bad", StringComparison.Ordinal))));
-        Assert.NotEmpty(Check(Replace(Config, json.Replace(Build, "dev", StringComparison.Ordinal))));
-        Assert.NotEmpty(Check(Replace("steam_appid.txt", "481")));
+        AssertViolation(Check(Replace(Config, json.Replace(Pin, "bad", StringComparison.Ordinal))), "ranked.config", Config);
+        AssertViolation(Check(Replace(Config, json.Replace(Build, "dev", StringComparison.Ordinal))), "ranked.buildId", Config);
+        AssertViolation(Check(Replace("steam_appid.txt", "481")), "steam.appId", "steam_appid.txt");
     }
 
     [Fact]
@@ -108,15 +116,28 @@ public sealed class RankedPackageTests : IDisposable
         string[] args = ["check-ranked-package", Zip(_files), "--baseline", Zip(Game), "--build-id", Build];
         using var output = new StringWriter();
         Assert.Equal(Cli.CheckFailed, Cli.Run(args, output, TextWriter.Null));
-        Assert.Contains("steam_api64.dll", output.ToString(), StringComparison.Ordinal);
-        Assert.Equal(Cli.UsageOrIo, Cli.Run(args[..4], TextWriter.Null, TextWriter.Null));
-        Assert.Equal(Cli.UsageOrIo, Cli.Run([.. args[..2], .. args[4..]], TextWriter.Null, TextWriter.Null));
-        Assert.Equal(Cli.UsageOrIo, Cli.Run([.. args, "--digest", FakeDigest], TextWriter.Null, TextWriter.Null));
-        Assert.Equal(Cli.UsageOrIo, Cli.Run([.. args, "--host", "127.0.0.1"], TextWriter.Null, TextWriter.Null));
-        Assert.Equal(Cli.UsageOrIo, Cli.Run([.. args, "--port", "65536"], TextWriter.Null, TextWriter.Null));
+        Assert.Contains("VIOLATION steam.sha256 steam_api64.dll:", output.ToString(), StringComparison.Ordinal);
+        AssertUsageError(args[..4], "missing --build-id");
+        AssertUsageError([.. args[..2], .. args[4..]], "missing --baseline");
+        AssertUsageError([.. args, "--digest", FakeDigest], "unknown option '--digest'");
+        AssertUsageError([.. args, "--host", "127.0.0.1"], "missing --port");
+        AssertUsageError([.. args, "--port", "65536"], "invalid --port");
         using var mismatch = new StringWriter();
         Assert.Equal(Cli.CheckFailed, Cli.Run([.. args, "--host", "127.0.0.1", "--port", "7444", "--pin", Pin], mismatch, TextWriter.Null));
-        Assert.Contains("ranked.endpoint", mismatch.ToString(), StringComparison.Ordinal);
+        Assert.Contains($"VIOLATION ranked.endpoint {Config}:", mismatch.ToString(), StringComparison.Ordinal);
+    }
+
+    private static void AssertUsageError(string[] args, string reason)
+    {
+        using var error = new StringWriter();
+        Assert.Equal(Cli.UsageOrIo, Cli.Run(args, TextWriter.Null, error));
+        Assert.StartsWith($"error: {reason}{Environment.NewLine}", error.ToString(), StringComparison.Ordinal);
+    }
+
+    private static void AssertViolation(IReadOnlyList<Violation> violations, string rule, string path)
+    {
+        Violation violation = Assert.Single(violations);
+        Assert.Equal((rule, path), (violation.Rule, violation.Path));
     }
 
     private IEnumerable<(string, string)> Replace(string path, string text) =>

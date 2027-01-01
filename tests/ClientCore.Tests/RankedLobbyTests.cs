@@ -27,7 +27,7 @@ public sealed class RankedLobbyTests
             },
             Name = (id, _) => id == Player && ++personas == 1 ? late.Task : Task.FromResult<string?>(" \nPilot\t "),
         };
-        await using var app = new RankedCoordinator(environment, new FakeClock(), "none");
+        await using var app = environment.CreateCoordinator();
         var server = await environment.OpenLobbyAsync(app, LoginBest);
         var top = await QueryAsync(server);
         var lobby = app.Lobby;
@@ -82,7 +82,7 @@ public sealed class RankedLobbyTests
         {
             Friends = _ => Task.FromResult<ulong[]>([Player, 23, .. sortedOthers.Reverse(), Player, 9]),
         };
-        await using var app = new RankedCoordinator(environment, new FakeClock(), "none");
+        await using var app = environment.CreateCoordinator();
         var server = await environment.OpenLobbyAsync(app);
         var top = await QueryAsync(server);
         server.Deliver(Page(top, []));
@@ -119,7 +119,7 @@ public sealed class RankedLobbyTests
     {
         var clock = new FakeClock();
         var environment = new ScriptedRankedEnvironment();
-        await using var app = new RankedCoordinator(environment, clock, "none");
+        await using var app = environment.CreateCoordinator(clock);
         var server = await environment.OpenLobbyAsync(app, LoginBest);
         var top = await QueryAsync(server);
         var lobby = app.Lobby;
@@ -176,7 +176,7 @@ public sealed class RankedLobbyTests
                 ? Task.FromException<ulong[]>(new InvalidOperationException("private Steam detail"))
                 : Task.FromResult<ulong[]>([]),
         };
-        await using var app = new RankedCoordinator(environment, new FakeClock(), "none");
+        await using var app = environment.CreateCoordinator();
         var server = await environment.OpenLobbyAsync(app);
         var top = await QueryAsync(server);
         server.Deliver(Page(top, [Row(1, 1)]));
@@ -208,7 +208,7 @@ public sealed class RankedLobbyTests
     public async Task Busy_retains_only_the_matching_tabs_last_complete_snapshot()
     {
         var environment = new ScriptedRankedEnvironment();
-        await using var app = new RankedCoordinator(environment, new FakeClock(), "none");
+        await using var app = environment.CreateCoordinator();
         var server = await environment.OpenLobbyAsync(app);
         var top = await QueryAsync(server);
         var own = Row(Player, 1);
@@ -250,7 +250,7 @@ public sealed class RankedLobbyTests
     {
         var clock = new FakeClock { NowMicroseconds = 1000 };
         var environment = new ScriptedRankedEnvironment();
-        await using var app = new RankedCoordinator(environment, clock, "none");
+        await using var app = environment.CreateCoordinator(clock);
         var server = await environment.OpenLobbyAsync(app);
         var top = await QueryAsync(server);
         var lobby = app.Lobby;
@@ -299,7 +299,7 @@ public sealed class RankedLobbyTests
                 return delayed.Task;
             },
         };
-        await using var app = new RankedCoordinator(environment, clock, "none");
+        await using var app = environment.CreateCoordinator(clock);
         var server = await environment.OpenLobbyAsync(app);
         server.Deliver(Page(await QueryAsync(server), []));
         app.Pump();
@@ -332,7 +332,7 @@ public sealed class RankedLobbyTests
     {
         var clock = new FakeClock();
         var environment = new ScriptedRankedEnvironment();
-        await using var app = new RankedCoordinator(environment, clock, "none");
+        await using var app = environment.CreateCoordinator(clock);
         var server = await environment.OpenLobbyAsync(app, LoginBest);
         var original = await QueryAsync(server);
         clock.NowMicroseconds = 4_999_999;
@@ -381,7 +381,7 @@ public sealed class RankedLobbyTests
                 return requests[next++].Task;
             },
         };
-        await using var app = new RankedCoordinator(environment, new FakeClock(), "none");
+        await using var app = environment.CreateCoordinator();
         var server = await environment.OpenLobbyAsync(app);
         server.Deliver(Page(await QueryAsync(server), [Row(77, 1)]));
         app.Pump();
@@ -434,7 +434,7 @@ public sealed class RankedLobbyTests
                 return waiting.Task;
             },
         };
-        await using var app = new RankedCoordinator(environment, new FakeClock(), "none");
+        await using var app = environment.CreateCoordinator();
         var server = await environment.OpenLobbyAsync(app);
         var rows = Enumerable.Range(1, 20).Select(n => Row((ulong)n, n)).ToArray();
         server.Deliver(Page(await QueryAsync(server), rows));
@@ -454,11 +454,6 @@ public sealed class RankedLobbyTests
 
     private static async Task<LeaderboardMessage> QueryAsync(FakeRankedTransport server) =>
         Assert.IsType<LeaderboardMessage>(await server.NextSentAsync());
-
-    private static LeaderboardEntryDto Row(ulong id, int rank) => new()
-    {
-        SteamId = id, Rank = rank, Score = 1100, Misses = 3, AchievedUtc = "2026-01-02T03:04:05.678Z",
-    };
 
     private static LeaderboardPageMessage Page(LeaderboardMessage query, LeaderboardEntryDto[] entries,
         LeaderboardEntryDto? own = null, int page = 0, bool last = true) => new()

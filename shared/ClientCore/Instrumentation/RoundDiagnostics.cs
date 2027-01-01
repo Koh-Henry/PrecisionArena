@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using PrecisionArena.Protocol;
 
 namespace PrecisionArena.ClientCore;
@@ -72,9 +73,9 @@ public sealed class PumpStats
 }
 
 /// <summary>
-/// One round's diagnostics, opt-in by launch argument. Capture runs from the round's first <c>running</c> snapshot to its
-/// terminal snapshot; countdown, menus and results are excluded. Input-path calls are O(1) and allocation-free; the report is
-/// built in the deferred end-of-round call.
+/// Opt-in diagnostics. Frames, input and memory cover the first running snapshot through the terminal snapshot.
+/// A round that ends before first display takes both memory readings at that terminal snapshot.
+/// Pump durations cover the full calls, including the terminal pump. Persistence and report building are deferred.
 /// </summary>
 public sealed class RoundDiagnostics
 {
@@ -82,6 +83,7 @@ public sealed class RoundDiagnostics
     private readonly Func<MemorySnapshot> _memory;
     private DiagnosticsEnvironment? _roundEnvironment;
     private MemorySnapshot? _startMemory;
+    private MemorySnapshot? _endMemory;
     private int _tickAtLastPump;
     private int _currentTick;
 
@@ -135,28 +137,49 @@ public sealed class RoundDiagnostics
     public void OnSnapshot(SessionSnapshot snapshot)
     {
         ArgumentNullException.ThrowIfNull(snapshot);
-        if (snapshot.State == SessionStates.Running)
+        if (snapshot.State == SessionStates.Running && snapshot.RoundId != RoundId)
         {
-            if (snapshot.RoundId != RoundId)
-            {
-                Begin(snapshot.RoundId);
-            }
-
-            _currentTick = snapshot.Tick;
+            Begin(snapshot.RoundId);
         }
-        else if (snapshot.RoundId == RoundId && snapshot.State is SessionStates.Completed or SessionStates.Aborted)
-        {
-            Capturing = false;
-        }
-    }
 
-    public void OnPumped(long durationUs)
-    {
-        if (!Capturing)
+        if (!Capturing || snapshot.RoundId != RoundId)
         {
             return;
         }
 
+        _currentTick = snapshot.Tick;
+        if (snapshot.State is SessionStates.Completed or SessionStates.Aborted)
+        {
+            Capturing = false;
+            _endMemory = _memory();
+        }
+    }
+
+    /// <summary>Times a practice pump that starts, advances or ends a round. A separate Stop never adds a pump.</summary>
+    public void Pump(ISessionClient session)
+    {
+        ArgumentNullException.ThrowIfNull(session);
+        bool runningAtEntry = Capturing;
+        long previousRoundId = RoundId;
+        long start = Stopwatch.GetTimestamp();
+        session.Pump();
+        if (runningAtEntry || RoundId != previousRoundId)
+        {
+            RecordPump((long)Stopwatch.GetElapsedTime(start).TotalMicroseconds);
+        }
+    }
+
+    /// <summary>Records an externally timed pump while capture is active.</summary>
+    public void OnPumped(long durationUs)
+    {
+        if (Capturing)
+        {
+            RecordPump(durationUs);
+        }
+    }
+
+    private void RecordPump(long durationUs)
+    {
         Pumps.OnPump(durationUs, _currentTick - _tickAtLastPump);
         _tickAtLastPump = _currentTick;
     }
@@ -224,7 +247,8 @@ public sealed class RoundDiagnostics
     private DiagnosticsReport Build(SessionResultDto r, string rulesetId, DateTimeOffset recordedAt)
     {
         DiagnosticsEnvironment environment = _roundEnvironment ?? _environment();
-        MemorySnapshot start = _startMemory ?? _memory();
+        MemorySnapshot end = _endMemory ?? _memory();
+        MemorySnapshot start = _startMemory ?? end;
         List<double[]>? samples = null;
         if (Recorder is { } recorder)
         {
@@ -266,7 +290,7 @@ public sealed class RoundDiagnostics
                 Kind(InputSampleKind.Motion),
                 Kind(InputSampleKind.Press),
                 Kind(InputSampleKind.Release)),
-            new MemorySection(start, _memory()),
+            new MemorySection(start, end),
             RenderCpuUs.Count + RenderGpuUs.Count == 0 ? null : new RenderSection(RenderCpuUs.Summarize(), RenderGpuUs.Summarize()),
             samples);
     }
@@ -274,7 +298,7 @@ public sealed class RoundDiagnostics
     private InputKindSection? Kind(InputSampleKind kind) =>
         Recorder is { } r ? new InputKindSection(r.Total(kind), r.Dropped(kind), r.Interval(kind).Summarize()) : null;
 
-    private void Begin(long roundId)
+    internal void Begin(long roundId)
     {
         RoundId = roundId;
         Capturing = true;
@@ -291,5 +315,6 @@ public sealed class RoundDiagnostics
         RenderGpuUs.Clear();
         _roundEnvironment = _environment();
         _startMemory = _memory();
+        _endMemory = null;
     }
 }

@@ -78,7 +78,8 @@ public partial class MainMenu : Control
         box.AddChild(play);
         StartButton = Ui.Primary("Start practice", () => _router.ShowPractice(_services.Settings.ToStartRequest(_mode)));
         play.AddChild(StartButton);
-        play.AddChild(Ui.Button("Ranked", _router.OpenRanked));
+        Button ranked = Ui.Button("Ranked", _router.OpenRanked);
+        play.AddChild(ranked);
         var more = new HBoxContainer { Alignment = BoxContainer.AlignmentMode.Center };
         more.AddThemeConstantOverride("separation", 17);
         box.AddChild(more);
@@ -107,6 +108,11 @@ public partial class MainMenu : Control
         }
         else ShowPackageStatus();
         RefreshMessage();
+
+        if (DisplayServer.GetName() == "headless" && ranked.IsInsideTree() && !ranked.Disabled)
+            GD.Print("PA Ranked menu ready v1");
+        if (OS.HasEnvironment("PA_STARTUP_DATA_DIRECTORY"))
+            GD.Print($"PA menu history v1 count={_services.Recorder.History.Entries.Count}");
     }
 
     private void ShowPackageStatus()

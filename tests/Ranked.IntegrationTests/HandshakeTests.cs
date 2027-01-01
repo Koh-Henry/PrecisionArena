@@ -7,12 +7,14 @@ using System.Net;
 using System.Net.Http;
 using System.Net.WebSockets;
 using System.Text;
+using System.Threading;
 using System.Threading.Tasks;
 using PrecisionArena.ClientCore;
 using PrecisionArena.Protocol;
 using PrecisionArena.Ranked.TestSupport;
 using PrecisionArena.Server;
 using Xunit;
+using static PrecisionArena.Ranked.TestSupport.RawRankedClient;
 
 namespace PrecisionArena.Ranked.IntegrationTests;
 
@@ -51,7 +53,7 @@ public class HandshakeTests
             await AssertClosedWithError(rejected, RankedErrorCodes.AuthFailed);
             Assert.Equal(0, store.CheckIns);
 
-            await client.SendAsync(Hello(Player, FakeIdentityVerifier.TicketFor(Player)));
+            await client.SendAsync(Hello(Player));
             await store.Entered.WaitAsync(Timeout);
             Assert.Equal(2, server.Verifier.Calls);
 
@@ -68,11 +70,9 @@ public class HandshakeTests
             store.Release();
         }
 
-        var response = await client.ReceiveAsync<RankedServerMessage>(Timeout);
-        Assert.Null(response as WelcomeMessage);
-        Assert.Equal(RankedErrorCodes.AuthFailed, Assert.IsType<ServerErrorMessage>(response).Code);
-        Assert.Equal(WebSocketCloseStatus.PolicyViolation, await client.WaitForCloseAsync(Timeout));
-        await WaitForEndedAsync(server, Player);
+        // Check-in was blocked after acceptance. The first reply must be the withdrawal error, before any welcome.
+        await AssertClosedWithError(client, RankedErrorCodes.AuthFailed);
+        await server.Verifier.WaitForEndedAsync(Player, Timeout);
         Assert.Equal(1, server.Verifier.Ended.Count(id => id == Player));
     }
 
@@ -92,7 +92,7 @@ public class HandshakeTests
             await using var client = await RawRankedClient.ConnectAsync(server.Port);
             try
             {
-                await client.SendAsync(Hello(Player, FakeIdentityVerifier.TicketFor(Player)));
+                await client.SendAsync(Hello(Player));
                 await store.Entered.WaitAsync(Timeout);
                 if (withdraw)
                 {
@@ -113,7 +113,7 @@ public class HandshakeTests
                 await AssertClosedWithError(client, RankedErrorCodes.AuthFailed);
             }
 
-            await WaitForEndedAsync(server, Player);
+            await server.Verifier.WaitForEndedAsync(Player, Timeout);
             Assert.Equal([Player], server.Verifier.Ended);
             using var db = database.Open(readOnly: true);
             using var check = db.CreateCommand();
@@ -139,7 +139,7 @@ public class HandshakeTests
         await using var newer = await RawRankedClient.ConnectAsync(server.Port);
         try
         {
-            await older.SendAsync(Hello(Player, FakeIdentityVerifier.TicketFor(Player)));
+            await older.SendAsync(Hello(Player));
             await store.Entered.WaitAsync(Timeout);
             await newer.SignInAsync(Player);
         }
@@ -149,7 +149,7 @@ public class HandshakeTests
         }
 
         await AssertClosedWithError(older, RankedErrorCodes.AuthFailed);
-        await WaitForEndedAsync(server, Player);
+        await server.Verifier.WaitForEndedAsync(Player, Timeout);
         Assert.Equal([Player], server.Verifier.Ended);
         await newer.SendAsync(new StartRoundMessage());
         await newer.ReceiveAsync<RoundStartingMessage>(Timeout);
@@ -168,7 +168,7 @@ public class HandshakeTests
         await using var client = await RawRankedClient.ConnectAsync(server.Port);
         try
         {
-            await client.SendAsync(Hello(Player, FakeIdentityVerifier.TicketFor(Player)));
+            await client.SendAsync(Hello(Player));
             await store.Entered.WaitAsync(Timeout);
             await client.DisposeAsync();
         }
@@ -177,9 +177,9 @@ public class HandshakeTests
             store.Release();
         }
 
-        await WaitForEndedAsync(server, Player);
+        await server.Verifier.WaitForEndedAsync(Player, Timeout);
         Assert.Equal([Player], server.Verifier.Ended);
-        await Assert.ThrowsAsync<InvalidOperationException>(() => client.ReceiveAsync<RankedServerMessage>(Timeout));
+        Assert.Equal(WebSocketCloseStatus.NormalClosure, await client.ReceiveCloseAsync(Timeout));
         await incumbent.SendAsync(new StartRoundMessage());
         await incumbent.ReceiveAsync<RoundStartingMessage>(Timeout);
     }
@@ -193,9 +193,9 @@ public class HandshakeTests
         using var logs = new CapturingLoggerProvider();
         await using var server = await TestServer.StartAsync(blockList: new BlockList(fail), roundStore: store, logs: logs);
         await using var client = await RawRankedClient.ConnectAsync(server.Port);
-        await client.SendAsync(Hello(Player, FakeIdentityVerifier.TicketFor(Player)));
+        await client.SendAsync(Hello(Player));
         await AssertClosedWithError(client, fail ? RankedErrorCodes.InternalError : RankedErrorCodes.Blocked);
-        await WaitForEndedAsync(server, Player);
+        await server.Verifier.WaitForEndedAsync(Player, Timeout);
         Assert.Equal([Player], server.Verifier.Ended);
         Assert.Equal(0, store.CheckIns);
         Assert.DoesNotContain(logs.Lines, line => line.Contains("private block list", StringComparison.Ordinal));
@@ -222,7 +222,7 @@ public class HandshakeTests
     {
         await using var server = await TestServer.StartAsync(new FakeIdentityVerifier { ForcedVerdict = IdentityVerdict.Unavailable });
         await using var client = await RawRankedClient.ConnectAsync(server.Port);
-        await client.SendAsync(Hello(Player, FakeIdentityVerifier.TicketFor(Player)));
+        await client.SendAsync(Hello(Player));
 
         await AssertClosedWithError(client, RankedErrorCodes.AuthFailed);
     }
@@ -233,7 +233,7 @@ public class HandshakeTests
         await using var server = await TestServer.StartAsync(new FakeIdentityVerifier { Hang = true }, o => o.VerifyTimeoutMs = 300);
         await using var client = await RawRankedClient.ConnectAsync(server.Port);
         var watch = Stopwatch.StartNew();
-        await client.SendAsync(Hello(Player, FakeIdentityVerifier.TicketFor(Player)));
+        await client.SendAsync(Hello(Player));
 
         await AssertClosedWithError(client, RankedErrorCodes.AuthFailed);
         Assert.True(watch.Elapsed < TimeSpan.FromSeconds(2), $"closed after {watch.Elapsed}");
@@ -245,7 +245,7 @@ public class HandshakeTests
         await using var server = await TestServer.StartAsync();
         var endpoint = server.Endpoint with { CertificatePin = "00" };
         using var transport = new WebSocketRankedTransport(new StopwatchClock());
-        using var connection = new RankedConnection(transport, new StopwatchClock());
+        using var connection = new RankedConnection(transport);
 
         var failure = await Assert.ThrowsAsync<RankedSignInException>(() => connection.SignInAsync(endpoint, new FakeSteamIdentity(Player), "b1", "none", default));
 
@@ -258,7 +258,7 @@ public class HandshakeTests
     {
         await using var server = await TestServer.StartAsync();
         await using var client = await RawRankedClient.ConnectAsync(server.Port);
-        await client.SendAsync(Hello(Player, FakeIdentityVerifier.TicketFor(Player)) with { ProtocolVersion = 2 });
+        await client.SendAsync(Hello(Player) with { ProtocolVersion = 2 });
 
         await AssertClosedWithError(client, "versionMismatch");
         Assert.Equal(0, server.Verifier.Calls);
@@ -270,7 +270,7 @@ public class HandshakeTests
     {
         await using var server = await TestServer.StartAsync();
         await using var client = await RawRankedClient.ConnectAsync(server.Port);
-        await client.SendAsync(Hello(Player, FakeIdentityVerifier.TicketFor(Player)) with { ProtocolVersion = RankedProtocol.Version + 1 });
+        await client.SendAsync(Hello(Player) with { ProtocolVersion = RankedProtocol.Version + 1 });
 
         await AssertClosedWithError(client, RankedErrorCodes.VersionMismatch);
         Assert.Equal(0, server.Verifier.Calls);
@@ -301,7 +301,7 @@ public class HandshakeTests
     {
         await using var server = await TestServer.StartAsync(new FakeIdentityVerifier { Hang = true });
         await using var client = await RawRankedClient.ConnectAsync(server.Port);
-        await client.SendAsync(Hello(Player, FakeIdentityVerifier.TicketFor(Player)));
+        await client.SendAsync(Hello(Player));
         await client.SendAsync(new PongMessage { PingId = 0 });
 
         await AssertClosedWithError(client, RankedErrorCodes.ProtocolViolation);
@@ -313,7 +313,7 @@ public class HandshakeTests
         await using var server = await TestServer.StartAsync();
         await using var client = await RawRankedClient.ConnectAsync(server.Port);
         await client.SignInAsync(Player);
-        await client.SendAsync(Hello(Player, FakeIdentityVerifier.TicketFor(Player)));
+        await client.SendAsync(Hello(Player));
 
         await AssertClosedWithError(client, RankedErrorCodes.ProtocolViolation);
     }
@@ -321,12 +321,10 @@ public class HandshakeTests
     [Theory]
     [InlineData("brace")]
     [InlineData("binary")]
-    [InlineData("oversize")]
     public async Task Bad_frames_close_with_protocolViolation(string frame)
     {
         await using var server = await TestServer.StartAsync();
         await using var client = await RawRankedClient.ConnectAsync(server.Port);
-        string hello = Encoding.UTF8.GetString(RankedCodec.Encode(Hello(Player, FakeIdentityVerifier.TicketFor(Player))));
         switch (frame)
         {
             case "brace":
@@ -334,11 +332,7 @@ public class HandshakeTests
                 break;
             case "binary":
                 // A hello that would sign in as text is refused as binary.
-                await client.SendBinaryAsync(Encoding.UTF8.GetBytes(hello));
-                break;
-            case "oversize":
-                // The same hello padded to one byte over the limit.
-                await client.SendRawAsync(hello.PadRight(RankedProtocol.MaxFrameBytes + 1));
+                await client.SendBinaryAsync(RankedCodec.Encode(Hello(Player)));
                 break;
         }
 
@@ -346,15 +340,28 @@ public class HandshakeTests
         Assert.Equal(0, server.Verifier.Calls);
     }
 
-    [Fact]
-    public async Task A_hello_of_exactly_the_frame_limit_signs_in()
+    [Theory]
+    [InlineData(false, 4096)]
+    [InlineData(true, 4096)]
+    [InlineData(false, 4097)]
+    [InlineData(true, 4097)]
+    public async Task The_hello_size_limit_applies_to_the_complete_message(bool fragmented, int bytes)
     {
         await using var server = await TestServer.StartAsync();
         await using var client = await RawRankedClient.ConnectAsync(server.Port);
-        string hello = Encoding.UTF8.GetString(RankedCodec.Encode(Hello(Player, FakeIdentityVerifier.TicketFor(Player))));
-        await client.SendRawAsync(hello.PadRight(RankedProtocol.MaxFrameBytes));
+        string hello = Encoding.UTF8.GetString(RankedCodec.Encode(Hello(Player)));
+        // The first fragment fills the buffer. The continuation contributes either zero bytes or one more.
+        await client.SendRawAsync(hello.PadRight(bytes), splitAfterBytes: fragmented ? 4096 : null);
 
-        Assert.Equal(Player, (await client.ReceiveAsync<WelcomeMessage>(Timeout)).SteamId);
+        if (bytes == 4096)
+        {
+            Assert.Equal(Player, (await client.ReceiveAsync<WelcomeMessage>(Timeout)).SteamId);
+        }
+        else
+        {
+            await AssertClosedWithError(client, RankedErrorCodes.ProtocolViolation);
+            Assert.Equal(0, server.Verifier.Calls);
+        }
     }
 
     [Fact]
@@ -432,7 +439,7 @@ public class HandshakeTests
         client.AutoPong = false;
         await client.SignInAsync(Player);
 
-        await client.WaitForCloseAsync(TimeSpan.FromSeconds(2));
+        Assert.Equal(WebSocketCloseStatus.PolicyViolation, await client.WaitForCloseAsync(TimeSpan.FromSeconds(2)));
     }
 
     [Fact]
@@ -468,17 +475,12 @@ public class HandshakeTests
         using var socket = new ClientWebSocket();
         socket.Options.RemoteCertificateValidationCallback = (_, _, _, _) => true;
         socket.Options.KeepAliveInterval = TimeSpan.Zero;
-        await socket.ConnectAsync(new Uri($"wss://127.0.0.1:{server.Port}{RankedProtocol.Path}"), default);
+        await socket.ConnectAsync(new Uri($"wss://127.0.0.1:{server.Port}/ranked/v1"), default);
 
         // A ClientWebSocket answers ping frames only while it reads, and this one never reads.
-        await socket.SendAsync(RankedCodec.Encode(Hello(Player, FakeIdentityVerifier.TicketFor(Player))), WebSocketMessageType.Text, true, default);
+        await socket.SendAsync(RankedCodec.Encode(Hello(Player)), WebSocketMessageType.Text, true, default);
 
-        var watch = Stopwatch.StartNew();
-        while (!server.Verifier.Ended.Contains(Player) && watch.Elapsed < TimeSpan.FromSeconds(3))
-        {
-            await Task.Delay(10);
-        }
-
+        await server.Verifier.WaitForEndedAsync(Player, TimeSpan.FromSeconds(3));
         Assert.Equal([Player], server.Verifier.Ended);
     }
 
@@ -550,12 +552,7 @@ public class HandshakeTests
 
         await client.DisposeAsync();
 
-        var watch = Stopwatch.StartNew();
-        while (!server.Verifier.Ended.Contains(Player) && watch.Elapsed < TimeSpan.FromSeconds(1))
-        {
-            await Task.Delay(10);
-        }
-
+        await server.Verifier.WaitForEndedAsync(Player, TimeSpan.FromSeconds(1));
         Assert.Equal([Player], server.Verifier.Ended);
     }
 
@@ -590,14 +587,28 @@ public class HandshakeTests
     }
 
     [Fact]
-    public async Task Only_the_ranked_path_takes_websockets()
+    public async Task Ordinary_gets_distinguish_the_ranked_path_from_an_unknown_route()
     {
         await using var server = await TestServer.StartAsync();
         using var handler = new HttpClientHandler { ServerCertificateCustomValidationCallback = (_, _, _, _) => true };
         using var http = new HttpClient(handler) { BaseAddress = new Uri($"https://127.0.0.1:{server.Port}") };
 
-        Assert.Equal(HttpStatusCode.BadRequest, (await http.GetAsync(new Uri(RankedProtocol.Path, UriKind.Relative))).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await http.GetAsync(new Uri("/ranked/v1", UriKind.Relative))).StatusCode);
         Assert.Equal(HttpStatusCode.NotFound, (await http.GetAsync(new Uri("/ranked/v2", UriKind.Relative))).StatusCode);
+    }
+
+    [Fact]
+    public async Task An_unknown_ranked_path_rejects_a_websocket_upgrade_with_not_found()
+    {
+        await using var server = await TestServer.StartAsync();
+        using var socket = new ClientWebSocket();
+        socket.Options.RemoteCertificateValidationCallback = (_, _, _, _) => true;
+        socket.Options.CollectHttpResponseDetails = true;
+        using var timeout = new CancellationTokenSource(Timeout);
+
+        await Assert.ThrowsAsync<WebSocketException>(() =>
+            socket.ConnectAsync(new Uri($"wss://127.0.0.1:{server.Port}/ranked/v2"), timeout.Token));
+        Assert.Equal(HttpStatusCode.NotFound, socket.HttpStatusCode);
     }
 
     [Theory]
@@ -616,7 +627,7 @@ public class HandshakeTests
         var ended = await client.ReceiveAsync<RoundEndedMessage>(Timeout);
         Assert.Equal("steamInvalid", ended.AbortReason);
         Assert.Equal(RankedErrorCodes.AuthFailed, (await client.ReceiveAsync<ServerErrorMessage>(Timeout)).Code);
-        await WaitForEndedAsync(server, Player);
+        await server.Verifier.WaitForEndedAsync(Player, Timeout);
         Assert.Equal("steamInvalid", server.Store.Snapshot().Single().Envelope.End.AbortReason);
         Assert.Contains(Player, server.Verifier.Ended);
     }
@@ -626,10 +637,10 @@ public class HandshakeTests
     {
         await using var server = await TestServer.StartAsync(new FakeIdentityVerifier { AcceptAfter = TimeSpan.FromMilliseconds(500) });
         var client = await RawRankedClient.ConnectAsync(server.Port);
-        await client.SendAsync(Hello(Player, FakeIdentityVerifier.TicketFor(Player)));
+        await client.SendAsync(Hello(Player));
         await client.DisposeAsync();
 
-        await WaitForEndedAsync(server, Player);
+        await server.Verifier.WaitForEndedAsync(Player, Timeout);
         Assert.Contains(Player, server.Verifier.Ended);
     }
 
@@ -638,10 +649,10 @@ public class HandshakeTests
     {
         await using var server = await TestServer.StartAsync(new FakeIdentityVerifier { AcceptAfter = TimeSpan.FromMilliseconds(600) }, o => o.VerifyTimeoutMs = 200);
         await using var client = await RawRankedClient.ConnectAsync(server.Port);
-        await client.SendAsync(Hello(Player, FakeIdentityVerifier.TicketFor(Player)));
+        await client.SendAsync(Hello(Player));
 
         Assert.Equal(RankedErrorCodes.AuthFailed, (await client.ReceiveAsync<ServerErrorMessage>(Timeout)).Code);
-        await WaitForEndedAsync(server, Player);
+        await server.Verifier.WaitForEndedAsync(Player, Timeout);
         Assert.Contains(Player, server.Verifier.Ended);
     }
 
@@ -653,55 +664,15 @@ public class HandshakeTests
         await client.SignInAsync(Player);
         await client.DisposeAsync();
 
-        await WaitForEndedAsync(server, Player);
+        await server.Verifier.WaitForEndedAsync(Player, Timeout);
         await Task.Delay(200);
         Assert.Equal(1, server.Verifier.Ended.Count(id => id == Player));
     }
-
-    [Fact]
-    public async Task A_withdrawal_before_the_accept_is_applied_fails_the_sign_in_with_authFailed()
-    {
-        await using var server = await TestServer.StartAsync(new FakeIdentityVerifier { AcceptAfter = TimeSpan.FromMilliseconds(500) });
-        await using var client = await RawRankedClient.ConnectAsync(server.Port);
-        await client.SendAsync(Hello(Player, FakeIdentityVerifier.TicketFor(Player)));
-        var waiting = Stopwatch.StartNew();
-        while (server.Verifier.Calls < 1 && waiting.Elapsed < Timeout)
-        {
-            await Task.Delay(5);
-        }
-
-        Assert.Equal(1, server.Verifier.Calls);
-        server.Verifier.Withdraw(Player, "AuthTicketCanceled");
-
-        // The first message is the error: a welcome would mean the connection reached Ready.
-        Assert.Equal(RankedErrorCodes.AuthFailed, (await client.ReceiveAsync<ServerErrorMessage>(Timeout)).Code);
-        await WaitForEndedAsync(server, Player);
-        await Task.Delay(200);
-        Assert.Equal(1, server.Verifier.Ended.Count(id => id == Player));
-    }
-
-    private static async Task WaitForEndedAsync(TestServer server, ulong steamId)
-    {
-        var watch = Stopwatch.StartNew();
-        while (!server.Verifier.Ended.Contains(steamId) && watch.Elapsed < TimeSpan.FromSeconds(3))
-        {
-            await Task.Delay(10);
-        }
-    }
-
-    private static HelloMessage Hello(ulong steamId, byte[] ticket) => new()
-    {
-        ProtocolVersion = RankedProtocol.Version,
-        BuildId = "integration-test",
-        ProtectionStatus = "none",
-        SteamId = steamId,
-        Ticket = Convert.ToHexStringLower(ticket),
-    };
 
     private static async Task AssertClosedWithError(RawRankedClient client, string code)
     {
         var error = await client.ReceiveAsync<ServerErrorMessage>(Timeout);
         Assert.Equal(code, error.Code);
-        Assert.Equal(WebSocketCloseStatus.PolicyViolation, await client.WaitForCloseAsync(Timeout));
+        Assert.Equal(WebSocketCloseStatus.PolicyViolation, await client.ReceiveCloseAsync(Timeout));
     }
 }

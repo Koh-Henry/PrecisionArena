@@ -86,7 +86,7 @@ public sealed class ConnectionRegistry<TConnection> : IRoundCount where TConnect
         }
     }
 
-    /// <summary>True once <see cref="BeginDrain"/> has been called: no admission or round start succeeds from then on.</summary>
+    /// <summary>True once <see cref="BeginDrain"/> has been called. No admission, sign-in or round start succeeds from then on.</summary>
     public bool IsDraining
     {
         get
@@ -104,7 +104,7 @@ public sealed class ConnectionRegistry<TConnection> : IRoundCount where TConnect
     /// <summary>Cancelled by <see cref="EndDrain"/>: every connection left closes, and its round is aborted.</summary>
     public CancellationToken DrainEnded => _drainEnded.Token;
 
-    /// <summary>Refuses every admission and round start from now on, then cancels <see cref="DrainStarted"/>. A second call does nothing.</summary>
+    /// <summary>Refuses admissions, sign-ins and round starts, then cancels <see cref="DrainStarted"/>. A second call does nothing.</summary>
     /// <remarks>The refusals are set under the lock, so a round whose start succeeded is already counted in <see cref="RunningRounds"/>.</remarks>
     public void BeginDrain()
     {
@@ -210,23 +210,25 @@ public sealed class ConnectionRegistry<TConnection> : IRoundCount where TConnect
         return true;
     }
 
-    /// <summary>Makes the connection the Steam ID's own and returns the one it displaces, or null.</summary>
-    public TConnection? SignIn(ulong steamId, TConnection connection)
+    internal TConnection? SignedInConnection(ulong steamId)
     {
-        TrySignIn(steamId, connection, null, out var displaced);
-        return displaced;
+        lock (_gate)
+        {
+            return _bySteamId.GetValueOrDefault(steamId);
+        }
     }
 
     /// <summary>
-    /// Check the verifier's lease inside the same lock that assigns the ID. A newer sign-in cannot
-    /// slip between the check and the assignment, even if it has already signed out again.
+    /// Sign-in and drain start are ordered by the same lock. A verification still in flight when the
+    /// drain wins cannot displace a player, even before the drain callback reaches that connection.
     /// </summary>
-    internal bool TrySignIn(ulong steamId, TConnection connection, SignInLease? lease, out TConnection? displaced)
+    internal bool TrySignIn(ulong steamId, TConnection connection, SignInLease lease, out TConnection? displaced)
     {
         ArgumentNullException.ThrowIfNull(connection);
+        ArgumentNullException.ThrowIfNull(lease);
         lock (_gate)
         {
-            if (lease is { IsCurrent: false })
+            if (_draining || !lease.IsCurrent)
             {
                 displaced = null;
                 return false;

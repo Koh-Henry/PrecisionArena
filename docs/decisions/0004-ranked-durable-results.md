@@ -33,6 +33,6 @@ Keep erasure offline under the maintenance lock. A confirmed erasure removes the
 - Confirmation adds the save time. A definite failure yields `saveFailed`. An uncertain commit yields `saveUnconfirmed`. A lost acknowledgement can also leave the game uncertain. Never retry an uncertain insert or invent an award.
 - If an orderly DTLS close arrives first, the game stops sending immediately and gives WSS up to two seconds to deliver the closing error. Play never switches back to WSS after binding.
 - Keep the live database outside the publish tree. Follow the [operator guide](../ranked-admin.md) for verification, backup, restore and erasure.
-- Practice, Chaos v1 scoring, board identity, timing and round transport are unchanged. Ranked records stay at format 2. Audit retains the protocol claims recorded with each replay.
+- Practice, Chaos v1 scoring, board identity, timing and round transport are unchanged. This decision used record format 2. [ADR-0005](0005-ranked-receipt-and-replay.md) updates the stored timing evidence. Audit retains the protocol claims recorded with each replay.
 
 See the [ranked storage and leaderboard design](../superpowers/specs/2026-12-21-ranked-storage-and-board-design.md) for ranking, paging and failure rules.

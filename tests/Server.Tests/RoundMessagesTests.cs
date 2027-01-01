@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using PrecisionArena.Protocol;
 using PrecisionArena.Ranked;
@@ -41,6 +42,14 @@ public class RoundMessagesTests
     }
 
     [Fact]
+    public void A_terminal_event_cannot_be_posted_without_a_save_receipt()
+    {
+        var ended = new RoundEndedEvent(Completed, null);
+        Assert.Throws<ArgumentException>(() => RoundMessages.ToMessage(9, ended));
+        Assert.Throws<ArgumentNullException>(() => RoundMessages.Settled(9, ended, null!));
+    }
+
+    [Fact]
     public void Round_end_maps_the_result_and_the_exact_abort_reason()
     {
         Assert.Equal(new RoundEndedMessage
@@ -59,17 +68,17 @@ public class RoundMessagesTests
                 NewBest = false,
                 Rank = null,
             },
-            RoundMessages.ToMessage(9, new RoundEndedEvent(Aborted, "connectionLost")));
+            RoundMessages.Settled(9, new RoundEndedEvent(Aborted, "connectionLost"), new SaveReceipt(false, null)));
     }
 
     [Fact]
     public void A_completed_round_end_has_no_abort_reason()
     {
-        var message = Assert.IsType<RoundEndedMessage>(RoundMessages.ToMessage(9, new RoundEndedEvent(Completed, null)));
+        var message = RoundMessages.Settled(9, new RoundEndedEvent(Completed, null), new SaveReceipt(false, 12));
 
         Assert.Equal(("completed", null, 51, 60, 9, 4, 0), (message.Terminal, message.AbortReason, message.Score, message.Hits,
             message.Misses, message.Expired, message.Rejected));
-        Assert.Equal((8696, 52, 53_250L, false, null), (message.AccuracyBasisPoints, message.MedianAcquisitionTicks,
+        Assert.Equal((8696, 52, 53_250L, false, 12), (message.AccuracyBasisPoints, message.MedianAcquisitionTicks,
             message.MeanAcquisitionTicksX1000, message.NewBest, message.Rank));
     }
 
@@ -100,8 +109,8 @@ public class RoundMessagesTests
             RoundMessages.ToMessage(9, new ShotDecidedEvent(12, ShotStatus.Hit, null, 3, 5, 2)),
             RoundMessages.ToMessage(9, new ShotDecidedEvent(12, ShotStatus.Miss, null, 3, 5, 2)),
             RoundMessages.ToMessage(9, new ShotDecidedEvent(12, ShotStatus.Rejected, "late", 3, 5, 2)),
-            RoundMessages.ToMessage(9, new RoundEndedEvent(Aborted, "connectionLost")),
-            RoundMessages.ToMessage(9, new RoundEndedEvent(Completed, null)),
+            RoundMessages.Settled(9, new RoundEndedEvent(Aborted, "connectionLost"), new SaveReceipt(false, null)),
+            RoundMessages.Settled(9, new RoundEndedEvent(Completed, null), new SaveReceipt(true, 7)),
         };
 
         Assert.All(messages, m => Assert.Null(RankedPayloadLimits.Validate(m)));

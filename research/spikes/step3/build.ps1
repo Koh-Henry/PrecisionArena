@@ -9,8 +9,10 @@ $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path "$PSScriptRoot/../../..").Path
 $artifacts = Join-Path $root 'artifacts'
 $tools = Join-Path $root 'tools'
-$commit = (git -C $root rev-parse HEAD).Trim()
-if ($LASTEXITCODE -or (git -C $root status --porcelain)) { throw 'Use a clean checkout' }
+. (Join-Path $tools 'playtest/PackagePrerequisites.ps1')
+$source = Get-ReleaseSource $root
+if ($source.Dirty) { throw 'Use a clean checkout' }
+$commit = $source.Commit
 if (!$Output) { $Output = Join-Path $artifacts "spikes/step3/$Set-$($commit.Substring(0,7))" }
 New-Item -ItemType Directory -Path $Output | Out-Null
 $ranked = @{}
@@ -23,7 +25,8 @@ foreach ($round in $rounds) {
     $order = if ($round -eq 'ReviewB') { 'N','A','O' } else { 'O','A','N' }
     foreach ($variant in $order) {
         $label = "$round-$variant"
-        if ((git -C $root rev-parse HEAD).Trim() -cne $commit) { throw 'Source changed' }
+        $source = Get-ReleaseSource $root
+        if ($source.Dirty -or $source.Commit -cne $commit) { throw 'Source changed' }
         $start = [Diagnostics.Stopwatch]::StartNew()
         $log = Join-Path $Output "$label.log"
         $study = @{}

@@ -62,10 +62,16 @@ public static class Program
 
         Console.WriteLine(string.Create(
             CultureInfo.InvariantCulture,
-            $"profile {report.Profile} transport {report.Transport}: {(report.Passed ? "PASS" : "FAIL")} rounds {report.Rounds} accepted {report.AcceptedPercent:F3}% "
+            $"profile {report.Profile} transport {report.Transport}: {(report.Passed ? "PASS" : "FAIL")} reports {report.Rounds}/{report.RequestedRounds} accepted {report.AcceptedPercent:F3}% "
             + $"lost mean {report.MeanLostSecondsPerRound:F3}s max {report.MaxLostSecondsPerRound:F3}s charged mean {report.MeanChargedSecondsPerRound:F3}s "
             + $"provisional mismatches {report.ProvisionalMismatches} dropped shots {report.DroppedShots} "
-            + $"rtt p50 {report.RttP50Ms}ms p95 {report.RttP95Ms}ms audit failures {report.AuditFailures} failed rounds {report.FailedRounds.Count} records {report.StoredRecords} other transport rounds {report.OtherTransportRounds} emulator applied {report.EmulatorApplied}"));
+            + $"rtt p50 {report.RttP50Ms}ms p95 {report.RttP95Ms}ms audit failures {report.AuditFailures} failed rounds {report.FailedRounds.Count} "
+            + $"evidence failures {report.EvidenceFailures.Count} records {report.StoredRecords} other transport rounds {report.OtherTransportRounds} emulator applied {report.EmulatorApplied}"));
+        foreach (string failure in report.FailedRounds.Concat(report.EvidenceFailures))
+        {
+            Console.Error.WriteLine(failure);
+        }
+
         return report.Passed ? 0 : 1;
     }
 
@@ -98,21 +104,22 @@ public static class Program
                 o.ChannelMaxUnverifiedPerAddressPerSecond = o.MaxConnections * 10;
             });
         using var limiter = new SemaphoreSlim(arguments.Parallel);
-        Task<(BotRoundReport? Report, string? Failure)>[] bots = Enumerable.Range(0, arguments.Rounds).Select(async i =>
+        Task<(ulong Player, BotRoundReport? Report, string? Failure)>[] bots = Enumerable.Range(0, arguments.Rounds).Select(async i =>
         {
+            ulong player = 76561198100000000UL + (ulong)i;
             await limiter.WaitAsync();
             try
             {
                 // A hung round is cut off, and any failure counts against the profile instead of ending the whole run.
                 using var timeout = new CancellationTokenSource(RoundTimeout);
                 var options = new BotOptions(Seed: 1000 + i, UseChannel: arguments.Transport == RankedTransports.Channel);
-                BotRoundReport report = await new RankedBot(server.Endpoint, new FakeSteamIdentity(76561198100000000UL + (ulong)i), options).PlayRoundAsync(timeout.Token);
-                return (report, (string?)null);
+                BotRoundReport report = await new RankedBot(server.Endpoint, new FakeSteamIdentity(player), options).PlayRoundAsync(timeout.Token);
+                return (player, report, (string?)null);
             }
             catch (Exception ex)
             {
                 string reason = ex is OperationCanceledException ? $"timed out after {RoundTimeout.TotalSeconds:F0}s" : ex.Message;
-                return ((BotRoundReport?)null, $"round {i}: {reason}");
+                return (player, (BotRoundReport?)null, $"round {i}: {reason}");
             }
             finally
             {
@@ -121,9 +128,10 @@ public static class Program
         }).ToArray();
 
         var results = await Task.WhenAll(bots);
-        BotRoundReport[] rounds = results.Where(r => r.Report is not null).Select(r => r.Report!).ToArray();
+        var returned = results.Where(r => r.Report is not null).ToArray();
         string[] failures = results.Where(r => r.Failure is not null).Select(r => r.Failure!).ToArray();
-        return GateScoring.Score(arguments.Profile, arguments.Transport, rounds, server.Store.Snapshot(), failures);
+        return GateScoring.Score(arguments.Profile, arguments.Transport, returned.Select(r => r.Report!).ToArray(),
+            server.Store.Snapshot(), failures, requestedRounds: arguments.Rounds, expectedPlayers: returned.Select(r => r.Player).ToArray());
     }
 
     private sealed record Arguments(GateProfile Profile, bool NetemOnly, int Rounds, int? Handshakes, int Parallel, string Transport, string? Out);

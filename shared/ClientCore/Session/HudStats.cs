@@ -88,18 +88,6 @@ public static class DisplayFormat
         return string.Create(CultureInfo.InvariantCulture, $"{mode} · r={radius}, {lifetime}");
     }
 
-    /// <summary>One history row, with the recording time shown in <paramref name="zone"/>.</summary>
-    public static string HistoryLine(PracticeSummary summary, TimeZoneInfo zone)
-    {
-        ArgumentNullException.ThrowIfNull(summary);
-        ArgumentNullException.ThrowIfNull(zone);
-        DateTimeOffset at = TimeZoneInfo.ConvertTime(DateTimeOffset.Parse(summary.RecordedAtUtc, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind), zone);
-        string outcome = summary.Terminal == PracticeSummary.Completed ? "completed" : "aborted: " + AbortReason(summary.AbortReason, summary.AbortDetail);
-        return string.Create(
-            CultureInfo.InvariantCulture,
-            $"{at:yyyy-MM-dd HH:mm}  {Configuration(summary)}  {outcome}  Score {summary.Score}  {Accuracy(summary.AccuracyBasisPoints)}  {summary.Hits}/{summary.Misses}");
-    }
-
     /// <summary>One history table row as six column texts, with the recording time shown in <paramref name="zone"/>.</summary>
     public static HistoryRowText HistoryRow(PracticeSummary summary, TimeZoneInfo zone)
     {

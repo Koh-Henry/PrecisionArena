@@ -3,6 +3,7 @@ using System.IO;
 using System.Linq;
 using System.Reflection;
 using PrecisionArena.ClientCore;
+using PrecisionArena.Tests;
 using Xunit;
 
 namespace PrecisionArena.ClientCore.Steam.Tests;
@@ -31,13 +32,7 @@ public class ArchitectureTests
     [Fact]
     public void The_game_references_ranked_adapters_without_a_direct_Steamworks_dependency()
     {
-        var dir = new DirectoryInfo(AppContext.BaseDirectory);
-        while (dir is not null && !File.Exists(Path.Combine(dir.FullName, "PrecisionArena.sln")))
-        {
-            dir = dir.Parent;
-        }
-
-        string project = File.ReadAllText(Path.Combine(dir!.FullName, "client", "PrecisionArena.Client.csproj"));
+        string project = File.ReadAllText(Path.Combine(TestRepository.FindRoot(), "client", "PrecisionArena.Client.csproj"));
 
         Assert.Contains("PrecisionArena.ClientCore.Steam.csproj", project);
         Assert.Contains("PrecisionArena.ClientCore.Channel.csproj", project);

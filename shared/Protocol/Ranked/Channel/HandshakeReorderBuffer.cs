@@ -84,14 +84,11 @@ public sealed class HandshakeReorderBuffer
             return;
         }
 
-        // A second copy of a held datagram adds nothing.
         if (_held.TryAdd(key, entry) && _held.Count > _capacity)
         {
             ReleaseLowest();
         }
     }
-
-    public bool TryTake(long nowUs, [NotNullWhen(true)] out byte[]? datagram) => TryTake(nowUs, out datagram, out _);
 
     /// <summary>The next datagram due by <paramref name="nowUs"/>, with the time it was added.</summary>
     public bool TryTake(long nowUs, [NotNullWhen(true)] out byte[]? datagram, out long addedUs)

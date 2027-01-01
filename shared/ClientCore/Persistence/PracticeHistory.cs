@@ -79,7 +79,10 @@ public readonly record struct BestKey(string Mode, string RulesHash, string Inpu
     }
 }
 
-/// <summary>In-memory history in recording order: deduplicated by round ID, capped at 500, and never evicting a current best.</summary>
+/// <summary>
+/// In recording order, deduplicated by round ID. Above 500 entries, evict the oldest non-best,
+/// or the oldest entry when every entry is a personal best.
+/// </summary>
 public sealed class PracticeHistory
 {
     public const int MaxEntries = 500;

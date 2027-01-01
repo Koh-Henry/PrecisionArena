@@ -101,7 +101,7 @@ internal sealed class BoundChannel
         {
             if (nowUs >= _delivery.NextPollUs)
             {
-                Session.TrySend(static due => due.Delivery.Poll(due.NowUs), (Delivery: _delivery, NowUs: nowUs));
+                Session.SendIfIdle(static due => due.Delivery.Poll(due.NowUs), (Delivery: _delivery, NowUs: nowUs));
             }
 
             return _delivery.Carried;

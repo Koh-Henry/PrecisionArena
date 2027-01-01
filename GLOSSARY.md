@@ -216,7 +216,7 @@ The result the server computes from its own judged shots and stores for a ranked
 _Avoid_: Verified result (as a synonym)
 
 **Block list**:
-The Steam IDs the ranked server refuses to sign in. The server checks it after Steam accepts a ticket, and a listed player gets `blocked`. The owner changes the list in the ranked database with local admin commands. A new block hides the player from the board immediately. After the server refreshes the list, it also refuses their next round start.
+The Steam IDs the ranked server refuses to sign in. After Steam accepts a ticket, the connection checks an optional external list, empty by default. If that check allows sign-in, the store checks the operator's block decision in SQLite. Either check can refuse the player with `blocked`. The owner manages SQLite blocks with local admin commands. A new block hides the player from the board immediately. After the server refreshes the list, it also refuses their next round start.
 _Avoid_: Ban list
 
 **Invalidated round**:

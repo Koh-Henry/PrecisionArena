@@ -78,6 +78,19 @@ public class ScoringTests
     }
 
     [Fact]
+    public void A_last_tick_hit_can_have_a_scaled_mean_above_int_max()
+    {
+        Ruleset rules = Ruleset.StaticClickV1 with { DurationTicks = 3_600_000, LifetimeTicks = 3_600_000 };
+        var sim = new RoundSimulation(rules, new FixedTargetSource(CenterX, CenterY));
+
+        Assert.Equal(ShotStatus.Hit, sim.Submit(HitShot(0, 3_599_999)).Status);
+        sim.AdvanceTo(3_600_000);
+
+        Assert.Equal(1, sim.Result.Hits);
+        Assert.Equal(3_599_999_000L, sim.Result.MeanAcquisitionTicksX1000);
+    }
+
+    [Fact]
     public void Maximum_duration_statistics_do_not_overflow()
     {
         Ruleset rules = Ruleset.StaticClickV1 with { DurationTicks = 3_600_000 };

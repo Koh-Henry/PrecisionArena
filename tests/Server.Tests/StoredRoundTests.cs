@@ -9,6 +9,7 @@ using Microsoft.Data.Sqlite;
 using PrecisionArena.Ranked;
 using PrecisionArena.Simulation;
 using Xunit;
+using static PrecisionArena.Server.Tests.RankedFileFixture;
 
 namespace PrecisionArena.Server.Tests;
 
@@ -392,13 +393,5 @@ public sealed class StoredRoundTests
         Assert.InRange(errors.Count, 1, 100);
         Assert.DoesNotContain(errors, e => e.Contains(record.Envelope.RoundKey, StringComparison.Ordinal));
         Assert.All(errors, e => Assert.Matches("^[a-zA-Z_]+$", e));
-    }
-
-    private static object? Scalar(SqliteConnection db, string sql, SqliteTransaction? tx = null)
-    {
-        using var command = db.CreateCommand();
-        command.CommandText = sql;
-        command.Transaction = tx;
-        return command.ExecuteScalar();
     }
 }

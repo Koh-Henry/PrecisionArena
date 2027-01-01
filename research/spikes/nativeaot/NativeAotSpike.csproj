@@ -8,7 +8,7 @@
     <PublishAot Condition="'$(NATIVEAOT_SPIKE_JIT)' != '1'">true</PublishAot>
     <!-- List every trimming/AOT warning (IL2026, IL3050, …) instead of one per assembly. -->
     <TrimmerSingleWarn>false</TrimmerSingleWarn>
-    <!-- run.ps1 -ReflectionJson: does the game's reflection-based JSON work if the AOT default is overridden? -->
+    <!-- -ReflectionJson changes the runtime default. Both replay readers supply generated metadata explicitly. -->
     <JsonSerializerIsReflectionEnabledByDefault Condition="'$(NATIVEAOT_SPIKE_REFLECTION_JSON)' == '1'">true</JsonSerializerIsReflectionEnabledByDefault>
   </PropertyGroup>
   <ItemGroup>

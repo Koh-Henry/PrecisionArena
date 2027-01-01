@@ -36,7 +36,7 @@ internal static class Samples
     public static SessionSnapshot Snapshot() => new()
     {
         RoundId = 1,
-        State = "Running",
+        State = "running",
         Tick = 10,
         SnapshotId = 5,
         RulesHash = "ab",
@@ -51,7 +51,7 @@ internal static class Samples
         RoundId = 1,
         Sequence = 0,
         AcceptedTick = 10,
-        Status = "Hit",
+        Status = "hit",
         Reason = null,
         TargetId = 0,
         Hits = 1,
@@ -62,7 +62,7 @@ internal static class Samples
     {
         RoundId = 1,
         Origin = "LocalPractice",
-        Terminal = "Completed",
+        Terminal = "completed",
         AbortReason = null,
         RulesHash = "ab",
         RulesetVersion = 1,

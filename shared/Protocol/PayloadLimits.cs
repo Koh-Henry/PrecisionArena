@@ -1,11 +1,9 @@
 using System.Collections.Generic;
+using static PrecisionArena.Protocol.PayloadChecks;
 
 namespace PrecisionArena.Protocol;
 
-/// <summary>
-/// Trust-boundary checks for Protocol payloads. Each Validate returns null when the payload is OK,
-/// otherwise the first failing rule. None of them throw. Does not reference Simulation.
-/// </summary>
+/// <summary>Session payload validation returns the first failing rule or null on success.</summary>
 public static class PayloadLimits
 {
     public const int MaxStringLength = 64;
@@ -13,7 +11,7 @@ public static class PayloadLimits
     public const int MaxVisibleTargets = 4;
     public const int MaxInputCategoryLength = 32;
 
-    // Playable area in subunits: x in [MinX, MaxXExclusive), y in [MinY, MaxYExclusive).
+    // Playable area in subunits.
     public const int MinX = 0;
     public const int MaxXExclusive = 491520;
     public const int MinY = 24576;
@@ -22,8 +20,6 @@ public static class PayloadLimits
     public const string LocalPracticeOrigin = "LocalPractice";
     public const string RankedOrigin = "Ranked";
     public const string CustomPracticeRulesetId = "custom_practice";
-
-    private const string NullPayload = "null payload";
 
     public static string? Validate(ShotRequest? r) => r is null
         ? NullPayload
@@ -38,12 +34,12 @@ public static class PayloadLimits
     {
         if (r is null)
             return NullPayload;
-        if (r.SchemaVersion != ProtocolVersion.Current)
+        if (!ProtocolVersion.IsSupported(r.SchemaVersion))
             return "SchemaVersion unsupported";
         if (r.RulesetId is not ("static_click_v1" or "moving_click_v1" or "moving_any_click_v1" or "chaos_click_v1" or CustomPracticeRulesetId))
             return "RulesetId unknown";
         if (!IsPrintableAscii(r.InputCategory, 1, MaxInputCategoryLength))
-            return "InputCategory must be 1-32 printable ASCII characters";
+            return $"InputCategory must be 1-{MaxInputCategoryLength} printable ASCII characters";
 
         var isCustom = r.RulesetId == CustomPracticeRulesetId;
         if (isCustom && r.CustomRules is null)
@@ -117,28 +113,5 @@ public static class PayloadLimits
                 return $"Targets[{i}]: null";
         }
         return null;
-    }
-
-    private static string? Count(string name, long value) => value < 0 ? $"{name} must be >= 0" : null;
-
-    private static string? Span(string name, int value, int minInclusive, int maxExclusive) =>
-        value < minInclusive || value >= maxExclusive ? $"{name} out of range" : null;
-
-    private static string? Text(string name, string? value, int max) =>
-        value is null ? $"{name} is null" : value.Length > max ? $"{name} too long" : null;
-
-    private static string? OptionalText(string name, string? value, int max) =>
-        value is not null && value.Length > max ? $"{name} too long" : null;
-
-    private static bool IsPrintableAscii(string? value, int minLength, int maxLength)
-    {
-        if (value is null || value.Length < minLength || value.Length > maxLength)
-            return false;
-        foreach (var c in value)
-        {
-            if (c < ' ' || c > '~')
-                return false;
-        }
-        return true;
     }
 }

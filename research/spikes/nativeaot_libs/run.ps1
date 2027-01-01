@@ -1,7 +1,7 @@
 [CmdletBinding()]
 param()
 # Runs the library checks on the ordinary runtime, then publishes them with NativeAOT into
-# artifacts/spikes/nativeaot_libs/<runId>/ and runs them again. Each run's exit code is its number of failed checks.
+# artifacts/spikes/nativeaot_libs/<runId>/ and runs them again. Report both counts and return the first failing run's code.
 $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path (Join-Path $PSScriptRoot '../../..')).Path
 $runId = [DateTime]::UtcNow.ToString("yyyyMMdd'T'HHmmss'Z'", [Globalization.CultureInfo]::InvariantCulture)
@@ -13,7 +13,8 @@ $env:PATH = "$(Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Insta
 Write-Output '== ordinary runtime'
 # PublishAot also sets AOT's feature switches for an ordinary run, so it is off here. Debug keeps the two builds' files apart.
 dotnet run --project $PSScriptRoot -c Debug -p:PublishAot=false
-Write-Output "exit $LASTEXITCODE"
+$ordinaryCode = $LASTEXITCODE
+Write-Output "exit $ordinaryCode"
 
 Write-Output '== NativeAOT'
 $log = Join-Path $out 'publish.log'
@@ -23,5 +24,6 @@ $warnings = @(Select-String -LiteralPath $log -Pattern 'warning (IL\d{4}): (.*?)
 $warnings | Set-Content -LiteralPath (Join-Path $out 'warnings.txt')
 Write-Output "$($warnings.Count) distinct trimming/AOT warnings (warnings.txt)"
 & (Join-Path $out 'app/NativeAotLibs.exe')
-Write-Output "exit $LASTEXITCODE"
-exit $LASTEXITCODE
+$nativeCode = $LASTEXITCODE
+Write-Output "exit $nativeCode"
+exit ($ordinaryCode -ne 0 ? $ordinaryCode : $nativeCode)

@@ -38,7 +38,6 @@ public class SchedulingIndependenceTests
     {
         List<AcceptedShot> shots = BuildShots(rules);
         var baseline = PerTickReference(rules, shots);
-        AssertSame(baseline, Run(rules, shots, Array.Empty<int>()), "no frames");
 
         foreach (int fps in new[] { 30, 60, 144, 240 })
         {

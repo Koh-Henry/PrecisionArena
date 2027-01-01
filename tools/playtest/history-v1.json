@@ -1,0 +1,29 @@
+{
+  "schemaVersion": 1,
+  "summaries": [
+    {
+      "roundId": 51,
+      "recordedAtUtc": "1970-01-01T00:00:00.0000000Z",
+      "origin": "LocalPractice",
+      "terminal": "completed",
+      "abortReason": null,
+      "abortDetail": null,
+      "rulesetId": "static_click_v1",
+      "mode": "static",
+      "rulesHash": "ec6769eac7e4aca42f568d5ad8965ac6052bc356fa66706e7fd792cbe1e4056c",
+      "rulesetVersion": 1,
+      "simulationVersion": 1,
+      "inputCategory": "mouse",
+      "targetRadius": 32,
+      "lifetimeTicks": 120,
+      "hits": 0,
+      "misses": 0,
+      "expired": 59,
+      "rejected": 0,
+      "score": 0,
+      "accuracyBasisPoints": 0,
+      "medianAcquisitionTicks": null,
+      "meanAcquisitionTicksX1000": null
+    }
+  ]
+}

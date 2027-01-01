@@ -7,8 +7,8 @@ using PrecisionArena.Simulation;
 namespace PrecisionArena.Research.NativeAot;
 
 /// <summary>
-/// Spike copy of the replay format's settings on a source-generated context, which needs no reflection at run time.
-/// <c>shared/Simulation</c> keeps its reflection-based <see cref="ReplaySerializer"/>.
+/// The spike's original generated reader. Its options are independent of the generated context
+/// in <see cref="ReplaySerializer"/>, which also configures indented output and line endings.
 /// </summary>
 [JsonSerializable(typeof(ReplayRecord))]
 internal sealed partial class ReplayJsonContext : JsonSerializerContext

@@ -2,6 +2,8 @@
 
 Run these commands on the server as the operator. They exit without starting Steam, loading the certificate or listening on any port. There is no remote administration endpoint.
 
+[Ranked replay format 3](decisions/0005-ranked-receipt-and-replay.md) records receipt and processing times separately. Use a server and admin tool that read formats 2 and 3. Verify a backup before upgrading. Older tools reject new records.
+
 ## Select the database
 
 Set `Ranked:DatabasePath` or its environment override `Ranked__DatabasePath` to the same absolute local file path for the server and every command. Create the parent directory first. Keep production data outside the publish tree so replacing the server binaries preserves the database, SQLite sidecars and maintenance lock. The [development example](../README.md#ranked-server-development) uses a disposable file.
@@ -36,14 +38,16 @@ The defaults under `Ranked` are `RoundStartBurst=10`, `RoundStartIntervalMs=3000
 
 ## Commands
 
-Before a hosted change follow the [restore suspension procedure](#protect-moderation-and-erasure-during-recovery). Append one command to `PrecisionArena.Server admin`. Use the exact case shown. A Steam ID is a positive decimal integer through `18446744073709551615` with no sign, spaces or leading zeros. A round ID is a nonnegative decimal integer through `9223372036854775807`. Quote a multiword reason or path as one argument. Reasons must contain 1–200 characters with no control characters. Invalidation reserves the prefix `--` for options.
+Before a hosted change, follow the [restore suspension procedure](#protect-moderation-and-erasure-during-recovery). Use the admin binary from the same build as the server. Before using `--undo`, run `PrecisionArena.Server admin` without a command and check that the usage line includes `<reason|--undo>` (exit code `2`). Older binaries can treat `--undo` as a reason and hide the result.
+
+Append one command to `PrecisionArena.Server admin`. Use the exact case shown. A Steam ID is a positive decimal integer through `18446744073709551615` with no sign, spaces or leading zeros. A round ID is a nonnegative decimal integer through `9223372036854775807`. Quote a multiword reason or path as one argument. Reasons must contain 1–200 characters, including at least one non-whitespace character, and no control characters. Invalidation reserves the prefix `--` for options.
 
 | Command | Effect |
 | --- | --- |
 | `stats` | Count players, blocks, completed and aborted rounds, invalidations and replays across all boards. `eligible` counts players with a visible best on the current board. |
 | `verify <roundId>`, `verify all` or `verify --all` | Check stored replay pairs, hashes, metadata and replayed results, including hidden rounds. `verify all` continues past mismatches. Read checked and failed counts on stdout and mismatch categories on stderr. |
 | `invalidate <roundId> <reason>` | Hide that result. Keep the round, replay and first reason even if repeated. The next eligible best takes its place. |
-| `invalidate <roundId> --undo` | Clear the invalidation and reason. The original result can rank again unless the player is blocked. Repeating this is safe. |
+| `invalidate <roundId> --undo` | Clear the invalidation and its reason. The result can rank again if otherwise eligible. Repeating this is safe and leaves any player block in place. |
 | `block <steamId> [reason]` | Store a block even before first sign-in. Repeating the command sets the supplied reason or clears it if omitted. New board reads hide that player and future sign-ins are denied. A running round finishes and is saved without a rank. Once the host sees the block, the next start returns `blocked` and closes that session. |
 | `unblock <steamId>` | Clear the block and reason. Otherwise eligible results become visible again. Repeating this for an existing player is safe. |
 | `forget <steamId>` | Preview only the affected player, round and replay counts. This works while the server runs. |

@@ -14,8 +14,7 @@ if ($Ranked) {
     if (!$ServerHost -or $ServerPort -lt 1 -or $ServerPort -gt 65535 -or $ServerPin -cnotmatch '\A[0-9a-f]{64}\z') {
         throw 'Specify a host, port and certificate pin for Ranked.'
     }
-    $config = @{ host = $ServerHost; port = $ServerPort; pin = $ServerPin; buildId = 'pending' }
-    Assert-RankedEndpoint $config $ServerHost $ServerPort $ServerPin 'pending' -Hosted:$Hosted
+    if ($Hosted) { Assert-HostedAddress $ServerHost }
     if (!$Hosted -and $ServerHost -notin '127.0.0.1', 'localhost') { throw 'Use -Hosted for a remote endpoint.' }
     $endpoint = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::ASCII.GetBytes("$ServerHost|$ServerPort|$ServerPin"))).ToLowerInvariant()
 }

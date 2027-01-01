@@ -18,6 +18,7 @@ using PrecisionArena.Protocol;
 using PrecisionArena.Ranked.TestSupport;
 using PrecisionArena.Server;
 using Xunit;
+using static PrecisionArena.Ranked.TestSupport.RawRankedClient;
 
 namespace PrecisionArena.Ranked.IntegrationTests;
 
@@ -269,7 +270,8 @@ public class LimitsTests
         Assert.Equal(RankedErrorCodes.Replaced, (await first.ReceiveAsync<ServerErrorMessage>(Timeout)).Code);
 
         // The displaced connection's session ends first; that must not end the new one's withdrawal.
-        await WaitForEndedAsync(server, Player);
+        await server.Verifier.WaitForEndedAsync(Player, Timeout);
+        Assert.Equal([Player], server.Verifier.Ended);
         server.Verifier.Withdraw(Player, "AuthTicketCanceled");
 
         Assert.Equal(RankedErrorCodes.AuthFailed, (await second.ReceiveAsync<ServerErrorMessage>(Timeout)).Code);
@@ -306,12 +308,12 @@ public class LimitsTests
     {
         await using var server = await TestServer.StartAsync(blockList: new FixedBlockList(Player));
         await using var client = await RawRankedClient.ConnectAsync(server.Port);
-        await client.SendAsync(Hello(Player, FakeIdentityVerifier.TicketFor(Player)));
+        await client.SendAsync(Hello(Player));
 
         var error = await client.ReceiveAsync<ServerErrorMessage>(Timeout);
         Assert.Equal((RankedErrorCodes.Blocked, "this player is blocked"), (error.Code, error.Message));
         Assert.Equal(WebSocketCloseStatus.PolicyViolation, await client.WaitForCloseAsync(Timeout));
-        await WaitForEndedAsync(server, Player);
+        await server.Verifier.WaitForEndedAsync(Player, Timeout);
         Assert.Equal([Player], server.Verifier.Ended);
     }
 
@@ -506,7 +508,7 @@ public class LimitsTests
             var client = await RawRankedClient.ConnectAsync(server.Port);
             try
             {
-                await client.SendAsync(Hello(steamId, FakeIdentityVerifier.TicketFor(steamId)));
+                await client.SendAsync(Hello(steamId));
             }
             catch (Exception e) when (e is WebSocketException or InvalidOperationException or ObjectDisposedException)
             {
@@ -573,24 +575,6 @@ public class LimitsTests
             }
         }
     }
-
-    private static async Task WaitForEndedAsync(TestServer server, ulong steamId)
-    {
-        var watch = Stopwatch.StartNew();
-        while (!server.Verifier.Ended.Contains(steamId) && watch.Elapsed < Timeout)
-        {
-            await Task.Delay(10);
-        }
-    }
-
-    private static HelloMessage Hello(ulong steamId, byte[] ticket) => new()
-    {
-        ProtocolVersion = RankedProtocol.Version,
-        BuildId = "integration-test",
-        ProtectionStatus = "none",
-        SteamId = steamId,
-        Ticket = Convert.ToHexStringLower(ticket),
-    };
 
     private sealed class FixedBlockList(params ulong[] blocked) : IBlockList
     {

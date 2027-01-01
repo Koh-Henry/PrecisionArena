@@ -6,15 +6,12 @@ namespace PrecisionArena.Protocol.Tests;
 public class ProtocolVersionTests
 {
     [Fact]
-    public void Current_is_1()
+    public void Ranked_wire_v3_keeps_the_v1_endpoint()
     {
-        Assert.Equal(1, ProtocolVersion.Current);
+        Assert.Equal(3, RankedProtocol.Version);
+        Assert.Equal("/ranked/v1", RankedProtocol.Path);
     }
 
     [Fact]
-    public void IsSupported_accepts_only_current()
-    {
-        Assert.True(ProtocolVersion.IsSupported(1));
-        Assert.False(ProtocolVersion.IsSupported(2));
-    }
+    public void Practice_schema_version_is_one() => Assert.Equal(1, ProtocolVersion.Current);
 }

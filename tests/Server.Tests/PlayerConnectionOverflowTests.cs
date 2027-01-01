@@ -17,6 +17,50 @@ public class PlayerConnectionOverflowTests
 {
     private const ulong Player = 76561198000000001;
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Drain_during_check_in_refuses_the_welcome_even_before_the_connection_callback(bool alreadyAdmitted)
+    {
+        var paused = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var resume = new ManualResetEventSlim();
+        var store = new TestStore();
+        if (alreadyAdmitted)
+        {
+            store.AfterAdmission = Pause;
+        }
+        else
+        {
+            store.BeforeAdmission = Pause;
+        }
+
+        await using var game = new ControlledConnection(stalled: false, store);
+        await paused.Task.WaitAsync(Wait);
+        // Cancellation runs in reverse registration order. Let verification post its reply while
+        // the registry is draining but the connection's own callback is still waiting.
+        using var first = game.Registry.DrainStarted.Register(() =>
+        {
+            resume.Set();
+            Assert.True(SpinWait.SpinUntil(() => !game.Socket.Sent.IsEmpty, Wait));
+        });
+
+        game.Registry.BeginDrain();
+
+        Assert.Equal(alreadyAdmitted, store.Admitted);
+        Assert.Equal(RankedErrorCodes.ServerShutdown, Assert.IsType<ServerErrorMessage>(Assert.Single(game.Socket.Sent)).Code);
+        Assert.Equal(0, game.Stats.TakeSnapshot(0).SignInFailures);
+        Assert.Null(game.Registry.SignedInConnection(Player));
+
+        void Pause()
+        {
+            paused.SetResult();
+            if (!resume.Wait(Wait))
+            {
+                throw new TimeoutException();
+            }
+        }
+    }
+
     [Fact]
     public async Task A_client_that_never_reads_is_closed_when_its_outbox_overflows()
     {
@@ -44,7 +88,8 @@ public class PlayerConnectionOverflowTests
                 new AcceptingVerifier(),
                 store,
                 writer,
-                new RoundStartLimiter(10, 3000), null,
+                new RoundStartLimiter(options.RoundStartBurst, options.RoundStartIntervalMs),
+                watch: null,
                 scheduler,
                 new ConnectionRegistry<PlayerConnection>(8, 8, 8),
                 stats,
@@ -143,21 +188,22 @@ public class PlayerConnectionOverflowTests
     {
         private readonly RankedWriter _writer;
         public TestSocket Socket { get; }
-        public TestStore Store { get; } = new();
+        public TestStore Store { get; }
+        public ServerStats Stats { get; } = new();
         public ConnectionRegistry<PlayerConnection> Registry { get; } = new(1, 1, 1);
         public PlayerConnection Connection { get; }
         public Task Run { get; }
         public long RoundId { get; private set; }
 
-        public ControlledConnection(bool stalled)
+        public ControlledConnection(bool stalled, TestStore? store = null)
         {
+            Store = store ?? new TestStore();
             Socket = new TestSocket(stalled, allowWelcome: true);
             var options = new RankedServerOptions { OutboxCapacity = stalled ? 2 : 512, PongTimeoutMs = 120_000 };
-            var stats = new ServerStats();
-            _writer = new RankedWriter(Store, 1, stats, NullLogger<RankedWriter>.Instance);
+            _writer = new RankedWriter(Store, 1, Stats, NullLogger<RankedWriter>.Instance);
             Connection = new PlayerConnection(Socket, options, new AcceptingVerifier(), Store, _writer,
-                new RoundStartLimiter(10, 3000), null,
-                new RoundScheduler(NullLogger<RoundScheduler>.Instance), Registry, stats, EmptyBlockList.Instance,
+                new RoundStartLimiter(options.RoundStartBurst, options.RoundStartIntervalMs), watch: null,
+                new RoundScheduler(NullLogger<RoundScheduler>.Instance), Registry, Stats, EmptyBlockList.Instance,
                 null, 0, NullLogger<PlayerConnection>.Instance);
             Run = Connection.RunAsync(default);
         }
@@ -275,8 +321,17 @@ public class PlayerConnectionOverflowTests
         public TaskCompletionSource Release { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public InMemoryRoundStore Saved { get; } = new();
         public bool Fail { get; set; }
+        public Action? BeforeAdmission { get; set; }
+        public Action? AfterAdmission { get; set; }
+        public bool? Admitted { get; private set; }
 
-        public Admission? CheckIn(ulong steamId, DateTimeOffset now, Func<bool> canAdmit) => canAdmit() ? new(false, null) : null;
+        public Admission? CheckIn(ulong steamId, DateTimeOffset now, Func<bool> canAdmit)
+        {
+            BeforeAdmission?.Invoke();
+            Admitted = canAdmit();
+            AfterAdmission?.Invoke();
+            return Admitted.Value ? new(false, null) : null;
+        }
 
         public SaveReceipt Save(RankedRoundRecord record, DateTimeOffset finishedUtc)
         {

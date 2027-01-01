@@ -84,16 +84,19 @@ public sealed record PracticeSettings(
 
     public double Sensitivity => SensitivityHundredths / 100.0;
 
-    /// <summary>Hundredths for a typed sensitivity, clamped to the allowed range, or null when the text is not a finite number.</summary>
+    /// <summary>Clamps a typed sensitivity and rounds decimal midpoints away from zero. Invalid or non-finite input returns null.</summary>
     public static int? ParseSensitivity(string text)
     {
-        if (!double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out double v) || !double.IsFinite(v))
+        if (decimal.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out decimal value))
         {
-            return null;
+            value = Math.Clamp(value, MinSensitivityHundredths / 100m, MaxSensitivityHundredths / 100m);
+            return (int)Math.Round(value * 100m, MidpointRounding.AwayFromZero);
         }
 
-        v = Math.Clamp(v, MinSensitivityHundredths / 100.0, MaxSensitivityHundredths / 100.0);
-        return (int)Math.Round(v * 100, MidpointRounding.AwayFromZero);
+        // Keep clamping finite inputs beyond decimal's range, such as 1e300.
+        return double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out double large) && double.IsFinite(large)
+            ? (large > 0 ? MaxSensitivityHundredths : MinSensitivityHundredths)
+            : null;
     }
 
     public static string FormatSensitivity(int hundredths) => (hundredths / 100.0).ToString("0.00", CultureInfo.InvariantCulture);

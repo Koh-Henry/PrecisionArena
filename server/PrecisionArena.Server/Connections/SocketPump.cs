@@ -45,7 +45,8 @@ internal sealed class SocketPump
 
     public async Task ReceiveLoopAsync(CancellationToken aborted)
     {
-        byte[] buffer = new byte[RankedProtocol.MaxFrameBytes];
+        // A full message may still have an empty final continuation. Read one byte beyond the limit to tell.
+        byte[] buffer = new byte[RankedProtocol.MaxFrameBytes + 1];
         int count = 0;
         try
         {
@@ -68,14 +69,14 @@ internal sealed class SocketPump
                 }
 
                 count += result.Count;
-                if (result.EndOfMessage)
-                {
-                    _sink.OnFrame(buffer.AsSpan(0, count), arrivalUs);
-                    count = 0;
-                }
-                else if (count == buffer.Length)
+                if (count > RankedProtocol.MaxFrameBytes)
                 {
                     _sink.OnBadFrame($"frame larger than {RankedProtocol.MaxFrameBytes} bytes");
+                    count = 0;
+                }
+                else if (result.EndOfMessage)
+                {
+                    _sink.OnFrame(buffer.AsSpan(0, count), arrivalUs);
                     count = 0;
                 }
             }

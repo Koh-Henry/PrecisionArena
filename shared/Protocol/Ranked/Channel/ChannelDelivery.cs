@@ -6,7 +6,6 @@ namespace PrecisionArena.Protocol;
 /// <summary>A message handed up to the owner, with the arrival time of the datagram that first carried it.</summary>
 public sealed record ChannelDelivered(byte[] Payload, long ArrivalUs);
 
-/// <summary>What <see cref="ChannelDelivery.Receive"/> made of a datagram.</summary>
 public readonly record struct ChannelReceipt(IReadOnlyList<ChannelDelivered> Delivered, bool AcknowledgementAdvanced, string? Error)
 {
     public bool Ok => Error is null;
@@ -20,9 +19,6 @@ public readonly record struct ChannelReceipt(IReadOnlyList<ChannelDelivered> Del
 /// </summary>
 public sealed class ChannelDelivery
 {
-    private const int FrameOverhead = 6;
-    private const int MessageOverhead = 6;
-
     private readonly List<ChannelMessage> _unacknowledged = [];
     private readonly SortedDictionary<uint, (byte[] Payload, long ArrivalUs)> _held = [];
     private uint _carriedUpTo;
@@ -44,29 +40,27 @@ public sealed class ChannelDelivery
 
     public int Unacknowledged => _unacknowledged.Count;
 
-    /// <summary>True once an enqueue was refused because 64 messages were already unacknowledged.</summary>
+    /// <summary>Stays true after the first refusal caused by a full send queue.</summary>
     public bool Overflowed { get; private set; }
 
     /// <summary>
-    /// <see cref="long.MinValue"/> when <see cref="Poll"/> would send now, the next resend time when only a resend is
-    /// pending, and <see cref="long.MaxValue"/> when nothing is unacknowledged.
+    /// <see cref="long.MinValue"/> when ready to send, the resend deadline for a retry or duplicate acknowledgement,
+    /// and <see cref="long.MaxValue"/> when idle.
     /// </summary>
-    public long NextPollUs
+    public long NextPollUs => PollDeadline(ChannelFrame.FittingCount(_unacknowledged));
+
+    private long PollDeadline(int count)
     {
-        get
-        {
-            if (_acknowledgementUrgent || HasUncarried())
-                return long.MinValue;
-            // A duplicate-only acknowledgement waits a resend interval, so two busy ends cannot bounce datagrams.
-            return _unacknowledged.Count > 0 || _acknowledgementOwed ? _lastSendUs + ChannelLimits.ResendIntervalUs : long.MaxValue;
-        }
+        if (_acknowledgementUrgent || (count > 0 && _unacknowledged[count - 1].Sequence >= _carriedUpTo))
+            return long.MinValue;
+        // A duplicate-only acknowledgement waits a resend interval, so two busy ends cannot bounce datagrams.
+        return _unacknowledged.Count > 0 || _acknowledgementOwed ? _lastSendUs + ChannelLimits.ResendIntervalUs : long.MaxValue;
     }
 
     public bool TryEnqueue(byte[] payload, out uint sequence)
     {
         ArgumentNullException.ThrowIfNull(payload);
-        if (payload.Length is < 1 or > ChannelLimits.MaxMessageBytes)
-            throw new ArgumentException("payload must be 1 to 1100 bytes", nameof(payload));
+        ChannelFrame.ValidatePayloadLength(payload.Length, nameof(payload));
         if (_unacknowledged.Count >= ChannelLimits.MaxUnacknowledged)
         {
             Overflowed = true;
@@ -120,10 +114,11 @@ public sealed class ChannelDelivery
 
     public byte[]? Poll(long nowUs)
     {
-        if (nowUs < NextPollUs)
+        var count = ChannelFrame.FittingCount(_unacknowledged);
+        if (nowUs < PollDeadline(count))
             return null;
-        var batch = NextBatch();
 
+        var batch = count == _unacknowledged.Count ? _unacknowledged : _unacknowledged.GetRange(0, count);
         var datagram = ChannelFrame.Encode(Received, batch);
         if (batch.Count > 0 && batch[^1].Sequence + 1 > _carriedUpTo)
             _carriedUpTo = batch[^1].Sequence + 1;
@@ -131,26 +126,6 @@ public sealed class ChannelDelivery
         _acknowledgementUrgent = false;
         _lastSendUs = nowUs;
         return datagram;
-    }
-
-    private bool HasUncarried()
-    {
-        var batch = NextBatch();
-        return batch.Count > 0 && batch[^1].Sequence >= _carriedUpTo;
-    }
-
-    private List<ChannelMessage> NextBatch()
-    {
-        var batch = new List<ChannelMessage>();
-        var size = FrameOverhead;
-        foreach (var message in _unacknowledged)
-        {
-            size += MessageOverhead + message.Payload.Length;
-            if (size > ChannelLimits.MaxDatagramBytes)
-                break;
-            batch.Add(message);
-        }
-        return batch;
     }
 
     private static ChannelReceipt Refuse(string? error) => new([], false, error);

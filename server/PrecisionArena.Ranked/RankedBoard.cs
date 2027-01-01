@@ -1,5 +1,3 @@
-using PrecisionArena.Simulation;
-
 namespace PrecisionArena.Ranked;
 
 public static class RankedBoard
@@ -8,5 +6,5 @@ public static class RankedBoard
         $"chaos_click_v1/{rulesHash[..16]}/g{generatorVersion}/t{timingVersion}";
 
     public static string CurrentId { get; } =
-        IdFor(RulesetHash.Compute(Ruleset.ChaosClickV1), RankedTargetSource.GeneratorVersion, TimingRules.V1.Version);
+        IdFor(RankedRound.RulesHash, RankedTargetSource.GeneratorVersion, TimingRules.V1.Version);
 }

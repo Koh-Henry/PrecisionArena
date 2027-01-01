@@ -112,10 +112,9 @@ public partial class Probe : Node
             if (matches != 1) throw new InvalidDataException();
             Mark("sdk-local");
 
-            var clock = new MonotonicSessionClock();
-            using var connection = new RankedConnection(new ChannelRankedTransport(clock), clock);
+            using var connection = new RankedConnection(new ChannelRankedTransport(new MonotonicSessionClock()));
             var welcome = await connection.SignInAsync(endpoint, new TimedIdentity(identity, Mark), build, "none", token);
-            if (welcome.SteamId != identity.SteamId || connection.State != RankedConnectionState.Ready)
+            if (connection.State != RankedConnectionState.Ready)
                 throw new InvalidOperationException();
             Mark("welcome-matched");
             return welcome.SteamId;

@@ -5,11 +5,11 @@
     <IsTestProject>true</IsTestProject>
     <!-- Exercise the same JSON paths as the NativeAOT game, even on the regular test runner. -->
     <JsonSerializerIsReflectionEnabledByDefault>false</JsonSerializerIsReflectionEnabledByDefault>
-    <!-- Only the test projects consume packages, so only they lock (see the Simulation.Tests csproj). -->
     <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
     <RootNamespace>PrecisionArena.ClientCore.Tests</RootNamespace>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="../TestRepository.cs" Link="TestRepository.cs" />
     <ProjectReference Include="../../shared/ClientCore/PrecisionArena.ClientCore.csproj" />
   </ItemGroup>
   <ItemGroup>

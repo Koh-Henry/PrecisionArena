@@ -1,3 +1,5 @@
+using System;
+
 namespace PrecisionArena.Ranked;
 
 /// <summary>What the game says about one shot: the target it fired at and that target's clock on the frame it fired.</summary>
@@ -18,7 +20,13 @@ public readonly record struct ShotFacts(
     int ServerClock,
     int RoundTickBase,
     int MaxAgeTicks,
-    int DurationTicks);
+    int DurationTicks)
+{
+    internal int NextSequence => RoundMatches ? Math.Max(Sequence, LastSequence) : LastSequence;
+    internal int RoundTick => RoundTickBase + TargetTick;
+    internal int Age => ServerClock - TargetTick;
+    internal int HitCharge(int window) => Math.Max(0, Age - window);
+}
 
 public static class ShotChecks
 {

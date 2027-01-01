@@ -15,7 +15,7 @@ namespace PrecisionArena.Server.Tests;
 public class SchedulerTests(ITestOutputHelper output)
 {
     [Fact]
-    public async Task Scheduler_wakes_at_least_every_four_milliseconds()   // Review Focus 1
+    public async Task Scheduler_median_gap_is_at_most_four_milliseconds()
     {
         var recorder = new TickRecorder();
         var warnings = new WarningRecorder();
@@ -55,28 +55,38 @@ public class SchedulerTests(ITestOutputHelper output)
     {
         var recorder = new TickRecorder();
         var scheduler = new RoundScheduler(NullLogger<RoundScheduler>.Instance);
+        var remaining = new TickRecorder();
+        scheduler.Register(remaining);
         scheduler.Register(recorder);
         await scheduler.StartAsync(default);
         await WaitUntil(() => recorder.Count >= 5);
+        int beforeUnregister = recorder.Count;
         scheduler.Unregister(recorder);
-        await Task.Delay(20);   // lets a pass that took the old snapshot finish
+        // Let any pass using the previous registration snapshot finish.
+        int first = remaining.Count;
+        await WaitUntil(() => remaining.Count >= first + 2);
         int afterUnregister = recorder.Count;
-        await Task.Delay(100);
+        int baseline = remaining.Count;
+        await WaitUntil(() => remaining.Count >= baseline + 5);
         await scheduler.StopAsync(default);
 
+        Assert.True(beforeUnregister >= 5, "The recorder did not tick before it was unregistered.");
+        Assert.True(baseline >= first + 2, "The scheduler never moved past the previous registration snapshot.");
+        Assert.True(remaining.Count >= baseline + 5, "The other recorder stopped ticking.");
         Assert.Equal(afterUnregister, recorder.Count);
     }
 
-    [Fact]
-    public void On_windows_the_process_opts_out_of_timer_throttling()
+    private sealed class WindowsTimerFactAttribute : FactAttribute
     {
-        if (!OperatingSystem.IsWindows())
+        public WindowsTimerFactAttribute()
         {
-            return;
+            if (!OperatingSystem.IsWindows()) Skip = "The process timer throttling API is Windows-only.";
         }
-
-        Assert.True(WindowsTimerResolution.TryIgnoreThrottling());
     }
+
+    [WindowsTimerFact]
+    public void On_windows_the_process_opts_out_of_timer_throttling() =>
+        Assert.True(WindowsTimerResolution.TryIgnoreThrottling());
 
     [Fact]
     public void ServerClock_never_goes_backwards()
@@ -102,6 +112,7 @@ public class SchedulerTests(ITestOutputHelper output)
         Assert.InRange(elapsedUs, 90_000, (long)watch.Elapsed.TotalMicroseconds + 1);
     }
 
+    // Stop the scheduler before asserting each observed count, even when a wait times out.
     private static async Task WaitUntil(Func<bool> condition)
     {
         var deadline = Stopwatch.StartNew();

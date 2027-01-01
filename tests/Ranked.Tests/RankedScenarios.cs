@@ -100,6 +100,7 @@ internal static class RankedScenarios
         int roundTick = h.ShotAt(0, 160, 12)           // a hit charged 12 - 8 = 4
             .OfType<TargetSpawnedEvent>().Single().RoundTick;
         h.ShotAt(1, 2, 6);                             // notShown: target 1 starts at tick 4
+        h.ShotAt(1, Rules.DurationTicks - roundTick, 6); // afterEnd on a valid target tick
 
         h.AdvanceToClock(1, PastTheEnd(roundTick));
         return h.Round.Record;

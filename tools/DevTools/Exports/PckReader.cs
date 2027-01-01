@@ -31,8 +31,6 @@ public static class PckReader
     public const uint RelativeFileBase = 2;
     public const uint SparseBundle = 4;
     public const uint FileEncrypted = 1;
-    public const uint FileRemoval = 2;
-    public const uint FileDelta = 4;
     public const int MaxEntries = 100_000;
     public const int MaxPathBytes = 4_096;
     public const int HeaderBytes = 40;
@@ -87,17 +85,6 @@ public static class PckReader
         }
 
         return new PckDirectory(version, engine, flags, (long)fileBase, count, entries);
-    }
-
-    /// <summary>The entry's stored bytes (still encrypted if the entry is), at most <paramref name="maxBytes"/>.</summary>
-    public static byte[] ReadContent(Stream stream, PckDirectory pck, PckEntry entry, int maxBytes)
-    {
-        ArgumentNullException.ThrowIfNull(stream);
-        ArgumentNullException.ThrowIfNull(pck);
-        ArgumentNullException.ThrowIfNull(entry);
-        stream.Position = pck.FileBase + entry.Offset;
-        using var reader = new BinaryReader(stream, Encoding.UTF8, leaveOpen: true);
-        return reader.ReadBytes((int)Math.Min(entry.Size, maxBytes));
     }
 
     private static void Require(bool condition, string message)
